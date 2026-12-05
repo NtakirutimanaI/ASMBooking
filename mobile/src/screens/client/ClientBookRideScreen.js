@@ -9,6 +9,7 @@ import {
   Platform,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import { requestRide } from "../../services/api";
 import { Colors, spacing, radius } from "../../theme/colors";
 
 const PAYMENT_METHODS = ["Cash", "Mobile Money", "Card"];
@@ -20,12 +21,23 @@ export function ClientBookRideScreen({ navigation }) {
   const [payment, setPayment] = useState("Cash");
   const [loading, setLoading] = useState(false);
 
-  const handleBook = () => {
+  const handleBook = async () => {
     setLoading(true);
-    setTimeout(() => {
-      setLoading(false);
+    try {
+      await requestRide({
+        pickup: { address: pickup, coordinates: [0, 0] },
+        dropoff: { address: dropoff, coordinates: [0, 0] },
+        fare: parseFloat(fare) || 0,
+        distance: 0,
+        duration: 0,
+        paymentMethod: payment.toLowerCase(),
+      });
       navigation.navigate("ClientHome");
-    }, 1500);
+    } catch (e) {
+      alert("Booking failed: " + e.message);
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (

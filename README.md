@@ -160,3 +160,78 @@ When testing on a physical device, ensure your computer and phone are on the sam
 
 - **Backend:** Node.js, Express, Socket.io, Mongoose, MongoDB, JWT, bcryptjs, express-validator, helmet, rate-limiter-flexible, xss
 - **Mobile:** Expo (React Native), React Navigation, react-native-safe-area-context
+
+---
+
+## Deployment (Free — Accessible by Anyone with a Link)
+
+### 1. Create Free MongoDB Database (MongoDB Atlas)
+
+1. Go to https://www.mongodb.com/cloud/atlas and sign up (free).
+2. Create a new project (e.g., "ASMBooking").
+3. Click **Build a Database** → choose the **M0 Free Sandbox** cluster.
+4. Choose your preferred cloud provider and region (closest to your users).
+5. Click **Create**.
+6. **Database Access** → Add a new database user:
+   - Username: `asmbooking`
+   - Password: (generate a strong one, save it)
+   - Role: `Read and write to any database`
+7. **Network Access** → Add IP Address:
+   - Click **Allow Access from Anywhere** (`0.0.0.0/0`) — required so Render can connect.
+8. **Connect** → Choose **Drivers** → copy the connection string:
+   ```
+   mongodb+srv://asmbooking:<password>@cluster0.xxxxx.mongodb.net/asmbooking?retryWrites=true&w=majority
+   ```
+   Replace `<password>` with the database user password.
+
+### 2. Deploy Backend on Render (Free)
+
+1. Push your code to GitHub (already done at https://github.com/NtakirutimanaI/ASMBooking.git).
+2. Go to https://render.com and sign up / log in with your GitHub account.
+3. Click **New +** → **Web Service**.
+4. Connect your GitHub repo `NtakirutimanaI/ASMBooking`.
+5. Configure:
+   - **Root Directory:** `backend`
+   - **Runtime:** `Node`
+   - **Build Command:** `npm install`
+   - **Start Command:** `npm start`
+   - **Instance Type:** `Free`
+6. Add Environment Variables (from your MongoDB Atlas setup):
+   - `NODE_ENV` = `production`
+   - `PORT` = `10000`
+   - `MONGO_URI` = your Atlas connection string (with password filled in)
+   - `JWT_SECRET` = any long random string (e.g., `asmbooking_production_secret_2026`)
+   - `JWT_EXPIRE` = `7d`
+   - `BCRYPT_SALT_ROUNDS` = `12`
+   - `RATE_LIMIT_WINDOW_MS` = `900000`
+   - `RATE_LIMIT_MAX` = `100`
+   - `CLIENT_URL` = `*` (or your mobile app domain later)
+7. Click **Create Web Service**.
+8. Wait for deployment. Render will give you a public URL like:
+   `https://asmbooking-backend.onrender.com`
+
+### 3. Connect Mobile App to Deployed Backend
+
+1. Open `F:\Innocent Programs\ASMBooking\mobile\src\services\api.js` (create it if needed).
+2. Change the API base URL from `http://localhost:5000/api` to your Render URL:
+   ```js
+   const API_BASE = "https://asmbooking-backend.onrender.com/api";
+   ```
+3. Rebuild / restart the Expo app:
+   ```bash
+   cd mobile
+   npx expo start --tunnel
+   ```
+4. Share the Expo Go link or build an APK/IPA via EAS (`npx eas build`) to distribute to anyone.
+
+### 4. Verify Deployment
+
+- Visit `https://asmbooking-backend.onrender.com/api/health` — should return `{ "success": true, "message": "ASMBooking API is running" }`.
+- Anyone with the link can now register, login, book rides, and use the driver/admin interfaces.
+
+### Notes
+
+- Render free tier spins down after 15 minutes of inactivity — first request may take ~30 seconds to wake up.
+- MongoDB Atlas M0 free tier includes 512 MB storage, sufficient for testing.
+- For production, upgrade Render and MongoDB Atlas plans, and set `CLIENT_URL` to your exact mobile app domain.
+
