@@ -1,7 +1,7 @@
 {
   "version": 2,
-  "buildCommand": "cd backend && npm install",
-  "installCommand": "cd backend && npm install",
+  "buildCommand": "npm install --prefix backend",
+  "installCommand": "npm install --prefix backend",
   "framework": null,
   "regions": ["iad1"],
   "routes": [
