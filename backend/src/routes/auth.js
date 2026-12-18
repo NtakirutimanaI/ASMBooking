@@ -1,9 +1,10 @@
-const express = require("express");
+﻿const express = require("express");
 const router = express.Router();
-const { body, param } = require("express-validator");
+const { body } = require("express-validator");
 const { register, login, getProfile, updateProfile } = require("../controllers/authController");
 const { protect } = require("../middleware/auth");
 const validate = require("../middleware/validate");
+const { upload } = require("../middleware/upload");
 
 router.post(
   "/register",
@@ -30,9 +31,11 @@ router.get("/profile", protect, getProfile);
 router.put(
   "/profile",
   protect,
-  [body("name").optional().trim().notEmpty(), body("password").optional().isLength({ min: 6 })],
+  upload.single("profileImage"),
+  [body("name").optional().trim().notEmpty(), body("phone").optional().trim().notEmpty(), body("password").optional().isLength({ min: 6 })],
   validate,
   updateProfile
 );
 
 module.exports = router;
+

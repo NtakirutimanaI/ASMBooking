@@ -1,7 +1,7 @@
-const express = require("express");
+﻿const express = require("express");
 const router = express.Router();
 const { body, param } = require("express-validator");
-const { requestRide, getMyRides, getRideById, cancelRide } = require("../controllers/rideController");
+const { requestRide, getMyRides, getRideById, cancelRide, getNotifications, markNotificationsRead, confirmPayment } = require("../controllers/rideController");
 const { protect } = require("../middleware/auth");
 const validate = require("../middleware/validate");
 
@@ -13,26 +13,25 @@ router.post(
     body("pickup.coordinates").isArray().withMessage("Pickup coordinates required"),
     body("dropoff.address").notEmpty().withMessage("Dropoff address is required"),
     body("dropoff.coordinates").isArray().withMessage("Dropoff coordinates required"),
-    body("fare").isNumeric().withMessage("Valid fare is required"),
-    body("paymentMethod").optional().isIn(["cash", "card", "wallet"]),
+    body("fare").optional().isNumeric().withMessage("Valid fare is required"),
+    body("priceOnConfirmation").optional().isBoolean(),
+    body("paymentMethod").optional().isString(),
+    body("requestedTime").optional().isString(),
+    body("pickup.province").optional().isString(),
+    body("pickup.district").optional().isString(),
+    body("pickup.village").optional().isString(),
+    body("dropoff.province").optional().isString(),
+    body("dropoff.district").optional().isString(),
+    body("dropoff.village").optional().isString(),
   ],
   validate,
   requestRide
 );
 router.get("/my", protect, getMyRides);
-router.get(
-  "/:id",
-  protect,
-  [param("id").isMongoId().withMessage("Invalid ride ID")],
-  validate,
-  getRideById
-);
-router.put(
-  "/:id/cancel",
-  protect,
-  [param("id").isMongoId().withMessage("Invalid ride ID")],
-  validate,
-  cancelRide
-);
+router.get("/notifications", protect, getNotifications);
+router.put("/notifications/read", protect, markNotificationsRead);
+router.get("/:id", protect, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, getRideById);
+router.put("/:id/cancel", protect, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, cancelRide);
+router.put("/:id/pay", protect, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, confirmPayment);
 
 module.exports = router;

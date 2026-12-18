@@ -1,38 +1,43 @@
 {
   "expo": {
-    "name": "ASMBooking",
-    "slug": "asmbooking",
+    "name": "DIRECT RIDE",
+    "slug": "directride",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "icon": "./assets/direct_ride.png",
     "splash": {
-      "image": "./assets/splash.png",
+      "image": "./assets/direct_ride.png",
       "resizeMode": "contain",
-      "backgroundColor": "#001F4D"
+      "backgroundColor": "#00566C"
     },
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.asmbooking.app"
+      "bundleIdentifier": "com.directride.app"
     },
     "android": {
+      "package": "com.directride.app",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#001F4D"
-      },
-      "package": "com.asmbooking.app"
+        "foregroundImage": "./assets/direct_ride.png",
+        "backgroundColor": "#00566C"
+      }
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/direct_ride.png",
+      "name": "DIRECT RIDE",
+      "shortName": "DIRECT RIDE"
     },
     "plugins": [
       [
         "expo-location",
         {
-          "locationAlwaysAndWhenInUsePermission": "Allow ASMBooking to use your location for ride matching."
+          "locationAlwaysAndWhenInUsePermission": "Allow DIRECT RIDE to use your location for ride matching."
         }
-      ]
+      ],
+      "expo-font"
     ]
   }
 }
