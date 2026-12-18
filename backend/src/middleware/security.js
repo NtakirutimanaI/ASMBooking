@@ -4,11 +4,12 @@ const { RateLimiterMemory } = require("rate-limiter-flexible");
 const xss = require("xss");
 
 const rateLimiter = new RateLimiterMemory({
-  points: parseInt(process.env.RATE_LIMIT_MAX) || 100,
-  duration: parseInt(process.env.RATE_LIMIT_WINDOW_MS) || 900000,
+  points: parseInt(process.env.RATE_LIMIT_MAX) || 1000,
+  duration: parseInt(process.env.RATE_LIMIT_WINDOW_MS) || 60,
 });
 
 const rateLimitMiddleware = (req, res, next) => {
+  if (process.env.DISABLE_RATE_LIMIT === "1" || process.env.NODE_ENV !== "production") return next();
   rateLimiter
     .consume(req.ip)
     .then(() => next())

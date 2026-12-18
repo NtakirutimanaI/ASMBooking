@@ -26,3 +26,7 @@ npm-debug.log*
 
 # Expo
 web-build/
+
+# Local fallback data
+.fallback-state.json
+backend/.fallback-state.json

@@ -1,51 +1,380 @@
+const asyncHandler = require("express-async-handler");
+const mongoose = require("mongoose");
 const Ride = require("../models/Ride");
 const User = require("../models/User");
-const asyncHandler = require("express-async-handler");
+const Driver = require("../models/Driver");
+const { state, makeId } = require("../utils/fallbackStore");
+const { finalizeRide, reassignOrCancel, enrichFallbackRide } = require("../utils/rideOps");
+
+const dbReady = () => mongoose.connection.readyState === 1;
+
+const pushNotification = (userId, title, message, rideId) => {
+  if (!userId) return;
+  state.notifications.unshift({ _id: makeId("ntf"), user: String(userId), title, message, ride: rideId ? String(rideId) : null, read: false, createdAt: new Date().toISOString() });
+  state.notifications = state.notifications.slice(0, 100);
+};
+
+const addHistoryDb = (ride, status, by, note) => {
+  if (!ride.statusHistory) ride.statusHistory = [];
+  ride.statusHistory.push({ status, at: new Date(), by, note: note || "" });
+};
+
+const addHistoryFallback = (ride, status, by, note) => {
+  if (!ride.statusHistory) ride.statusHistory = [];
+  ride.statusHistory.push({ status, at: new Date().toISOString(), by, note: note || "" });
+};
 
 exports.toggleAvailability = asyncHandler(async (req, res) => {
+  const { isOnline, availabilityFrom, availabilityTo } = req.body || {};
+  if (!dbReady()) {
+    const u = state.users.find((x) => x._id === req.user.id) || { _id: req.user.id };
+    if (isOnline !== undefined) { state.online[req.user.id] = !!isOnline; u.isOnline = !!isOnline; }
+    if (availabilityFrom !== undefined) u.availabilityFrom = availabilityFrom;
+    if (availabilityTo !== undefined) u.availabilityTo = availabilityTo;
+    return res.json({ success: true, data: { isOnline: !!(u.isOnline ?? state.online[req.user.id]), availabilityFrom: u.availabilityFrom || "08:00", availabilityTo: u.availabilityTo || "18:00", source: "fallback" } });
+  }
   const user = await User.findById(req.user.id);
-  user.isOnline = req.body.isOnline !== undefined ? req.body.isOnline : !user.isOnline;
+  if (isOnline !== undefined) user.isOnline = !!isOnline;
+  if (availabilityFrom !== undefined) user.availabilityFrom = availabilityFrom;
+  if (availabilityTo !== undefined) user.availabilityTo = availabilityTo;
   await user.save();
-  res.json({ success: true, data: { isOnline: user.isOnline } });
+  res.json({ success: true, data: { isOnline: user.isOnline, availabilityFrom: user.availabilityFrom, availabilityTo: user.availabilityTo } });
+});
+
+exports.getAvailability = asyncHandler(async (req, res) => {
+  if (!dbReady()) {
+    const u = state.users.find((x) => x._id === req.user.id) || {};
+    return res.json({ success: true, data: { isOnline: !!(u.isOnline ?? state.online[req.user.id]), availabilityFrom: u.availabilityFrom || "08:00", availabilityTo: u.availabilityTo || "18:00" } });
+  }
+  const user = await User.findById(req.user.id).select("isOnline availabilityFrom availabilityTo");
+  res.json({ success: true, data: { isOnline: !!user?.isOnline, availabilityFrom: user?.availabilityFrom || "08:00", availabilityTo: user?.availabilityTo || "18:00" } });
 });
 
 exports.updateLocation = asyncHandler(async (req, res) => {
   const { longitude, latitude } = req.body;
+  const coords = [parseFloat(longitude), parseFloat(latitude)];
+  if (coords.some((n) => Number.isNaN(n))) { res.status(400); throw new Error("Valid latitude and longitude are required"); }
+  if (!dbReady()) {
+    const u = state.users.find((x) => x._id === req.user.id);
+    if (u) u.lastLocation = { type: "Point", coordinates: coords, updatedAt: new Date().toISOString() };
+    return res.json({ success: true, data: { lastLocation: { type: "Point", coordinates: coords }, source: "fallback" } });
+  }
   const user = await User.findById(req.user.id);
-  user.lastLocation = { type: "Point", coordinates: [parseFloat(longitude), parseFloat(latitude)] };
+  user.lastLocation = { type: "Point", coordinates: coords };
   await user.save();
   res.json({ success: true, data: { lastLocation: user.lastLocation } });
 });
 
 exports.getDriverRides = asyncHandler(async (req, res) => {
-  const rides = await Ride.find({ driver: req.user.id }).sort({ createdAt: -1 });
+  if (!dbReady()) {
+    const rides = state.rides
+      .filter((r) => String(r.driver?._id || r.driver || "") === String(req.user.id))
+      .map((r) => {
+        const passengerId = r.passenger?._id || r.passenger;
+        const passenger = state.users.find((u) => String(u._id) === String(passengerId));
+        return { ...r, passenger: passenger ? { _id: passenger._id, name: passenger.name, phone: passenger.phone, profileImage: passenger.profileImage || "" } : r.passenger };
+      });
+    return res.json({ success: true, data: rides });
+  }
+  const rides = await Ride.find({ driver: req.user.id }).populate("passenger", "name phone profileImage").sort({ createdAt: -1 });
   res.json({ success: true, data: rides });
 });
 
 exports.acceptRide = asyncHandler(async (req, res) => {
+  if (!dbReady()) {
+    const ride = state.rides.find((r) => r._id === req.params.id);
+    if (!ride) { res.status(404); throw new Error("Ride not found"); }
+    if (String(ride.driver?._id || ride.driver || "") !== String(req.user.id)) { res.status(403); throw new Error("Not your assigned ride"); }
+    if (!["requested", "time_proposed", "assigned"].includes(ride.status)) { res.status(400); throw new Error("Ride cannot be accepted in current status"); }
+    ride.status = "accepted";
+    ride.driverNote = req.body?.note || ride.driverNote || "";
+    ride.otp = String(Math.floor(100000 + Math.random() * 900000));
+    addHistoryFallback(ride, "accepted", "driver", ride.driverNote);
+    const pid = ride.passenger?._id || ride.passenger;
+    pushNotification(pid, "Driver accepted", `Your driver accepted the ride. OTP: ${ride.otp}`, ride._id);
+    return res.json({ success: true, data: ride });
+  }
   const ride = await Ride.findById(req.params.id);
-  if (!ride) {
-    res.status(404);
-    throw new Error("Ride not found");
-  }
-  if (ride.status !== "requested") {
-    res.status(400);
-    throw new Error("Ride is not available for acceptance");
-  }
-  ride.driver = req.user.id;
+  if (!ride) { res.status(404); throw new Error("Ride not found"); }
+  if (String(ride.driver) !== String(req.user.id)) { res.status(403); throw new Error("Not your assigned ride"); }
+  if (!["requested", "time_proposed", "assigned"].includes(ride.status)) { res.status(400); throw new Error("Ride cannot be accepted in current status"); }
   ride.status = "accepted";
+  if (req.body?.note) ride.driverNote = req.body.note;
+  ride.otp = String(Math.floor(100000 + Math.random() * 900000));
+  addHistoryDb(ride, "accepted", "driver", ride.driverNote || "");
   await ride.save();
+  pushNotification(String(ride.passenger), "Driver accepted", `Your driver accepted the ride. OTP: ${ride.otp}`, ride._id);
+  res.json({ success: true, data: ride });
+});
+
+exports.proposeTime = asyncHandler(async (req, res) => {
+  const { proposedTime, note } = req.body || {};
+  if (!proposedTime) { res.status(400); throw new Error("proposedTime is required"); }
+  if (!dbReady()) {
+    const ride = state.rides.find((r) => r._id === req.params.id);
+    if (!ride) { res.status(404); throw new Error("Ride not found"); }
+    ride.status = "time_proposed";
+    ride.proposedTime = proposedTime;
+    ride.driverNote = note || "Driver proposed a different time.";
+    addHistoryFallback(ride, "time_proposed", "driver", ride.driverNote);
+    pushNotification(ride.passenger?._id || ride.passenger, "Driver proposed time", `Driver proposed pickup time: ${proposedTime}.`, ride._id);
+    return res.json({ success: true, data: ride });
+  }
+  const ride = await Ride.findById(req.params.id);
+  if (!ride) { res.status(404); throw new Error("Ride not found"); }
+  ride.status = "time_proposed";
+  ride.proposedTime = proposedTime;
+  ride.driverNote = note || "Driver proposed a different time.";
+  addHistoryDb(ride, "time_proposed", "driver", ride.driverNote);
+  await ride.save();
+  pushNotification(String(ride.passenger), "Driver proposed time", `Driver proposed pickup time: ${proposedTime}.`, ride._id);
+  res.json({ success: true, data: ride });
+});
+
+exports.arriveRide = asyncHandler(async (req, res) => {
+  if (!dbReady()) {
+    const ride = state.rides.find((r) => r._id === req.params.id);
+    if (!ride) { res.status(404); throw new Error("Ride not found"); }
+if (String(ride.driver?._id || ride.driver || "") !== String(req.user.id)) { res.status(403); throw new Error("Not your assigned ride"); }
+    if (ride.status !== "accepted") { res.status(400); throw new Error("Ride must be accepted before arrival"); }
+    ride.status = "arrived";
+    addHistoryFallback(ride, "arrived", "driver", "Driver arrived at pickup");
+    pushNotification(ride.passenger?._id || ride.passenger, "Driver arrived", "Your driver has arrived at the pickup location.", ride._id);
+    return res.json({ success: true, data: ride });
+  }
+  const ride = await Ride.findById(req.params.id);
+  if (!ride) { res.status(404); throw new Error("Ride not found"); }
+if (String(ride.driver) !== String(req.user.id)) { res.status(403); throw new Error("Not your assigned ride"); }
+  if (ride.status !== "accepted") { res.status(400); throw new Error("Ride must be accepted before arrival"); }
+  ride.status = "arrived";
+  addHistoryDb(ride, "arrived", "driver", "Driver arrived at pickup");
+  await ride.save();
+  pushNotification(String(ride.passenger), "Driver arrived", "Your driver has arrived at the pickup location.", ride._id);
+  res.json({ success: true, data: ride });
+});
+
+exports.startTrip = asyncHandler(async (req, res) => {
+  const { otp } = req.body || {};
+  if (!dbReady()) {
+    const ride = state.rides.find((r) => r._id === req.params.id);
+    if (!ride) { res.status(404); throw new Error("Ride not found"); }
+    if (String(ride.driver?._id || ride.driver || "") !== String(req.user.id)) { res.status(403); throw new Error("Not your assigned ride"); }
+    if (ride.status !== "picked_up") { res.status(400); throw new Error("Ride must be picked up before starting"); }
+    if (!otp || String(otp) !== String(ride.otp)) { res.status(400); throw new Error("Invalid OTP"); }
+    ride.status = "in_progress";
+    ride.rideStartTime = ride.rideStartTime || new Date().toISOString();
+    addHistoryFallback(ride, "picked_up", "driver", "Passenger picked up");
+    addHistoryFallback(ride, "in_progress", "driver", "Trip started");
+    pushNotification(ride.passenger?._id || ride.passenger, "Trip started", "Your trip is in progress.", ride._id);
+    return res.json({ success: true, data: ride });
+  }
+  const ride = await Ride.findById(req.params.id);
+  if (!ride) { res.status(404); throw new Error("Ride not found"); }
+  if (String(ride.driver) !== String(req.user.id)) { res.status(403); throw new Error("Not your assigned ride"); }
+  if (ride.status !== "picked_up") { res.status(400); throw new Error("Ride must be picked up before starting"); }
+  if (!otp || String(otp) !== String(ride.otp)) { res.status(400); throw new Error("Invalid OTP"); }
+  ride.status = "in_progress";
+  if (!ride.rideStartTime) ride.rideStartTime = new Date();
+  addHistoryDb(ride, "picked_up", "driver", "Passenger picked up");
+  addHistoryDb(ride, "in_progress", "driver", "Trip started");
+  await ride.save();
+  pushNotification(String(ride.passenger), "Trip started", "Your trip is in progress.", ride._id);
+  res.json({ success: true, data: ride });
+});
+
+const uploadImage = async (file, folder) => {
+  if (!file) return undefined;
+  const cloudinary = require("../config/cloudinary");
+  const dataUri = `data:${file.mimetype};base64,${file.buffer.toString("base64")}`;
+  const uploaded = await cloudinary.uploader.upload(dataUri, {
+    folder: folder || "asmbooking/drivers",
+    resource_type: "image",
+  });
+  return uploaded.secure_url;
+};
+
+const generateDriverCode = () => `DRV${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+
+exports.registerDriver = asyncHandler(async (req, res) => {
+  const {
+    name, email, phone, driverCode, licenseNumber, nationalId,
+    vehicleType, vehicleModel, vehicleNumber, vehicleColor,
+    serviceCategories, profileImage, licenseImage, nationalIdImage,
+    vehicleRegistration, insurance, inspectionCertificate,
+  } = req.body || {};
+
+  if (!name || !email || !phone || !licenseNumber || !vehicleModel || !vehicleNumber) {
+    res.status(400); throw new Error("Name, email, phone, license number, vehicle model and number are required");
+  }
+
+  if (!dbReady()) {
+    let cats = serviceCategories;
+    if (typeof cats === "string") {
+      try { cats = JSON.parse(cats); } catch { cats = cats.split(",").map((s) => s.trim()).filter(Boolean); }
+    }
+    if (!Array.isArray(cats)) cats = ["car"];
+    const emailLower = String(email).toLowerCase();
+    let user = state.users.find((u) => String(u.email).toLowerCase() === emailLower);
+    if (!user) {
+      if (!req.body?.password || String(req.body.password).length < 6) {
+        res.status(400); throw new Error("No account found with this email. Please create an account first.");
+      }
+      user = { _id: makeId("usr"), name, email: emailLower, phone, password: req.body.password, role: "driver", isVerified: false, verificationStatus: "pending", createdAt: new Date().toISOString() };
+      state.users.push(user);
+    } else {
+      user.name = name; user.phone = phone; user.role = "driver";
+      if (user.verificationStatus !== "approved") user.verificationStatus = "pending";
+      user.isVerified = false;
+    }
+    user.plateNumber = vehicleNumber;
+    user.vehicleModel = vehicleModel;
+    user.vehicleType = vehicleType || "car";
+    user.driverCode = driverCode || generateDriverCode();
+    user.serviceCategories = cats;
+    user.documents = {
+      ...(user.documents || {}),
+      licenseImage: licenseImage || "",
+      nationalIdImage: nationalIdImage || "",
+      vehicleRegistration: vehicleRegistration || "",
+      insurance: insurance || "",
+      inspectionCertificate: inspectionCertificate || "",
+      profileImage: profileImage || "",
+    };
+    user.verificationStatus = "pending";
+    user.rejectionReason = undefined;
+    return res.status(201).json({ success: true, data: { driverId: user._id, driverCode: user.driverCode, verificationStatus: "pending" }, source: "fallback" });
+  }
+
+  const files = { profileImage, licenseImage, nationalIdImage, vehicleRegistration, insurance, inspectionCertificate };
+  const uploadKeys = Object.keys(files).filter((k) => files[k] && files[k].buffer);
+  const urls = {};
+  for (const k of uploadKeys) {
+    try { urls[k] = await uploadImage(files[k], "asmbooking/drivers"); } catch (e) { urls[k] = files[k].path || ""; }
+  }
+
+  let user = await User.findOne({ email: String(email).toLowerCase() });
+  if (!user) {
+    user = await User.create({ name, email: String(email).toLowerCase(), phone, role: "driver", isVerified: false, verificationStatus: "pending" });
+  } else {
+    user.name = name; user.phone = phone; user.role = "driver";
+    if (urls.profileImage) user.profileImage = urls.profileImage;
+    if (user.verificationStatus !== "approved") user.verificationStatus = "pending";
+    await user.save();
+  }
+
+  let driver = await Driver.findOne({ user: user._id });
+  if (!driver) {
+    driver = await Driver.create({
+      user: user._id,
+      driverCode: driverCode || generateDriverCode(),
+      licenseNumber, nationalId, vehicleType, vehicleModel, vehicleNumber, vehicleColor,
+      serviceCategories: serviceCategories || ["car"],
+      documents: {
+        licenseImage: urls.licenseImage || driver?.documents?.licenseImage || "",
+        nationalIdImage: urls.nationalIdImage || driver?.documents?.nationalIdImage || "",
+        vehicleRegistration: urls.vehicleRegistration || driver?.documents?.vehicleRegistration || "",
+        insurance: urls.insurance || driver?.documents?.insurance || "",
+        inspectionCertificate: urls.inspectionCertificate || driver?.documents?.inspectionCertificate || "",
+        profileImage: urls.profileImage || driver?.documents?.profileImage || "",
+      },
+      isVerified: false,
+      verificationStatus: "pending",
+    });
+  } else {
+    driver.driverCode = driverCode || driver.driverCode;
+    driver.licenseNumber = licenseNumber; driver.nationalId = nationalId;
+    driver.vehicleType = vehicleType; driver.vehicleModel = vehicleModel;
+    driver.vehicleNumber = vehicleNumber; driver.vehicleColor = vehicleColor;
+    driver.serviceCategories = serviceCategories || driver.serviceCategories || ["car"];
+    if (urls.licenseImage) driver.documents.licenseImage = urls.licenseImage;
+    if (urls.nationalIdImage) driver.documents.nationalIdImage = urls.nationalIdImage;
+    if (urls.vehicleRegistration) driver.documents.vehicleRegistration = urls.vehicleRegistration;
+    if (urls.insurance) driver.documents.insurance = urls.insurance;
+    if (urls.inspectionCertificate) driver.documents.inspectionCertificate = urls.inspectionCertificate;
+    if (urls.profileImage) driver.documents.profileImage = urls.profileImage;
+    driver.verificationStatus = "pending"; driver.rejectionReason = undefined;
+    await driver.save();
+    user.verificationStatus = "pending"; user.isVerified = false; await user.save();
+  }
+
+  return res.status(201).json({ success: true, data: { driverId: driver._id, driverCode: driver.driverCode, verificationStatus: driver.verificationStatus } });
+});
+
+exports.getVerificationStatus = asyncHandler(async (req, res) => {
+  if (!dbReady()) {
+    const u = state.users.find((x) => String(x._id) === String(req.user.id) && x.role === "driver");
+    if (!u) return res.json({ success: true, data: { verificationStatus: "pending", driverCode: "", rejectionReason: "" } });
+    return res.json({ success: true, data: {
+      verificationStatus: u.verificationStatus || "pending",
+      rejectionReason: u.rejectionReason || "",
+      isVerified: !!u.isVerified,
+      driverCode: u.driverCode || "",
+      vehicle: { model: u.vehicleModel || "", number: u.plateNumber || "", type: u.vehicleType || "" },
+      documents: u.documents || {},
+    }});
+  }
+  const driver = await Driver.findOne({ user: req.user.id });
+  if (!driver) return res.json({ success: true, data: { verificationStatus: "pending", driverCode: "", rejectionReason: "" } });
+  res.json({ success: true, data: {
+    verificationStatus: driver.verificationStatus,
+    rejectionReason: driver.rejectionReason || "",
+    isVerified: driver.isVerified,
+    driverCode: driver.driverCode,
+    vehicle: { model: driver.vehicleModel, number: driver.vehicleNumber, type: driver.vehicleType },
+    documents: driver.documents,
+  }});
+});
+
+exports.rejectRide = asyncHandler(async (req, res) => {
+  const { reason } = req.body || {};
+  if (!reason) { res.status(400); throw new Error("Rejection reason is required"); }
+  const result = await reassignOrCancel({ rideId: req.params.id, rejectingDriverId: req.user.id, reason, byRole: "driver", expectedDriverId: req.user.id });
+  if (result.error) { res.status(result.status || 400); throw new Error(result.error); }
+  return res.json({ success: true, data: result.ride, reassigned: result.reassigned });
+});
+
+exports.confirmPickup = asyncHandler(async (req, res) => {
+  if (!dbReady()) {
+    const ride = state.rides.find((r) => r._id === req.params.id);
+    if (!ride) { res.status(404); throw new Error("Ride not found"); }
+    if (String(ride.driver?._id || ride.driver || "") !== String(req.user.id)) { res.status(403); throw new Error("Not your assigned ride"); }
+    if (!["accepted", "arrived"].includes(ride.status)) { res.status(400); throw new Error("Ride must be accepted or arrived first"); }
+    ride.status = "picked_up"; ride.pickupConfirmed = true;
+    addHistoryFallback(ride, "picked_up", "driver", "Passenger picked up");
+    pushNotification(ride.passenger?._id || ride.passenger, "Passenger picked up", "Passenger confirmed pickup.", ride._id);
+    return res.json({ success: true, data: ride });
+  }
+  const ride = await Ride.findById(req.params.id);
+  if (!ride) { res.status(404); throw new Error("Ride not found"); }
+  if (String(ride.driver) !== String(req.user.id)) { res.status(403); throw new Error("Not your assigned ride"); }
+  if (!["accepted", "arrived"].includes(ride.status)) { res.status(400); throw new Error("Ride must be accepted or arrived first"); }
+  ride.status = "picked_up"; ride.pickupConfirmed = true;
+  addHistoryDb(ride, "picked_up", "driver", "Passenger picked up");
+  await ride.save();
+  pushNotification(String(ride.passenger), "Passenger picked up", "Passenger confirmed pickup.", ride._id);
   res.json({ success: true, data: ride });
 });
 
 exports.completeRide = asyncHandler(async (req, res) => {
-  const ride = await Ride.findById(req.params.id);
-  if (!ride) {
-    res.status(404);
-    throw new Error("Ride not found");
+  const ACTIVE = ["accepted", "arrived", "picked_up", "in_progress"];
+  if (!dbReady()) {
+    const ride = state.rides.find((r) => String(r._id) === String(req.params.id));
+    if (!ride) { res.status(404); throw new Error("Ride not found"); }
+    if (String(ride.driver?._id || ride.driver || "") !== String(req.user.id)) { res.status(403); throw new Error("Not your assigned ride"); }
+    if (!ACTIVE.includes(ride.status)) { res.status(400); throw new Error("Ride cannot be completed in current status"); }
+    ride.status = "completed";
+    ride.rideEndTime = new Date().toISOString();
+    addHistoryFallback(ride, "completed", "driver", "Trip completed");
+    const fare = await finalizeRide(ride, true);
+    return res.json({ success: true, data: enrichFallbackRide(ride), fare, source: "fallback" });
   }
+  const ride = await Ride.findById(req.params.id);
+  if (!ride) { res.status(404); throw new Error("Ride not found"); }
+  if (String(ride.driver) !== String(req.user.id)) { res.status(403); throw new Error("Not your assigned ride"); }
+  if (!ACTIVE.includes(ride.status)) { res.status(400); throw new Error("Ride cannot be completed in current status"); }
   ride.status = "completed";
   ride.rideEndTime = new Date();
-  await ride.save();
-  res.json({ success: true, data: ride });
+  addHistoryDb(ride, "completed", "driver", "Trip completed");
+  const fare = await finalizeRide(ride, false);
+  res.json({ success: true, data: ride, fare });
 });

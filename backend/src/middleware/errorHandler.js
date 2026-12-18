@@ -3,34 +3,37 @@ const errorHandler = (err, req, res, next) => {
   error.message = err.message;
 
   if (err.name === "CastError") {
-    const message = "Resource not found";
-    error = { message, statusCode: 404 };
+    error = { message: "Resource not found", statusCode: 404 };
   }
 
   if (err.code === 11000) {
-    const field = Object.keys(err.keyValue)[0];
-    const message = `Duplicate ${field} entered`;
-    error = { message, statusCode: 400 };
+    const field = Object.keys(err.keyValue || {})[0] || "field";
+    error = { message: `Duplicate ${field} entered`, statusCode: 400 };
   }
 
   if (err.name === "ValidationError") {
-    const message = Object.values(err.errors).map((val) => val.message);
-    error = { message, statusCode: 400 };
+    const message = Object.values(err.errors || {}).map((val) => val.message);
+    error = { message: message.length ? message : "Validation failed", statusCode: 400 };
   }
 
   if (err.name === "JsonWebTokenError") {
-    const message = "Invalid token";
-    error = { message, statusCode: 401 };
+    error = { message: "Invalid token", statusCode: 401 };
   }
 
   if (err.name === "TokenExpiredError") {
-    const message = "Token expired";
-    error = { message, statusCode: 401 };
+    error = { message: "Token expired", statusCode: 401 };
   }
 
-  res.status(error.statusCode || 500).json({
+  if (err.name === "MulterError") {
+    const message = err.code === "LIMIT_FILE_SIZE" ? "Image too large (max 5MB)" : err.message;
+    error = { message, statusCode: 400 };
+  }
+
+  const statusCode = error.statusCode || err.statusCode || 500;
+  const message = error.message || "Server Error";
+  res.status(statusCode).json({
     success: false,
-    error: error.message || "Server Error",
+    error: message,
     ...(process.env.NODE_ENV === "development" && { stack: err.stack }),
   });
 };
