@@ -161,6 +161,17 @@ export function ClientRideDetailsScreen() {
           </View>
         </View>
 
+        {ride.otp ? (
+          <View style={styles.otpCard}>
+            <MaterialCommunityIcons name="shield-key-outline" size={22} color={Colors.primary} />
+            <View style={styles.otpInfo}>
+              <Text style={styles.otpLabel}>Trip code</Text>
+              <Text style={styles.otpHint}>Give this code to your driver when you get in the car.</Text>
+            </View>
+            <Text style={styles.otpCode}>{ride.otp}</Text>
+          </View>
+        ) : null}
+
         <View style={styles.mapSection}>
           <MapPanel
             pickup={ride.pickup?.coordinates?.length === 2 ? { address: ride.pickup.address, latitude: ride.pickup.coordinates[1], longitude: ride.pickup.coordinates[0] } : null}
@@ -325,6 +336,11 @@ export function ClientRideDetailsScreen() {
 }
 
 const styles = StyleSheet.create({
+  otpCard: { flexDirection: "row", alignItems: "center", marginHorizontal: 16, marginTop: 12, padding: 14, borderRadius: 12, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.primary },
+  otpInfo: { flex: 1, marginHorizontal: 10 },
+  otpLabel: { fontSize: 13, fontWeight: "700", color: Colors.textPrimary },
+  otpHint: { fontSize: 12, color: Colors.textSecondary, marginTop: 2 },
+  otpCode: { fontSize: 24, fontWeight: "800", letterSpacing: 4, color: Colors.primary },
   container: { flex: 1, backgroundColor: Colors.background },
   center: { padding: 32, alignItems: "center" },
   emptyCenter: { flex: 1, alignItems: "center", justifyContent: "center", padding: spacing.lg },

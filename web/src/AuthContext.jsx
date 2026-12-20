@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
-import { login, clearToken, getToken } from "./api";
+import { api, login, clearToken, getToken, setToken } from "./api";
 
 const AuthContext = createContext(null);
 
@@ -10,10 +10,12 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     const token = getToken();
     if (!token) { setLoading(false); return; }
-    // Validate token by hitting a lightweight endpoint; if invalid, api clears it.
-    fetch(`/api/admin/stats`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("unauthorized"))))
-      .then(() => setUser({ role: "admin" }))
+    // Validate the stored token and confirm the account is still an admin.
+    api("/auth/profile")
+      .then((res) => {
+        if (res.data?.role !== "admin") throw new Error("not admin");
+        setUser({ role: "admin", name: res.data.name || "Admin", email: res.data.email });
+      })
       .catch(() => clearToken())
       .finally(() => setLoading(false));
   }, []);
@@ -22,8 +24,10 @@ export function AuthProvider({ children }) {
     const res = await login(email, password);
     const token = res.data?.token;
     if (!token) throw new Error("Login failed");
-    localStorage.setItem("asm_admin_token", token);
-    setUser({ role: res.data?.role || "admin", name: res.data?.name || "Admin", email });
+    // The control centre is for administrators only.
+    if (res.data?.role !== "admin") throw new Error("This account does not have admin access.");
+    setToken(token);
+    setUser({ role: "admin", name: res.data?.name || "Admin", email });
     return res.data;
   }, []);
 

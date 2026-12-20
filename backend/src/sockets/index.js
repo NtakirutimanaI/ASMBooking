@@ -1,26 +1,44 @@
 const { Server } = require("socket.io");
-const jwt = require("jsonwebtoken");
+const mongoose = require("mongoose");
 const User = require("../models/User");
+const Ride = require("../models/Ride");
+const { verifyToken, loadAccount } = require("../middleware/auth");
+const { state } = require("../utils/fallbackStore");
+const { canViewRide, isRideDriver } = require("../utils/rideOps");
 
 let io;
 
+const dbReady = () => mongoose.connection.readyState === 1;
+
+const findRide = async (rideId) => {
+  if (!rideId) return null;
+  if (!dbReady()) return state.rides.find((r) => String(r._id) === String(rideId)) || null;
+  if (!mongoose.isValidObjectId(rideId)) return null;
+  return Ride.findById(rideId).select("passenger driver status");
+};
+
+const socketCorsOrigin = () => {
+  const raw = process.env.CLIENT_URL || "*";
+  if (raw === "*") return true;
+  return raw.split(",").map((s) => s.trim()).filter(Boolean);
+};
+
 const initSocket = (server) => {
   io = new Server(server, {
-    cors: {
-      origin: process.env.CLIENT_URL || "*",
-      methods: ["GET", "POST"],
-      credentials: true,
-    },
+    cors: { origin: socketCorsOrigin(), methods: ["GET", "POST"], credentials: true },
   });
 
   io.use(async (socket, next) => {
     try {
-      const token = socket.handshake.auth.token;
+      const token = socket.handshake.auth?.token;
       if (!token) return next(new Error("Authentication error"));
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
-      socket.userId = decoded.id;
-      socket.userRole = decoded.role;
-      await User.findByIdAndUpdate(decoded.id, { socketId: socket.id });
+      const decoded = verifyToken(token);
+      const account = await loadAccount(decoded.id);
+      if (!account) return next(new Error("Authentication error"));
+      socket.user = account;
+      socket.userId = account.id;
+      socket.userRole = account.role;
+      if (dbReady()) await User.findByIdAndUpdate(account.id, { socketId: socket.id });
       next();
     } catch (err) {
       next(new Error("Authentication error"));
@@ -28,26 +46,32 @@ const initSocket = (server) => {
   });
 
   io.on("connection", (socket) => {
-    console.log(`User connected: ${socket.userId} (${socket.userRole})`);
-
-    socket.on("join-ride-room", (rideId) => {
-      socket.join(`ride:${rideId}`);
+    // Only the ride's passenger, its driver, or an admin may join a ride room.
+    socket.on("join-ride-room", async (rideId) => {
+      try {
+        const ride = await findRide(rideId);
+        if (ride && canViewRide(socket.user, ride)) socket.join(`ride:${rideId}`);
+      } catch (e) { /* ignore */ }
     });
 
     socket.on("leave-ride-room", (rideId) => {
       socket.leave(`ride:${rideId}`);
     });
 
-    socket.on("driver-location-update", ({ rideId, location }) => {
-      io.to(`ride:${rideId}`).emit("driver-location", location);
+    // Only the assigned driver may broadcast their location for a ride.
+    socket.on("driver-location-update", async ({ rideId, location } = {}) => {
+      try {
+        const ride = await findRide(rideId);
+        if (ride && isRideDriver(socket.user, ride)) io.to(`ride:${rideId}`).emit("driver-location", location);
+      } catch (e) { /* ignore */ }
     });
 
-    socket.on("ride-status-update", ({ rideId, status }) => {
-      io.to(`ride:${rideId}`).emit("ride-status", status);
-    });
-
-    socket.on("disconnect", () => {
-      console.log(`User disconnected: ${socket.userId}`);
+    // Only the assigned driver or an admin may broadcast status changes.
+    socket.on("ride-status-update", async ({ rideId, status } = {}) => {
+      try {
+        const ride = await findRide(rideId);
+        if (ride && (isRideDriver(socket.user, ride) || socket.user.role === "admin")) io.to(`ride:${rideId}`).emit("ride-status", status);
+      } catch (e) { /* ignore */ }
     });
   });
 

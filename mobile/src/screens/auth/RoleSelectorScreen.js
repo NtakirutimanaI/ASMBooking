@@ -2,34 +2,32 @@
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { Colors, spacing, radius } from "../../theme/colors";
-import { useAuth } from "../../context/AuthContext";
 
+// Each role card opens the normal login screen. No credentials are stored in the app.
 const ROLES = [
-  { key: "client", label: "Passenger", desc: "Book rides and travel", color: Colors.primary, email: "passenger@asmbooking.com", password: "Passenger@123" },
-  { key: "driver", label: "Driver", desc: "Accept rides and earn", color: Colors.accent, email: "driver@asmbooking.com", password: "Driver@123" },
-  { key: "admin", label: "Admin", desc: "Manage platform", color: Colors.success, email: "info@directride.com", password: "DIRECTRIDE123@" },
+  { key: "client", label: "Passenger", desc: "Book rides and travel", color: Colors.primary },
+  { key: "driver", label: "Driver", desc: "Accept rides and earn", color: Colors.accent },
+  { key: "admin", label: "Admin", desc: "Manage platform", color: Colors.success },
 ];
 
 export function RoleSelectorScreen({ navigation }) {
-  const { login } = useAuth();
-
   return (
     <View style={styles.container}>
       <StatusBar style="light" backgroundColor={Colors.primary} />
       <View style={styles.header}>
-        <Text style={styles.title}>Quick test login</Text>
-        <Text style={styles.subtitle}>Use seeded accounts for testing</Text>
+        <Text style={styles.title}>Choose your role</Text>
+        <Text style={styles.subtitle}>Sign in with your DIRECT RIDE account</Text>
       </View>
       <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
         {ROLES.map((role) => (
           <TouchableOpacity
             key={role.key}
             style={[styles.card, { borderLeftWidth: 4, borderLeftColor: role.color }]}
-            onPress={() => login(role.email, role.password).catch(() => navigation.navigate("Login"))}
+            onPress={() => navigation.navigate("Login", { role: role.key })}
           >
             <View style={styles.info}>
               <Text style={styles.roleName}>{role.label}</Text>
-              <Text style={styles.roleDesc}>{role.email}</Text>
+              <Text style={styles.roleDesc}>{role.desc}</Text>
             </View>
             <Text style={styles.arrow}>›</Text>
           </TouchableOpacity>

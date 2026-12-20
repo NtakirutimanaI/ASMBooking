@@ -1,12 +1,19 @@
 import { API_BASE } from "./api";
+import { getToken } from "./storage";
 
 const GOOGLE_KEY = (typeof process !== "undefined" && process.env && process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY) || "";
 
 export const hasGoogleMaps = () => !!GOOGLE_KEY;
 
+// Calls to our own API (the maps proxy) need the signed-in user's token.
 const fetchJson = async (url) => {
   try {
-    const res = await fetch(url);
+    const headers = {};
+    if (String(url).startsWith(API_BASE)) {
+      const token = await getToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch(url, { headers });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) return null;
     return json;

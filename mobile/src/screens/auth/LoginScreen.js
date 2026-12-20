@@ -45,12 +45,6 @@ export function LoginScreen({ navigation }) {
     Alert.alert("Google sign-in", "Google sign-in is not configured yet.");
   };
 
-  const fill = (emailValue, passwordValue) => {
-    setEmail(emailValue);
-    setPassword(passwordValue);
-    setError("");
-  };
-
   return (
     <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
       <StatusBar style="light" backgroundColor={Colors.primary} />
@@ -135,21 +129,6 @@ export function LoginScreen({ navigation }) {
               <Text style={styles.footerLink}>Create an account</Text>
             </TouchableOpacity>
           </View>
-
-          <View style={styles.demoSection}>
-            <Text style={styles.demoTitle}>Test accounts</Text>
-            <View style={styles.demoRow}>
-              <TouchableOpacity style={styles.demoChip} onPress={() => fill("passenger@asmbooking.com", "Passenger@123")}>
-                <Text style={styles.demoChipText}>Passenger</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.demoChip} onPress={() => fill("driver@asmbooking.com", "Driver@123")}>
-                <Text style={styles.demoChipText}>Driver</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.demoChip} onPress={() => fill("info@directride.com", "")}>
-                <Text style={styles.demoChipText}>Admin</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -195,9 +174,4 @@ const styles = StyleSheet.create({
   footerRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", marginTop: 20, flexWrap: "wrap" },
   footerText: { color: Colors.textSecondary, fontSize: 13 },
   footerLink: { color: Colors.primary, fontSize: 13, fontWeight: "700", marginLeft: 4 },
-  demoSection: { marginTop: 18, paddingTop: 14, borderTopWidth: 1, borderTopColor: Colors.borderGrey },
-  demoTitle: { fontSize: 12, fontWeight: "700", color: Colors.textSecondary, marginBottom: 8 },
-  demoRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
-  demoChip: { backgroundColor: Colors.lightGrey, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, borderColor: Colors.borderGrey },
-  demoChipText: { color: Colors.primary, fontSize: 12, fontWeight: "700" },
 });

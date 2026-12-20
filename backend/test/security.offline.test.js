@@ -1,0 +1,51 @@
+// Offline development mode (no MongoDB): isolated temp data file.
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const { baseTestEnv, makeClient } = require("./helpers");
+const { registerSecurityTests } = require("./securityCases");
+
+const { creds } = baseTestEnv();
+Object.assign(process.env, {
+  SEED_ADMIN_EMAIL: creds.admin.email, SEED_ADMIN_PASSWORD: creds.admin.password,
+  SEED_PASSENGER_EMAIL: creds.passenger.email, SEED_PASSENGER_PASSWORD: creds.passenger.password,
+  SEED_DRIVER_EMAIL: creds.driver.email, SEED_DRIVER_PASSWORD: creds.driver.password,
+});
+
+// Simulate old offline data that still has a plaintext password.
+const LEGACY = { email: "legacy@test.local", password: "LegacyPlain#123" };
+fs.writeFileSync(process.env.FALLBACK_STATE_FILE, JSON.stringify({
+  users: [{ _id: "legacy-user-1", name: "Legacy User", email: LEGACY.email, phone: "+250700000050", password: LEGACY.password, role: "passenger" }],
+  rides: [],
+}));
+
+const ctx = { creds, mode: "offline" };
+let server;
+
+before(async () => {
+  const app = require("../src/app");
+  server = await app.startServer(0);
+  ctx.baseUrl = `http://127.0.0.1:${server.address().port}`;
+  ctx.api = makeClient(ctx.baseUrl);
+});
+
+after(() => new Promise((resolve) => server.close(resolve)));
+
+test("offline store: no plaintext passwords are kept, legacy accounts still log in", async () => {
+  const onDisk = JSON.parse(fs.readFileSync(process.env.FALLBACK_STATE_FILE, "utf8"));
+  for (const u of onDisk.users) {
+    assert.match(u.password, /^\$2[aby]\$/, `${u.email} password must be a bcrypt hash`);
+  }
+  assert.ok(!fs.readFileSync(process.env.FALLBACK_STATE_FILE, "utf8").includes(LEGACY.password));
+  assert.ok(!fs.readFileSync(process.env.FALLBACK_STATE_FILE, "utf8").includes(creds.admin.password));
+  const r = await ctx.api.post("/auth/login", LEGACY);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+});
+
+registerSecurityTests(ctx);
+
+test("offline store: new registrations are written hashed", async () => {
+  const onDisk = JSON.parse(fs.readFileSync(process.env.FALLBACK_STATE_FILE, "utf8"));
+  assert.ok(onDisk.users.length >= 5);
+  for (const u of onDisk.users) assert.match(u.password, /^\$2[aby]\$/, u.email);
+});

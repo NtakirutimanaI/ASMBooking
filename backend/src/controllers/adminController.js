@@ -8,7 +8,7 @@ const Withdrawal = require("../models/Withdrawal");
 const asyncHandler = require("express-async-handler");
 const mongoose = require("mongoose");
 const { state, makeId } = require("../utils/fallbackStore");
-const { enrichFallbackRide } = require("../utils/rideOps");
+const { enrichFallbackRide, sanitizeRide, sanitizeRides } = require("../utils/rideOps");
 
 const dbReady = () => mongoose.connection.readyState === 1;
 const notify = (userId, title, message, rideId) => {
@@ -69,7 +69,11 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
       .map(([label, value]) => ({ label, revenue: Math.round(value) }))
       .sort((a, b) => a.label.localeCompare(b.label));
 
+    // Only safe, non-secret driver fields (never password hashes or documents).
     const onlineDriverLocations = drivers
+      .filter((d) => d.isOnline && d.lastLocation)
+      .map((d) => ({ _id: d._id, name: d.name, plateNumber: d.plateNumber || "", vehicleModel: d.vehicleModel || "", lastLocation: d.lastLocation }));
+    const activeTrips = sanitizeRides(active, req.user);
     return res.json({ success: true, data: {
       source: "local",
       totalPassengers: users.filter((u) => u.role === "passenger").length,
@@ -93,7 +97,7 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
       complaints: complaints.length,
       totalUsers: users.length,
       monthlyRevenue,
-      recentRides: rides.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 50),
+      recentRides: sanitizeRides(rides.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 50), req.user),
     }});
   }
   const [users, rides, drivers, withdrawals, complaints] = await Promise.all([
@@ -247,7 +251,7 @@ exports.getAllRides = asyncHandler(async (req, res) => {
         driver: driver ? safeUser(driver) : r.driver || null,
       };
     });
-    return res.json({ success: true, data });
+    return res.json({ success: true, data: sanitizeRides(data, req.user) });
   }
   const rides = await Ride.find().populate("passenger driver", "name email phone role profileImage plateNumber vehicleModel isOnline lastLocation rating").sort({ createdAt: -1 });
   res.json({ success: true, data: rides });
@@ -284,7 +288,7 @@ const passengerId = ride.passenger?._id || ride.passenger;
     ride.statusHistory.push({ status: "assigned", at: new Date().toISOString(), by: "admin", note: `Assigned to ${driver.name}` });
     notify(passengerId, "Driver assigned", `Driver ${driver.name} (${ride.assignedPlateNumber || "plate pending"}) is assigned. Pickup time: ${scheduledTime}. Track driver location in My Rides.`, ride._id);
 notify(driver._id, "New mission assigned", `Admin assigned you a ride for ${passenger?.name || "passenger"}. Pickup: ${ride.pickup?.address || "-"} -> ${ride.dropoff?.address || "-"}. Time: ${scheduledTime}.`, ride._id);
-    return res.json({ success: true, data: enrichFallbackRide(ride) });
+    return res.json({ success: true, data: sanitizeRide(enrichFallbackRide(ride), req.user) });
   }
 
   const ride = await Ride.findById(req.params.id);
@@ -374,7 +378,7 @@ exports.cancelRideAdmin = asyncHandler(async (req, res) => {
     const ride = state.rides.find((r) => String(r._id) === String(req.params.id));
     if (!ride) { res.status(404); throw new Error("Ride not found"); }
     ride.status = "cancelled"; ride.cancelledBy = "admin"; if (reason) ride.cancellationReason = reason;
-    return res.json({ success: true, data: ride });
+    return res.json({ success: true, data: sanitizeRide(ride, req.user) });
   }
   const ride = await Ride.findById(req.params.id);
   if (!ride) { res.status(404); throw new Error("Ride not found"); }

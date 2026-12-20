@@ -3,7 +3,10 @@ const User = require("../models/User");
 const asyncHandler = require("express-async-handler");
 const mongoose = require("mongoose");
 const { state, makeId } = require("../utils/fallbackStore");
-const { autoAssign, enrichFallbackRide, haversineKm } = require("../utils/rideOps");
+const { autoAssign, enrichFallbackRide, haversineKm, canViewRide, isRidePassenger, sanitizeRide, sanitizeRides } = require("../utils/rideOps");
+
+// Statuses in which a passenger may still cancel (not once the trip has started or ended).
+const PASSENGER_CANCELLABLE = ["requested", "assigned", "time_proposed", "accepted", "arrived"];
 const dbReady = () => mongoose.connection.readyState === 1;
 
 const pushNotification = (userId, title, message, rideId) => {
@@ -64,7 +67,7 @@ exports.requestRide = asyncHandler(async (req, res) => {
       pushNotification(req.user.id, "No drivers available", `No driver is currently available${km ? ` within ${km} km` : ""}. Your request is pending admin assignment.${reqTime ? ` Requested: ${reqTime}.` : ""}`, ride._id);
     await notifyAdmins("New ride request", `${req.user.name || "Passenger"} requested a ride (${km ? `${km} km` : "distance pending"}).${reqTime ? ` Requested time: ${reqTime}.` : ""} No driver is currently available.`, created._id);
     }
-    return res.status(201).json({ success: true, data: enrichFallbackRide(ride), source: "fallback" });
+    return res.status(201).json({ success: true, data: sanitizeRide(enrichFallbackRide(ride), req.user), source: "fallback" });
   }
 
   const created = await Ride.create({
@@ -87,7 +90,7 @@ exports.requestRide = asyncHandler(async (req, res) => {
     await notifyAdmins("New ride request", `${req.user.name || "Passenger"} requested a ride (${km ? `${km} km` : "distance pending"}).${reqTime ? ` Requested time: ${reqTime}.` : ""} No driver is currently available.`, ride._id);
   }
   const populated = await Ride.findById(created._id).populate("driver passenger", "name phone email role profileImage plateNumber vehicleModel rating isOnline");
-  res.status(201).json({ success: true, data: populated });
+  res.status(201).json({ success: true, data: sanitizeRide(populated, req.user) });
 });
 
 exports.getMyRides = asyncHandler(async (req, res) => {
@@ -95,21 +98,22 @@ if (!dbReady()) {
     const data = state.rides
       .filter((r) => String(r.passenger?._id || r.passenger) === String(req.user.id))
       .map(enrichFallbackRide);
-    return res.json({ success: true, data });
+    return res.json({ success: true, data: sanitizeRides(data, req.user) });
   }
-  const rides = await Ride.find({ passenger: req.user.id }).populate("driver", "name phone profileImage plateNumber vehicleModel lastLocation isOnline rating").sort({ createdAt: -1 });
-  res.json({ success: true, data: rides });
+  const rides = await Ride.find({ passenger: req.user.id }).select("+otp").populate("driver", "name phone profileImage plateNumber vehicleModel lastLocation isOnline rating").sort({ createdAt: -1 });
+  res.json({ success: true, data: sanitizeRides(rides, req.user) });
 });
 
 exports.getRideById = asyncHandler(async (req, res) => {
 if (!dbReady()) {
     const ride = state.rides.find((r) => String(r._id) === String(req.params.id));
-    if (!ride) { res.status(404); throw new Error("Ride not found"); }
-    return res.json({ success: true, data: enrichFallbackRide(ride) });
+    if (!ride || !canViewRide(req.user, ride)) { res.status(404); throw new Error("Ride not found"); }
+    return res.json({ success: true, data: sanitizeRide(enrichFallbackRide(ride), req.user) });
   }
-  const ride = await Ride.findById(req.params.id).populate("passenger driver", "name phone email role profileImage plateNumber vehicleModel rating");
-  if (!ride) { res.status(404); throw new Error("Ride not found"); }
-  res.json({ success: true, data: ride });
+  if (!mongoose.isValidObjectId(req.params.id)) { res.status(404); throw new Error("Ride not found"); }
+  const ride = await Ride.findById(req.params.id).select("+otp").populate("passenger driver", "name phone email role profileImage plateNumber vehicleModel rating");
+  if (!ride || !canViewRide(req.user, ride)) { res.status(404); throw new Error("Ride not found"); }
+  res.json({ success: true, data: sanitizeRide(ride, req.user) });
 });
 
 exports.getNearbyDrivers = asyncHandler(async (req, res) => {
@@ -128,7 +132,6 @@ exports.getNearbyDrivers = asyncHandler(async (req, res) => {
         drivers.push({
           _id: u._id,
           name: u.name,
-          phone: u.phone,
           vehicleType: u.vehicleType || "car",
           plateNumber: u.plateNumber || "N/A",
           rating: u.rating || 0,
@@ -141,7 +144,7 @@ exports.getNearbyDrivers = asyncHandler(async (req, res) => {
     return res.json({ success: true, data: drivers, source: "fallback" });
   }
 
-  const allDrivers = await User.find({ role: "driver", isVerified: true }).select("name phone plateNumber vehicleType rating lastLocation isOnline");
+  const allDrivers = await User.find({ role: "driver", isVerified: true }).select("name plateNumber vehicleType rating lastLocation isOnline");
   allDrivers.forEach((d) => {
     const coords = d.lastLocation?.coordinates || [d.lastLocation?.longitude, d.lastLocation?.latitude];
     if (!coords || coords.length < 2) return;
@@ -150,7 +153,6 @@ exports.getNearbyDrivers = asyncHandler(async (req, res) => {
       drivers.push({
         _id: d._id,
         name: d.name,
-        phone: d.phone,
         vehicleType: d.vehicleType || "car",
         plateNumber: d.plateNumber || "N/A",
         rating: d.rating || 0,
@@ -165,17 +167,19 @@ exports.getNearbyDrivers = asyncHandler(async (req, res) => {
 exports.cancelRide = asyncHandler(async (req, res) => {
   if (!dbReady()) {
     const ride = state.rides.find((r) => r._id === req.params.id);
-    if (!ride) { res.status(404); throw new Error("Ride not found"); }
+    if (!ride || !isRidePassenger(req.user, ride)) { res.status(404); throw new Error("Ride not found"); }
+    if (!PASSENGER_CANCELLABLE.includes(ride.status)) { res.status(400); throw new Error("This ride can no longer be cancelled"); }
     ride.status = "cancelled";
     ride.cancelledBy = "passenger";
     ride.cancellationReason = req.body?.reason || "Cancelled by passenger";
     addHistoryFallback(ride, "cancelled", "passenger", ride.cancellationReason);
     pushNotification(ride.passenger?._id || ride.passenger, "Ride cancelled", "Your ride request was cancelled.", ride._id);
     if (ride.driver) pushNotification(ride.driver?._id || ride.driver, "Ride cancelled", "A ride assigned to you was cancelled by the passenger.", ride._id);
-    return res.json({ success: true, data: ride });
+    return res.json({ success: true, data: sanitizeRide(ride, req.user) });
   }
-  const ride = await Ride.findById(req.params.id);
-  if (!ride) { res.status(404); throw new Error("Ride not found"); }
+  const ride = mongoose.isValidObjectId(req.params.id) ? await Ride.findById(req.params.id) : null;
+  if (!ride || !isRidePassenger(req.user, ride)) { res.status(404); throw new Error("Ride not found"); }
+  if (!PASSENGER_CANCELLABLE.includes(ride.status)) { res.status(400); throw new Error("This ride can no longer be cancelled"); }
   ride.status = "cancelled";
   ride.cancelledBy = "passenger";
   ride.cancellationReason = req.body?.reason || "Cancelled by passenger";
@@ -183,7 +187,7 @@ exports.cancelRide = asyncHandler(async (req, res) => {
   await ride.save();
   pushNotification(String(ride.passenger), "Ride cancelled", "Your ride request was cancelled.", ride._id);
   if (ride.driver) pushNotification(String(ride.driver), "Ride cancelled", "A ride assigned to you was cancelled by the passenger.", ride._id);
-  res.json({ success: true, data: ride });
+  res.json({ success: true, data: sanitizeRide(ride, req.user) });
 });
 
 exports.confirmPayment = asyncHandler(async (req, res) => {
@@ -192,19 +196,23 @@ exports.confirmPayment = asyncHandler(async (req, res) => {
     const ride = state.rides.find((r) => r._id === req.params.id);
     if (!ride) { res.status(404); throw new Error("Ride not found"); }
     if (String(ride.passenger?._id || ride.passenger) !== String(req.user.id)) { res.status(403); throw new Error("Not authorized"); }
+    if (ride.status === "cancelled") { res.status(400); throw new Error("Cannot pay for a cancelled ride"); }
+    if (ride.paymentStatus === "paid") { res.status(400); throw new Error("This ride is already paid"); }
     ride.paymentStatus = "paid";
     if (method) ride.paymentMethod = method;
     pushNotification(req.user.id, "Payment confirmed", `Payment confirmed for ${Number(ride.fare || 0).toLocaleString()} RWF.`, ride._id);
-    return res.json({ success: true, data: ride });
+    return res.json({ success: true, data: sanitizeRide(ride, req.user) });
   }
-  const ride = await Ride.findById(req.params.id);
+  const ride = mongoose.isValidObjectId(req.params.id) ? await Ride.findById(req.params.id) : null;
   if (!ride) { res.status(404); throw new Error("Ride not found"); }
   if (String(ride.passenger) !== String(req.user.id)) { res.status(403); throw new Error("Not authorized"); }
+  if (ride.status === "cancelled") { res.status(400); throw new Error("Cannot pay for a cancelled ride"); }
+  if (ride.paymentStatus === "paid") { res.status(400); throw new Error("This ride is already paid"); }
   ride.paymentStatus = "paid";
   if (method) ride.paymentMethod = method;
   await ride.save();
   pushNotification(req.user.id, "Payment confirmed", `Payment confirmed for ${Number(ride.fare || 0).toLocaleString()} RWF.`, ride._id);
-  res.json({ success: true, data: ride });
+  res.json({ success: true, data: sanitizeRide(ride, req.user) });
 });
 
 exports.getNotifications = asyncHandler(async (req, res) => {
@@ -243,7 +251,7 @@ exports.rebookRide = asyncHandler(async (req, res) => {
     const { assigned, driver } = await autoAssign(newRide, true);
     return res.status(201).json({ success: true, data: enrichFallbackRide(newRide), source: "fallback" });
   }
-  const ride = await Ride.findById(req.params.id);
+  const ride = mongoose.isValidObjectId(req.params.id) ? await Ride.findById(req.params.id) : null;
   if (!ride) { res.status(404); throw new Error("Ride not found"); }
   if (String(ride.passenger) !== String(req.user.id)) { res.status(403); throw new Error("Not authorized"); }
   const created = await Ride.create({
@@ -272,14 +280,15 @@ exports.rescheduleRide = asyncHandler(async (req, res) => {
     if (!["requested", "accepted", "assigned", "time_proposed"].includes(ride.status)) { res.status(400); throw new Error("Cannot reschedule a ride in current status"); }
     ride.requestedTime = req.body.requestedTime;
     addHistoryFallback(ride, "time_proposed", "passenger", `Rescheduled to ${req.body.requestedTime}`);
-    return res.json({ success: true, data: enrichFallbackRide(ride) });
+    return res.json({ success: true, data: sanitizeRide(enrichFallbackRide(ride), req.user) });
   }
-  const ride = await Ride.findById(req.params.id);
+  const ride = mongoose.isValidObjectId(req.params.id) ? await Ride.findById(req.params.id) : null;
   if (!ride) { res.status(404); throw new Error("Ride not found"); }
   if (String(ride.passenger) !== String(req.user.id)) { res.status(403); throw new Error("Not authorized"); }
+  if (!["requested", "accepted", "assigned", "time_proposed"].includes(ride.status)) { res.status(400); throw new Error("Cannot reschedule a ride in current status"); }
   ride.requestedTime = req.body.requestedTime;
   ride.status = "time_proposed";
   ride.statusHistory.push({ status: "time_proposed", at: new Date(), by: "passenger", note: `Rescheduled to ${req.body.requestedTime}` });
   await ride.save();
-  res.json({ success: true, data: ride });
+  res.json({ success: true, data: sanitizeRide(ride, req.user) });
 });

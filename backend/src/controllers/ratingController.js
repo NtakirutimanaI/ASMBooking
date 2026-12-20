@@ -4,7 +4,16 @@ const Ride = require("../models/Ride");
 const Rating = require("../models/Rating");
 const User = require("../models/User");
 const { state, makeId } = require("../utils/fallbackStore");
-const { recomputeDriverStatsFallback } = require("../utils/rideOps");
+const { recomputeDriverStatsFallback, passengerIdOf, driverIdOf } = require("../utils/rideOps");
+
+// A rating must go to the other person on the ride (passenger <-> driver).
+const counterpartOf = (ride, uid) => {
+  const p = passengerIdOf(ride);
+  const d = driverIdOf(ride);
+  if (uid === p) return d;
+  if (uid === d) return p;
+  return "";
+};
 
 const dbReady = () => mongoose.connection.readyState === 1;
 
@@ -34,6 +43,7 @@ exports.createRating = asyncHandler(async (req, res) => {
       res.status(403); throw new Error("Not part of this ride");
     }
     if (ride.status !== "completed") { res.status(400); throw new Error("You can rate only completed rides"); }
+    if (!counterpartOf(ride, uid) || counterpartOf(ride, uid) !== String(toUserId)) { res.status(400); throw new Error("You can only rate the other person on this ride"); }
     const existing = state.ratings && state.ratings.find((x) => String(x.ride) === String(rideId) && String(x.fromUser) === uid);
     if (existing) { res.status(400); throw new Error("You already rated this ride"); }
     state.ratings = state.ratings || [];
@@ -46,13 +56,14 @@ if (fromRole === "passenger") ride.ratedByPassenger = true;
     return res.status(201).json({ success: true, data: rating, source: "fallback" });
   }
 
-  const ride = await Ride.findById(rideId);
+  const ride = mongoose.isValidObjectId(rideId) ? await Ride.findById(rideId) : null;
   if (!ride) { res.status(404); throw new Error("Ride not found"); }
   const uid = String(req.user.id);
   if (String(ride.passenger) !== uid && String(ride.driver) !== uid) {
     res.status(403); throw new Error("Not part of this ride");
   }
   if (ride.status !== "completed") { res.status(400); throw new Error("You can rate only completed rides"); }
+  if (!counterpartOf(ride, uid) || counterpartOf(ride, uid) !== String(toUserId)) { res.status(400); throw new Error("You can only rate the other person on this ride"); }
   const dup = await Rating.findOne({ ride: rideId, fromUser: uid });
   if (dup) { res.status(400); throw new Error("You already rated this ride"); }
   const fromRole = req.user.role;

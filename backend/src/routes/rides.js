@@ -2,12 +2,14 @@
 const router = express.Router();
 const { body, param } = require("express-validator");
 const { requestRide, getMyRides, getRideById, cancelRide, getNotifications, markNotificationsRead, confirmPayment, rebookRide, rescheduleRide, getNearbyDrivers } = require("../controllers/rideController");
-const { protect } = require("../middleware/auth");
+const { protect, authorize } = require("../middleware/auth");
+const passengerOnly = authorize("passenger");
 const validate = require("../middleware/validate");
 
 router.post(
   "/",
   protect,
+  passengerOnly,
   [
     body("pickup.address").notEmpty().withMessage("Pickup address is required"),
     body("pickup.coordinates").isArray().withMessage("Pickup coordinates required"),
@@ -27,14 +29,14 @@ router.post(
   validate,
   requestRide
 );
-router.get("/my", protect, getMyRides);
+router.get("/my", protect, passengerOnly, getMyRides);
 router.get("/notifications", protect, getNotifications);
 router.put("/notifications/read", protect, markNotificationsRead);
 router.get("/nearby-drivers", protect, getNearbyDrivers);
 router.get("/:id", protect, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, getRideById);
-router.put("/:id/cancel", protect, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, cancelRide);
-router.put("/:id/pay", protect, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, confirmPayment);
-router.post("/:id/rebook", protect, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, rebookRide);
-router.put("/:id/reschedule", protect, [param("id").notEmpty().withMessage("Invalid ride ID"), body("requestedTime").notEmpty().withMessage("Requested time is required")], validate, rescheduleRide);
+router.put("/:id/cancel", protect, passengerOnly, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, cancelRide);
+router.put("/:id/pay", protect, passengerOnly, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, confirmPayment);
+router.post("/:id/rebook", protect, passengerOnly, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, rebookRide);
+router.put("/:id/reschedule", protect, passengerOnly, [param("id").notEmpty().withMessage("Invalid ride ID"), body("requestedTime").notEmpty().withMessage("Requested time is required")], validate, rescheduleRide);
 
 module.exports = router;

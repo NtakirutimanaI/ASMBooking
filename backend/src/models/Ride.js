@@ -37,6 +37,10 @@ const rideSchema = new mongoose.Schema(
     paymentStatus: { type: String, enum: ["pending", "paid", "failed"], default: "pending" },
     cancelledBy: { type: String, enum: ["passenger", "driver", "admin"] },
     cancellationReason: { type: String, trim: true, maxlength: [200, "Cancellation reason too long"] },
+    // Trip start code: shown only to the passenger, verified when the driver starts the trip.
+    // Excluded from queries by default; load explicitly with .select("+otp").
+    otp: { type: String, select: false },
+    pickupConfirmed: { type: Boolean, default: false },
     ratedByPassenger: { type: Boolean, default: false },
     ratedByDriver: { type: Boolean, default: false },
     statusHistory: [

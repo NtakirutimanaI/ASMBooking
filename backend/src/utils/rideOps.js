@@ -208,7 +208,32 @@ const reassignOrCancel = async ({ rideId, rejectingDriverId, reason, byRole = "d
   return { ride: enrichFallbackRide(ride), reassigned: false };
 };
 
+// ---- Access control helpers -------------------------------------------------
+
+const idOf = (v) => (v && typeof v === "object" ? String(v._id || "") : v ? String(v) : "");
+const passengerIdOf = (ride) => idOf(ride?.passenger);
+const driverIdOf = (ride) => idOf(ride?.driver);
+
+const isRidePassenger = (user, ride) => !!user && passengerIdOf(ride) === String(user.id);
+const isRideDriver = (user, ride) => !!user && !!driverIdOf(ride) && driverIdOf(ride) === String(user.id);
+const canViewRide = (user, ride) => !!user && (user.role === "admin" || isRidePassenger(user, ride) || isRideDriver(user, ride));
+
+// The trip code is shown only to the ride's passenger, and only while it is useful.
+const OTP_VISIBLE_STATUSES = ["accepted", "arrived", "picked_up"];
+
+// Returns a plain copy of a ride that is safe to send to `viewer`.
+const sanitizeRide = (ride, viewer) => {
+  if (!ride) return ride;
+  const plain = typeof ride.toObject === "function" ? ride.toObject() : { ...ride };
+  const showOtp = viewer && isRidePassenger(viewer, plain) && OTP_VISIBLE_STATUSES.includes(plain.status);
+  if (!showOtp) delete plain.otp;
+  return plain;
+};
+const sanitizeRides = (rides, viewer) => (rides || []).map((r) => sanitizeRide(r, viewer));
+
 module.exports = {
+  idOf, passengerIdOf, driverIdOf, isRidePassenger, isRideDriver, canViewRide,
+  OTP_VISIBLE_STATUSES, sanitizeRide, sanitizeRides,
   dbReady, COMMISSION, PRICE_PER_KM, DEFAULT_RADIUS_KM,
   toCoordArray, haversineKm, isVerified, pushNotification, toDriverCard,
   findAvailableDriver, computeFinalFare, enrichFallbackRide, autoAssign,
