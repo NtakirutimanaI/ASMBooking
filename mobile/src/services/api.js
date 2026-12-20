@@ -108,10 +108,13 @@ export const updateProfile = async (data) => {
 
 export const requestRide = async (rideData) => api("/rides", { method: "POST", body: JSON.stringify(rideData) });
 export const getMyRides = async () => api("/rides/my");
+export const getNearbyDrivers = async (lat, lng, radius = 3) => api(`/rides/nearby-drivers?lat=${lat}&lng=${lng}&radius=${radius}`);
 export const cancelRide = async (rideId) => api(`/rides/${rideId}/cancel`, { method: "PUT" });
 export const getNotifications = async () => api("/rides/notifications");
 export const markNotificationsRead = async () => api("/rides/notifications/read", { method: "PUT" });
 export const confirmRidePayment = async (rideId, paymentMethod) => api(`/rides/${rideId}/pay`, { method: "PUT", body: JSON.stringify({ paymentMethod }) });
+export const rebookRide = async (rideId) => api(`/rides/${rideId}/rebook`, { method: "POST" });
+export const rescheduleRide = async (rideId, requestedTime) => api(`/rides/${rideId}/reschedule`, { method: "PUT", body: JSON.stringify({ requestedTime }) });
 
 export const toggleAvailability = async (payload) =>
   api("/drivers/availability", { method: "PUT", body: JSON.stringify(typeof payload === "boolean" ? { isOnline: payload } : payload) });
@@ -132,6 +135,8 @@ export const updateUserRole = async (userId, role) => api(`/admin/users/${userId
 export const updateAdminUser = async (userId, payload) => api(`/admin/users/${userId}`, { method: "PUT", body: JSON.stringify(payload) });
 export const deleteAdminUser = async (userId) => api(`/admin/users/${userId}`, { method: "DELETE" });
 export const assignRideDriver = async (rideId, payload) => api(`/admin/rides/${rideId}/assign`, { method: "PUT", body: JSON.stringify(payload) });
+export const approveDriver = async (driverId) => api(`/admin/drivers/${driverId}/approve`, { method: "PUT" });
+export const rejectDriver = async (driverId, reason) => api(`/admin/drivers/${driverId}/reject`, { method: "PUT", body: JSON.stringify({ reason }) });
 
 export const createRating = async (payload) => api("/ratings", { method: "POST", body: JSON.stringify(payload) });
 export const getUserRatings = async (userId) => api(`/ratings/user/${userId}`);

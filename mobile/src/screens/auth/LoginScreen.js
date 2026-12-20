@@ -145,7 +145,7 @@ export function LoginScreen({ navigation }) {
               <TouchableOpacity style={styles.demoChip} onPress={() => fill("driver@asmbooking.com", "Driver@123")}>
                 <Text style={styles.demoChipText}>Driver</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.demoChip} onPress={() => fill("info@arrivalstayandmove.com", "ASMBooking123@")}>
+              <TouchableOpacity style={styles.demoChip} onPress={() => fill("info@directride.com", "")}>
                 <Text style={styles.demoChipText}>Admin</Text>
               </TouchableOpacity>
             </View>

@@ -30,8 +30,8 @@ export function AdminLiveMapScreen() {
 
   const active = rides.filter((ride) => !["completed", "cancelled"].includes(ride.status));
   const selected = active[0] || rides[0];
-  const pickup = selected?.pickup ? { address: selected.pickup.address, latitude: selected.pickup.coordinates?.[0], longitude: selected.pickup.coordinates?.[1] } : null;
-  const dropoff = selected?.dropoff ? { address: selected.dropoff.address, latitude: selected.dropoff.coordinates?.[0], longitude: selected.dropoff.coordinates?.[1] } : null;
+  const pickup = selected?.pickup ? { address: selected.pickup.address, latitude: selected.pickup.coordinates?.[1], longitude: selected.pickup.coordinates?.[0] } : null;
+  const dropoff = selected?.dropoff ? { address: selected.dropoff.address, latitude: selected.dropoff.coordinates?.[1], longitude: selected.dropoff.coordinates?.[0] } : null;
 
   return (
     <SafeAreaView style={styles.container} edges={["top"]}>

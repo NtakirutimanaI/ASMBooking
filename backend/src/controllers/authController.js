@@ -4,7 +4,7 @@ const asyncHandler = require("express-async-handler");
 const mongoose = require("mongoose");
 const { state, makeId } = require("../utils/fallbackStore");
 
-const generateToken = (id, role) => jwt.sign({ id, role }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRE });
+const generateToken = (id, role, name) => jwt.sign({ id, role, name }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRE });
 const dbReady = () => mongoose.connection.readyState === 1;
 
 exports.register = asyncHandler(async (req, res) => {
@@ -14,12 +14,12 @@ exports.register = asyncHandler(async (req, res) => {
     if (exists) { res.status(400); throw new Error("User already exists with this email"); }
     const user = { _id: makeId("user"), name, email: String(email).toLowerCase(), phone, password, role: "passenger", isOnline: false, profileImage: "" };
     state.users.push(user);
-    return res.status(201).json({ success: true, data: { _id: user._id, name: user.name, email: user.email, phone: user.phone, role: user.role, profileImage: "", token: generateToken(user._id, user.role) } });
+    return res.status(201).json({ success: true, data: { _id: user._id, name: user.name, email: user.email, phone: user.phone, role: user.role, profileImage: "", token: generateToken(user._id, user.role, user.name) } });
   }
   const exists = await User.findOne({ email });
   if (exists) { res.status(400); throw new Error("User already exists with this email"); }
   const user = await User.create({ name, email, phone, password, role: "passenger" });
-  res.status(201).json({ success: true, data: { _id: user._id, name: user.name, email: user.email, phone: user.phone, role: user.role, profileImage: user.profileImage || "", token: generateToken(user._id, user.role) } });
+  res.status(201).json({ success: true, data: { _id: user._id, name: user.name, email: user.email, phone: user.phone, role: user.role, profileImage: user.profileImage || "", token: generateToken(user._id, user.role, user.name) } });
 });
 
 exports.login = asyncHandler(async (req, res) => {
@@ -27,11 +27,11 @@ exports.login = asyncHandler(async (req, res) => {
   if (!dbReady()) {
     const u = state.users.find((x) => x.email.toLowerCase() === String(email).toLowerCase() && x.password === String(password));
     if (!u) { res.status(401); throw new Error("Invalid email or password"); }
-    return res.json({ success: true, data: { _id: u._id, name: u.name, email: u.email, phone: u.phone, role: u.role, profileImage: u.profileImage || "", token: generateToken(u._id, u.role) } });
+    return res.json({ success: true, data: { _id: u._id, name: u.name, email: u.email, phone: u.phone, role: u.role, profileImage: u.profileImage || "", token: generateToken(u._id, u.role, u.name) } });
   }
   const user = await User.findOne({ email }).select("+password");
   if (!user || !(await user.comparePassword(password))) { res.status(401); throw new Error("Invalid email or password"); }
-  res.json({ success: true, data: { _id: user._id, name: user.name, email: user.email, phone: user.phone, role: user.role, profileImage: user.profileImage || "", token: generateToken(user._id, user.role) } });
+  res.json({ success: true, data: { _id: user._id, name: user.name, email: user.email, phone: user.phone, role: user.role, profileImage: user.profileImage || "", token: generateToken(user._id, user.role, user.name) } });
 });
 
 exports.getProfile = asyncHandler(async (req, res) => {

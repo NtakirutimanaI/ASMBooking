@@ -7,9 +7,9 @@ import { useAuth } from "../context/AuthContext";
 
 const items = [
   { key: "Home", label: "Home", screen: "DriverHome", icon: "home-outline" },
-  { key: "My Rides", label: "My Rides", screen: "DriverMyRides", icon: "map-marker-path-outline" },
+  { key: "My Rides", label: "My Rides", screen: "DriverMyRides", icon: "map-marker-outline" },
   { key: "Availability", label: "Availability", screen: "DriverAvailability", icon: "calendar-clock-outline" },
-  { key: "Earnings", label: "Earnings", screen: "DriverEarnings", icon: "cash-multiple-outline" },
+  { key: "Earnings", label: "Earnings", screen: "DriverEarnings", icon: "cash-outline" },
   { key: "Performance", label: "Performance", screen: "DriverPerformance", icon: "chart-bar-outline" },
   { key: "Profile", label: "Profile", screen: "DriverProfile", icon: "account-outline" },
 ];

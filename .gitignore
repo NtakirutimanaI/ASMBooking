@@ -30,3 +30,22 @@ web-build/
 # Local fallback data
 .fallback-state.json
 backend/.fallback-state.json
+
+# Expo / Vite build outputs
+dist/
+dist-web/
+mobile/bundle_check.js
+
+# Local databases and fallback data (may contain personal data / plaintext credentials)
+*.db
+*.sqlite
+.fallback-state*.json
+backend/.fallback-state*.json
+
+# Local tooling and scratch artefacts
+chrome-profile/
+.kilo/
+tmp_patch/
+
+# Office lock/temp files
+~$*

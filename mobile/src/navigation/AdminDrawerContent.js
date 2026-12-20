@@ -1,5 +1,5 @@
 import React from "react";
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from "react-native";
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Image } from "react-native";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Colors, spacing, radius } from "../theme/colors";
@@ -32,9 +32,7 @@ export function AdminDrawerContent({ navigation, state }) {
   return (
     <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
       <View style={styles.header}>
-        <View style={styles.logoWrap}>
-          <MaterialCommunityIcons name="location-on" size={26} color={Colors.accent} />
-        </View>
+        <Image source={require("../../assets/direct_ride.png")} style={styles.logoImage} />
         <View style={styles.brandTexts}>
           <Text style={styles.brand}>DIRECT RIDE</Text>
           <Text style={styles.tagline}>Admin panel</Text>
@@ -80,7 +78,7 @@ export function AdminDrawerContent({ navigation, state }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.white },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: spacing.md, paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: Colors.border },
-  logoWrap: { width: 42, height: 42, borderRadius: 14, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
+  logoImage: { width: 42, height: 42, borderRadius: 14, backgroundColor: Colors.primary },
   brandTexts: { flex: 1 },
   brand: { fontSize: 17, fontWeight: "800", color: Colors.textPrimary },
   tagline: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },

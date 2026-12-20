@@ -1,5 +1,6 @@
 import React from "react";
 import { AdminSectionScreen } from "./AdminSectionScreen";
+import { AdminModuleScreen } from "./AdminModuleScreen";
 
 export function AdminPaymentsScreen() {
   return <AdminSectionScreen title="Payments & Finance" icon="credit-card-outline" description="Review payments, refunds, settlements and finance reports for DIRECT RIDE trips." />;
@@ -27,4 +28,38 @@ export function AdminSecurityScreen() {
 
 export function AdminSettingsScreen() {
   return <AdminSectionScreen title="System Settings" icon="cog-outline" description="Configure app settings, API integrations, notifications and platform preferences." />;
+}
+
+export function AdminLiveMapModuleScreen({ navigation, route }) {
+  return <AdminModuleScreen navigation={navigation} route={route} moduleKey="liveMap" />;
+}
+export function AdminPassengersModuleScreen({ navigation, route }) {
+  return <AdminModuleScreen navigation={navigation} route={route} moduleKey="passengers" />;
+}
+export function AdminDriversModuleScreen({ navigation, route }) {
+  return <AdminModuleScreen navigation={navigation} route={route} moduleKey="drivers" />;
+}
+export function AdminBookingsModuleScreen({ navigation, route }) {
+  return <AdminModuleScreen navigation={navigation} route={route} moduleKey="bookings" />;
+}
+export function AdminFinanceModuleScreen({ navigation, route }) {
+  return <AdminModuleScreen navigation={navigation} route={route} moduleKey="finance" />;
+}
+export function AdminPromotionsModuleScreen({ navigation, route }) {
+  return <AdminModuleScreen navigation={navigation} route={route} moduleKey="promotions" />;
+}
+export function AdminSupportModuleScreen({ navigation, route }) {
+  return <AdminModuleScreen navigation={navigation} route={route} moduleKey="support" />;
+}
+export function AdminNotificationsModuleScreen({ navigation, route }) {
+  return <AdminModuleScreen navigation={navigation} route={route} moduleKey="notifications" />;
+}
+export function AdminReportsModuleScreen({ navigation, route }) {
+  return <AdminModuleScreen navigation={navigation} route={route} moduleKey="reports" />;
+}
+export function AdminSecurityModuleScreen({ navigation, route }) {
+  return <AdminModuleScreen navigation={navigation} route={route} moduleKey="security" />;
+}
+export function AdminSettingsModuleScreen({ navigation, route }) {
+  return <AdminModuleScreen navigation={navigation} route={route} moduleKey="settings" />;
 }

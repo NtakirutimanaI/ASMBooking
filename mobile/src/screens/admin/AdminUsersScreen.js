@@ -7,7 +7,7 @@ import { AdminMenuButton } from "../../components/AdminMenuButton";
 import { getAdminUsers, updateAdminUser, deleteAdminUser } from "../../services/api";
 
 const ROLES = ["passenger", "driver"];
-const PROTECTED_ADMIN_EMAIL = "info@arrivalstayandmove.com";
+const PROTECTED_ADMIN_EMAIL = "info@directride.com";
 const isProtectedAdmin = (u) => String(u?.email || "").toLowerCase() === PROTECTED_ADMIN_EMAIL || String(u?._id || "") === "seed-admin-1";
 
 export function AdminUsersScreen() {

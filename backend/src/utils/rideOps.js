@@ -84,11 +84,12 @@ const findAvailableDriver = async ({ pickup, vehicleCategory, excludeDriverId, m
 };
 
 const computeFinalFare = (ride) => {
+  const km = Number(ride.distance) || 0;
+  const calculated = Math.round(km * PRICE_PER_KM);
   if (ride.priceOnConfirmation) {
-    const km = Number(ride.distance) || 0;
-    return Math.round(km * PRICE_PER_KM);
+    return calculated;
   }
-  return Number(ride.fare) || 0;
+  return Number(ride.fare || calculated);
 };
 
 const enrichFallbackRide = (ride) => {
@@ -105,6 +106,9 @@ const enrichFallbackRide = (ride) => {
 const autoAssign = async (ride, isFallback) => {
   const driver = await findAvailableDriver({ pickup: ride.pickup, vehicleCategory: ride.vehicleCategory });
   if (!driver) return { assigned: false, driver: null };
+  const km = Number(ride.distance) || 0;
+  const calculatedFare = Math.round(km * PRICE_PER_KM);
+  if (!ride.priceOnConfirmation) ride.fare = calculatedFare;
   if (isFallback) {
     ride.driver = driver._id;
     ride.status = "assigned";
@@ -124,21 +128,26 @@ const autoAssign = async (ride, isFallback) => {
 };
 
 const finalizeRide = async (ride, isFallback) => {
-  const fare = computeFinalFare(ride);
-  ride.fare = fare;
+  const km = Number(ride.distance) || 0;
+  const calculated = Math.round(km * PRICE_PER_KM);
+  if (!ride.priceOnConfirmation && ride.fare && ride.fare > 0) {
+    ride.fare = Number(ride.fare);
+  } else {
+    ride.fare = calculated;
+  }
   if (!ride.paymentStatus) ride.paymentStatus = "pending";
   const driverId = ride.driver?._id || ride.driver;
   if (driverId) {
     if (isFallback) {
       const d = state.users.find((u) => String(u._id) === String(driverId));
-      if (d) { d.totalRides = (d.totalRides || 0) + 1; d.earnings = (d.earnings || 0) + Math.round(fare * (1 - COMMISSION)); }
+      if (d) { d.totalRides = (d.totalRides || 0) + 1; d.earnings = (d.earnings || 0) + Math.round(ride.fare * (1 - COMMISSION)); }
     } else {
-      try { await Driver.updateOne({ user: driverId }, { $inc: { totalRides: 1, earnings: Math.round(fare * (1 - COMMISSION)) } }); } catch (e) {}
+      try { await Driver.updateOne({ user: driverId }, { $inc: { totalRides: 1, earnings: Math.round(ride.fare * (1 - COMMISSION)) } }); } catch (e) {}
     }
   }
   if (!isFallback) await ride.save();
-  pushNotification(ride.passenger?._id || ride.passenger, "Trip completed", `Your trip is completed. Fare: ${fare.toLocaleString()} RWF. Please confirm payment.`, ride._id);
-  return fare;
+  pushNotification(ride.passenger?._id || ride.passenger, "Trip completed", `Your trip is completed. Fare: ${ride.fare.toLocaleString()} RWF. Please confirm payment.`, ride._id);
+  return ride.fare;
 };
 
 const recomputeDriverStatsFallback = (userId) => {

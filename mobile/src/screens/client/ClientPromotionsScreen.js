@@ -25,8 +25,8 @@ export function ClientPromotionsScreen() {
           <MaterialCommunityIcons name="headset" size={24} color={Colors.white} />
           <Text style={styles.helpTitle}>Need an offer?</Text>
           <Text style={styles.helpText}>Contact your DIRECT RIDE admin or support for partner promotions.</Text>
-          <TouchableOpacity style={styles.linkButton} onPress={() => Linking.openURL("https://www.arrivalstayandmove.com")}>
-            <Text style={styles.linkText}>Visit arrivalstayandmove.com</Text>
+          <TouchableOpacity style={styles.linkButton} onPress={() => Linking.openURL("https://www.directride.com")}>
+            <Text style={styles.linkText}>Visit directride.com</Text>
           </TouchableOpacity>
         </View>
       </View>

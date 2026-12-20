@@ -5,6 +5,7 @@ const { state, makeId } = require("../utils/fallbackStore");
 
 const dbReady = () => mongoose.connection.readyState === 1;
 const COMMISSION_RATE = 0.2;
+const MIN_WITHDRAWAL = 1000;
 
 const buildSummary = (rides) => {
   const completed = rides.filter((r) => r.status === "completed");
@@ -26,15 +27,23 @@ const buildSummary = (rides) => {
   const commission = Math.round(totalEarnings * COMMISSION_RATE);
   const lastTrip = completed.slice().sort((a, b) => new Date(b.rideEndTime || b.createdAt) - new Date(a.rideEndTime || a.createdAt))[0];
 
-  const recent = completed.slice(0, 50).map((r) => ({
-    id: r._id,
-    fare: r.fare,
-    status: r.status,
-    paymentMethod: r.paymentMethod,
-    paymentStatus: r.paymentStatus,
-    createdAt: r.createdAt,
-    rideEndTime: r.rideEndTime,
-  }));
+  const recent = completed.slice(0, 50).map((r) => {
+    const rideCommission = Math.round(Number(r.fare || 0) * COMMISSION_RATE);
+    return {
+      id: r._id,
+      bookingReference: String(r._id || r.id).slice(-8).toUpperCase(),
+      fare: r.fare,
+      commission: rideCommission,
+      netEarnings: Number(r.fare || 0) - rideCommission,
+      status: r.status,
+      paymentMethod: r.paymentMethod,
+      paymentStatus: r.paymentStatus,
+      pickup: r.pickup ? { address: r.pickup.address || "Pickup", coordinates: r.pickup.coordinates } : null,
+      dropoff: r.dropoff ? { address: r.dropoff.address || "Destination", coordinates: r.dropoff.coordinates } : null,
+      createdAt: r.createdAt,
+      rideEndTime: r.rideEndTime,
+    };
+  });
 
   return {
     totalTrips: completed.length,
@@ -66,12 +75,19 @@ exports.requestWithdrawal = asyncHandler(async (req, res) => {
   const { amount } = req.body || {};
   const num = Number(amount);
   if (!num || num <= 0) { res.status(400); throw new Error("Valid withdrawal amount is required"); }
+  if (num < MIN_WITHDRAWAL) { res.status(400); throw new Error(`Minimum withdrawal amount is ${MIN_WITHDRAWAL.toLocaleString()} RWF`); }
+
+  // Prevent duplicate pending withdrawal requests
   if (!dbReady()) {
+    const existingPending = (state.withdrawals || []).find((w) => String(w.driver) === String(req.user.id) && w.status === "pending");
+    if (existingPending) { res.status(400); throw new Error("A withdrawal request is already pending. Please wait for it to be processed."); }
     const w = { _id: makeId("wd"), driver: String(req.user.id), amount: num, status: "pending", createdAt: new Date().toISOString() };
     state.withdrawals = (state.withdrawals || []).concat(w);
-    return res.json({ success: true, data: w });
+    return res.json({ success: true, data: w, minWithdrawal: MIN_WITHDRAWAL });
   }
-  return res.json({ success: true, data: { _id: makeId("wd"), driver: String(req.user.id), amount: num, status: "pending", createdAt: new Date().toISOString() } });
+  const existingPending = await require("../models/Withdrawal").findOne({ driver: req.user.id, status: "pending" });
+  if (existingPending) { res.status(400); throw new Error("A withdrawal request is already pending. Please wait for it to be processed."); }
+  return res.json({ success: true, data: { _id: makeId("wd"), driver: String(req.user.id), amount: num, status: "pending", createdAt: new Date().toISOString() }, minWithdrawal: MIN_WITHDRAWAL });
 });
 
 exports.getWithdrawals = asyncHandler(async (req, res) => {

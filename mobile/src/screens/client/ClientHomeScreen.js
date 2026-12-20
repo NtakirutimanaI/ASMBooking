@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, TouchableOpacity, StyleSheet, Animated, TextInput, ScrollView, Image, Alert, Dimensions, Keyboard, SafeAreaView, PanResponder } from "react-native";
+import { View, Text, TouchableOpacity, StyleSheet, Animated, TextInput, ScrollView, Image, Alert, Dimensions, Keyboard, SafeAreaView, PanResponder, ActivityIndicator } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
@@ -8,7 +8,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useLanguage } from "../../components/LanguageContext";
 import { LanguageSelector } from "../../components/LanguageSelector";
 import { MapPanel } from "../../components/MapPanel";
-import { getMyRides } from "../../services/api";
+import { getMyRides, getNearbyDrivers } from "../../services/api";
 import { reverseGeocode } from "../../services/maps";
 import * as Location from "expo-location";
 
@@ -38,16 +38,6 @@ const RECENT_DESTINATIONS = [
   { address: "Kigali Heights, Kigali", time: "Today 08:30" },
   { address: "Kimironko Market, Kigali", time: "Yesterday 14:20" },
   { address: "Convention Centre, Kigali", time: "Dec 15 10:00" },
-];
-
-const NEARBY_DRIVERS = [
-  { id: 1, name: "Jean C.", photo: null, vehicle: "Toyota Corolla", plate: "RAB 123A", distance: "0.3 km", eta: "2 min", type: "4seats", rating: 4.9 },
-  { id: 2, name: "Marie U.", photo: null, vehicle: "Honda CBR", plate: "RAC 456B", distance: "0.5 km", eta: "1 min", type: "moto", rating: 4.8 },
-  { id: 3, name: "Paul K.", photo: null, vehicle: "Hyundai H1", plate: "RAD 789C", distance: "0.8 km", eta: "3 min", type: "12seats", rating: 4.7 },
-  { id: 4, name: "Grace M.", photo: null, vehicle: "Tesla Model 3", plate: "RAE 101E", distance: "0.6 km", eta: "2 min", type: "electric", rating: 4.9 },
-  { id: 5, name: "David R.", photo: null, vehicle: "Toyota Land Cruiser", plate: "RAF 202F", distance: "1.2 km", eta: "4 min", type: "luxury", rating: 5.0 },
-  { id: 6, name: "Lina P.", photo: null, vehicle: "Suzuki Swift", plate: "RAH 310G", distance: "3.1 km", eta: "6 min", type: "4seats", rating: 4.6 },
-  { id: 7, name: "Marko B.", photo: null, vehicle: "Nissan Frontier", plate: "RAJ 777K", distance: "4.5 km", eta: "8 min", type: "4seats", rating: 4.4 },
 ];
 
 const PROMOS = [
@@ -101,6 +91,9 @@ export function ClientHomeScreen() {
   const [isBooking, setIsBooking] = useState(false);
   const [activeRide, setActiveRide] = useState(null);
   const [walletBalance, setWalletBalance] = useState(0);
+  const [nearbyDrivers, setNearbyDrivers] = useState([]);
+  const [nearbyDriversLoading, setNearbyDriversLoading] = useState(false);
+  const [nearbyDriversError, setNearbyDriversError] = useState("");
   const panRef = useRef(new Animated.Value(0)).current;
   const headerSlideRef = useRef(new Animated.Value(0)).current;
   const sheetRef = useRef(null);
@@ -143,10 +136,6 @@ export function ClientHomeScreen() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const vehicle = useMemo(() => VEHICLES.find((v) => v.key === selectedVehicle) || VEHICLES[0], [selectedVehicle]);
-  const nearbyDrivers = useMemo(() => {
-    const parseKm = (s) => parseFloat(String(s).replace(/[^0-9.]/g, "")) || 0;
-    return NEARBY_DRIVERS.filter((d) => parseKm(d.distance) <= 3);
-  }, []);
   const baseFare = 2300;
   const distanceKm = 8.5;
   const durationMin = 18;
@@ -200,8 +189,35 @@ export function ClientHomeScreen() {
         village: geo?.village || "",
       }));
       snapSheet(BOTTOM_SHEET_PEEK_HEIGHT);
+      await fetchNearbyDrivers(latitude, longitude);
     } catch (e) {
       Alert.alert("Location", "Could not get current location. Enable GPS on your device.");
+    }
+  };
+
+  const fetchNearbyDrivers = async (lat, lng) => {
+    setNearbyDriversLoading(true);
+    setNearbyDriversError("");
+    try {
+      const res = await getNearbyDrivers(lat, lng, 3);
+      const data = res.data || [];
+      setNearbyDrivers(data.map((d) => ({
+        id: d._id,
+        name: d.name,
+        vehicle: d.vehicleType || "Car",
+        plate: d.plateNumber || "N/A",
+        distance: `${d.distance} km`,
+        eta: `${Math.max(1, Math.round(d.distance * 3))} min`,
+        type: d.vehicleType || "4seats",
+        rating: d.rating || 0,
+        phone: d.phone,
+        isOnline: d.isOnline,
+      })));
+    } catch (e) {
+      setNearbyDriversError(e.message || "Failed to load nearby drivers");
+      setNearbyDrivers([]);
+    } finally {
+      setNearbyDriversLoading(false);
     }
   };
 
@@ -247,7 +263,7 @@ export function ClientHomeScreen() {
     if (!destination.address) { Alert.alert("Set destination", "Please enter a destination to continue."); return; }
     setIsBooking(true);
     setTimeout(() => {
-      const driver = NEARBY_DRIVERS.find((d) => d.type === selectedVehicle) || NEARBY_DRIVERS[0];
+      const driver = nearbyDrivers.find((d) => d.type === selectedVehicle) || nearbyDrivers[0];
       setActiveRide({
         id: Date.now().toString(),
         pickup: pickup.address,
@@ -343,7 +359,7 @@ export function ClientHomeScreen() {
       <SafeAreaView style={styles.activeContainer} edges={["top", "bottom"]}>
         <StatusBar style="light" backgroundColor="transparent" translucent />
         <View style={styles.activeMapContainer}>
-          <MapPanel pickup={pickup.latitude ? { address: pickup.address, latitude: pickup.latitude, longitude: pickup.longitude } : null} dropoff={destination.latitude ? { address: destination.address, latitude: destination.latitude, longitude: destination.longitude } : null} style={StyleSheet.absoluteFill} />
+          <MapPanel pickup={pickup.latitude ? { address: pickup.address, latitude: pickup.latitude, longitude: pickup.longitude } : null} dropoff={destination.latitude ? { address: destination.address, latitude: destination.latitude, longitude: destination.longitude } : null} nearbyDrivers={nearbyDrivers} style={StyleSheet.absoluteFill} />
         <View style={styles.activeTopBar}>
           <TouchableOpacity style={styles.activeMenuBtn} onPress={openDrawer}><MaterialCommunityIcons name="menu" size={26} color={Colors.white} /></TouchableOpacity>
           <View style={styles.activeRideInfo}>
@@ -446,17 +462,6 @@ export function ClientHomeScreen() {
               </View>
             </View>
 
-            {/* Animated content area - slides under fixed header */}
-            <Animated.View style={[
-              styles.animatedContent,
-              {
-                opacity: headerSlideRef.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }),
-                transform: [{ translateY: headerSlideRef.interpolate({ inputRange: [0, 1], outputRange: [0, -80] }) }],
-              },
-            ]}>
-              <View style={{ height: 120 }} />
-            </Animated.View>
-
             <ScrollView ref={scrollRef} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             {showSavedPlaces && (
               <View style={styles.section}>
@@ -514,16 +519,36 @@ export function ClientHomeScreen() {
 
             {showNearbyDrivers && (
               <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>{t("nearbyDrivers")} within 3 km</Text>
-                <Text style={styles.sectionCount}>{nearbyDrivers.length} available</Text>
-                <TouchableOpacity onPress={() => { setShowNearbyDrivers(false); snapSheet(BOTTOM_SHEET_MIN_HEIGHT); }} style={styles.collapseBtn}>
-                    <MaterialCommunityIcons name="chevron-up" size={16} color={Colors.textSecondary} />
-                  </TouchableOpacity>
+                <View style={styles.sectionHeader}>
+                  <Text style={styles.sectionTitle}>{t("nearbyDrivers")} within 3 km</Text>
+                  {nearbyDriversLoading ? (
+                    <View style={styles.loadingInline}><ActivityIndicator size="small" color={Colors.primary} style={{ marginRight: 6 }} /><Text style={styles.sectionCount}>Loading...</Text></View>
+                  ) : nearbyDriversError ? (
+                    <Text style={styles.sectionCount}>{nearbyDriversError}</Text>
+                  ) : (
+                    <Text style={styles.sectionCount}>{nearbyDrivers.length} available</Text>
+                  )}
+                  <TouchableOpacity onPress={() => { setShowNearbyDrivers(false); snapSheet(BOTTOM_SHEET_MIN_HEIGHT); }} style={styles.collapseBtn}>
+                      <MaterialCommunityIcons name="chevron-up" size={16} color={Colors.textSecondary} />
+                    </TouchableOpacity>
                 </View>
-                <ScrollView horizontal={true} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.driversScrollContent}>
-                  {nearbyDrivers.map(renderDriverCard)}
-                </ScrollView>
+                {nearbyDriversLoading ? (
+                  <View style={styles.driversLoadingContainer}>
+                    <ActivityIndicator size="large" color={Colors.primary} />
+                  </View>
+                ) : nearbyDriversError || nearbyDrivers.length === 0 ? (
+                  <View style={styles.driversEmptyContainer}>
+                    <MaterialCommunityIcons name="car-off-outline" size={32} color={Colors.textLight} />
+                    <Text style={styles.driversEmptyText}>No nearby drivers available</Text>
+                    {nearbyDriversError ? (
+                        <Text style={styles.driversEmptySub}>Tap to retry</Text>
+                      ) : null}
+                  </View>
+                ) : (
+                  <ScrollView horizontal={true} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.driversScrollContent}>
+                    {nearbyDrivers.map(renderDriverCard)}
+                  </ScrollView>
+                )}
               </View>
             )}
             {!showNearbyDrivers && (
@@ -784,6 +809,10 @@ const styles = StyleSheet.create({
   recentAddress: { fontSize: 12, fontWeight: "600", color: Colors.textPrimary },
   recentTime: { fontSize: 10, color: Colors.textSecondary, marginTop: 1 },
   driversScrollContent: { gap: 8, paddingHorizontal: 2, paddingVertical: 2 },
+  loadingInline: { flexDirection: "row", alignItems: "center", gap: 4 },
+  driversLoadingContainer: { alignItems: "center", paddingVertical: 40 },
+  driversEmptyContainer: { alignItems: "center", paddingVertical: 40 },
+  driversEmptyText: { fontSize: 14, fontWeight: "700", color: Colors.textPrimary, marginTop: 8 },
   driverCard: { width: 130, backgroundColor: Colors.white, borderRadius: 14, padding: 10, alignItems: "center", borderWidth: 1, borderColor: Colors.border, shadowColor: "#000", shadowOpacity: 0.04, shadowRadius: 6, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
   driverAvatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center", marginBottom: 6 },
   driverName: { fontSize: 12, fontWeight: "700", color: Colors.textPrimary, textAlign: "center" },

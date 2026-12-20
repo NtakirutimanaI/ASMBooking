@@ -56,6 +56,20 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
     const revenue = completed.reduce((s, r) => s + Number(r.fare || 0), 0);
     const pendingWithdrawals = (state.withdrawals || []).filter((w) => w.status === "pending");
     const complaints = (state.complaints || []).filter((c) => c.status === "open");
+
+    // Monthly revenue: group completed rides by year-month
+    const monthlyMap = {};
+    completed.forEach((r) => {
+      const d = new Date(r.rideEndTime || r.createdAt);
+      if (isNaN(d.getTime())) return;
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      monthlyMap[key] = (monthlyMap[key] || 0) + Number(r.fare || 0);
+    });
+    const monthlyRevenue = Object.entries(monthlyMap)
+      .map(([label, value]) => ({ label, revenue: Math.round(value) }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+
+    const onlineDriverLocations = drivers
     return res.json({ success: true, data: {
       source: "local",
       totalPassengers: users.filter((u) => u.role === "passenger").length,
@@ -65,6 +79,8 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
       activeDrivers: drivers.filter((d) => d.isOnline).length,
       onlineDrivers: drivers.filter((d) => d.isOnline).length,
       offlineDrivers: drivers.filter((d) => !d.isOnline).length,
+      onlineDriverLocations,
+      activeTrips,
       totalBookings: rides.length,
       activeRides: active.length,
       completedRides: completed.length,
@@ -72,9 +88,12 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
       totalRevenue: revenue,
       driverEarnings: Math.round(revenue * (1 - COMMISSION)),
       platformCommissions: Math.round(revenue * COMMISSION),
+      platformRevenue: Math.round(revenue * COMMISSION),
       pendingWithdrawals: pendingWithdrawals.reduce((s, w) => s + Number(w.amount || 0), 0),
       complaints: complaints.length,
       totalUsers: users.length,
+      monthlyRevenue,
+      recentRides: rides.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 50),
     }});
   }
   const [users, rides, drivers, withdrawals, complaints] = await Promise.all([
@@ -92,6 +111,19 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
   const active = rides.filter((r) => ["accepted", "arrived", "picked_up", "in_progress"].includes(r.status));
   const revenue = completed.reduce((s, r) => s + Number(r.fare || 0), 0);
   const commission = Math.round(revenue * COMMISSION);
+
+  // Monthly revenue: group completed rides by year-month
+  const monthlyMap = {};
+  completed.forEach((r) => {
+    const d = new Date(r.rideEndTime || r.createdAt);
+    if (isNaN(d.getTime())) return;
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    monthlyMap[key] = (monthlyMap[key] || 0) + Number(r.fare || 0);
+  });
+  const monthlyRevenue = Object.entries(monthlyMap)
+    .map(([label, value]) => ({ label, revenue: Math.round(value) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+
   res.json({ success: true, data: {
     source: "database",
     totalPassengers: passengerCount,
@@ -108,9 +140,12 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
     totalRevenue: revenue,
     driverEarnings: revenue - commission,
     platformCommissions: commission,
+    platformRevenue: commission,
     pendingWithdrawals: withdrawals.reduce((s, w) => s + Number(w.amount || 0), 0),
     complaints: complaints.length,
     totalUsers: users.length,
+    monthlyRevenue,
+    recentRides: rides.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 50),
   }});
 });
 

@@ -27,7 +27,7 @@ export function ClientDrawerContent({ navigation, state }) {
     <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
       <View style={styles.header}>
         <View style={styles.logoWrap}>
-          <MaterialCommunityIcons name="location-on" size={26} color={Colors.accent} />
+          <Image source={require("../../assets/direct_ride.png")} style={styles.logoImg} resizeMode="contain" />
         </View>
         <View style={styles.brandTexts}>
           <Text style={styles.brand}>DIRECT RIDE</Text>
@@ -74,7 +74,8 @@ export function ClientDrawerContent({ navigation, state }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.white },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: spacing.md, paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: Colors.border },
-  logoWrap: { width: 42, height: 42, borderRadius: 14, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
+  logoWrap: { width: 42, height: 42, borderRadius: 14 },
+  logoImg: { width: 42, height: 42, borderRadius: 14, resizeMode: "contain" },
   brandTexts: { flex: 1 },
   brand: { fontSize: 17, fontWeight: "800", color: Colors.textPrimary },
   tagline: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },

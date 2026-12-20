@@ -6,14 +6,17 @@ import { AdminLiveMapScreen } from "../screens/admin/AdminLiveMapScreen";
 import { AdminUsersScreen } from "../screens/admin/AdminUsersScreen";
 import { AdminDriversScreen } from "../screens/admin/AdminDriversScreen";
 import { AdminRidesScreen } from "../screens/admin/AdminRidesScreen";
-import { AdminPaymentsScreen } from "../screens/admin/AdminSections";
-import { AdminPricingScreen } from "../screens/admin/AdminSections";
-import { AdminSupportScreen } from "../screens/admin/AdminSections";
-import { AdminNotificationsScreen } from "../screens/admin/AdminSections";
-import { AdminReportsScreen } from "../screens/admin/AdminSections";
-import { AdminSecurityScreen } from "../screens/admin/AdminSections";
-import { AdminSettingsScreen } from "../screens/admin/AdminSections";
+import {
+  AdminFinanceModuleScreen,
+  AdminPromotionsModuleScreen,
+  AdminSupportModuleScreen,
+  AdminNotificationsModuleScreen,
+  AdminReportsModuleScreen,
+  AdminSecurityModuleScreen,
+  AdminSettingsModuleScreen,
+} from "../screens/admin/AdminSections";
 import { AdminDrawerContent } from "./AdminDrawerContent";
+import { HamburgerButton } from "../components/HamburgerButton";
 import { Colors } from "../theme/colors";
 import { radius } from "../theme/colors";
 
@@ -24,7 +27,11 @@ export function AdminTabs() {
     <Drawer.Navigator
       drawerContent={(props) => <AdminDrawerContent {...props} />}
       screenOptions={{
-        headerShown: false,
+        headerShown: true,
+        headerLeft: ({ navigation }) => <HamburgerButton navigation={navigation} />,
+        headerStyle: { backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border, elevation: 0, shadowOpacity: 0 },
+        headerTitleStyle: { fontSize: 18, fontWeight: "800", color: Colors.textPrimary, flex: 1 },
+        headerLeftContainerStyle: { paddingLeft: 8 },
         drawerStyle: { width: 210, backgroundColor: Colors.white },
         drawerActiveBackgroundColor: Colors.lightGrey,
         drawerActiveTintColor: Colors.primary,
@@ -74,7 +81,7 @@ export function AdminTabs() {
       />
       <Drawer.Screen
         name="AdminPayments"
-        component={AdminPaymentsScreen}
+        component={AdminFinanceModuleScreen}
         options={{
           drawerLabel: "Payments & Finance",
           drawerIcon: ({ color, size }) => <MaterialCommunityIcons name="credit-card-outline" size={size || 22} color={color} />,
@@ -82,7 +89,7 @@ export function AdminTabs() {
       />
       <Drawer.Screen
         name="AdminPricing"
-        component={AdminPricingScreen}
+        component={AdminPromotionsModuleScreen}
         options={{
           drawerLabel: "Pricing & Promotions",
           drawerIcon: ({ color, size }) => <MaterialCommunityIcons name="tag-outline" size={size || 22} color={color} />,
@@ -90,7 +97,7 @@ export function AdminTabs() {
       />
       <Drawer.Screen
         name="AdminSupport"
-        component={AdminSupportScreen}
+        component={AdminSupportModuleScreen}
         options={{
           drawerLabel: "Customer Support",
           drawerIcon: ({ color, size }) => <MaterialCommunityIcons name="headset" size={size || 22} color={color} />,
@@ -98,7 +105,7 @@ export function AdminTabs() {
       />
       <Drawer.Screen
         name="AdminNotifications"
-        component={AdminNotificationsScreen}
+        component={AdminNotificationsModuleScreen}
         options={{
           drawerLabel: "Notifications",
           drawerIcon: ({ color, size }) => <MaterialCommunityIcons name="bell-outline" size={size || 22} color={color} />,
@@ -106,7 +113,7 @@ export function AdminTabs() {
       />
       <Drawer.Screen
         name="AdminReports"
-        component={AdminReportsScreen}
+        component={AdminReportsModuleScreen}
         options={{
           drawerLabel: "Reports & Analytics",
           drawerIcon: ({ color, size }) => <MaterialCommunityIcons name="chart-line-outline" size={size || 22} color={color} />,
@@ -114,7 +121,7 @@ export function AdminTabs() {
       />
       <Drawer.Screen
         name="AdminSecurity"
-        component={AdminSecurityScreen}
+        component={AdminSecurityModuleScreen}
         options={{
           drawerLabel: "Security & Permissions",
           drawerIcon: ({ color, size }) => <MaterialCommunityIcons name="shield-lock-outline" size={size || 22} color={color} />,
@@ -122,7 +129,7 @@ export function AdminTabs() {
       />
       <Drawer.Screen
         name="AdminSettings"
-        component={AdminSettingsScreen}
+        component={AdminSettingsModuleScreen}
         options={{
           drawerLabel: "System Settings",
           drawerIcon: ({ color, size }) => <MaterialCommunityIcons name="cog-outline" size={size || 22} color={color} />,

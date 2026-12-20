@@ -155,7 +155,7 @@ if (String(ride.driver) !== String(req.user.id)) { res.status(403); throw new Er
 
 exports.startTrip = asyncHandler(async (req, res) => {
   const { otp } = req.body || {};
-  if (!dbReady()) {
+    if (!dbReady()) {
     const ride = state.rides.find((r) => r._id === req.params.id);
     if (!ride) { res.status(404); throw new Error("Ride not found"); }
     if (String(ride.driver?._id || ride.driver || "") !== String(req.user.id)) { res.status(403); throw new Error("Not your assigned ride"); }
@@ -163,7 +163,8 @@ exports.startTrip = asyncHandler(async (req, res) => {
     if (!otp || String(otp) !== String(ride.otp)) { res.status(400); throw new Error("Invalid OTP"); }
     ride.status = "in_progress";
     ride.rideStartTime = ride.rideStartTime || new Date().toISOString();
-    addHistoryFallback(ride, "picked_up", "driver", "Passenger picked up");
+    const last = ride.statusHistory?.[ride.statusHistory.length - 1];
+    if (!last || last.status !== "picked_up") addHistoryFallback(ride, "picked_up", "driver", "Passenger picked up");
     addHistoryFallback(ride, "in_progress", "driver", "Trip started");
     pushNotification(ride.passenger?._id || ride.passenger, "Trip started", "Your trip is in progress.", ride._id);
     return res.json({ success: true, data: ride });
@@ -175,7 +176,8 @@ exports.startTrip = asyncHandler(async (req, res) => {
   if (!otp || String(otp) !== String(ride.otp)) { res.status(400); throw new Error("Invalid OTP"); }
   ride.status = "in_progress";
   if (!ride.rideStartTime) ride.rideStartTime = new Date();
-  addHistoryDb(ride, "picked_up", "driver", "Passenger picked up");
+  const lastDb = ride.statusHistory?.[ride.statusHistory.length - 1];
+  if (!lastDb || lastDb.status !== "picked_up") addHistoryDb(ride, "picked_up", "driver", "Passenger picked up");
   addHistoryDb(ride, "in_progress", "driver", "Trip started");
   await ride.save();
   pushNotification(String(ride.passenger), "Trip started", "Your trip is in progress.", ride._id);
