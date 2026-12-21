@@ -1,25 +1,23 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, Alert, ActivityIndicator, DateTimePicker } from "react-native";
-import { StatusBar } from "expo-status-bar";
+import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, Alert, ActivityIndicator, Image } from "../../ui/native";
+import MaterialCommunityIcons from "../../ui/icons";
+import { StatusBar } from "../../ui/statusBar";
 import * as Location from "expo-location";
-import { requestRide } from "../../services/api";
+import { estimateVehicleCategories, requestRide } from "../../services/api";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { MapPanel } from "../../components/MapPanel";
 import { useAuth } from "../../context/AuthContext";
 import { useLanguage } from "../../components/LanguageContext";
 import { getDrivingRoute, placeDetails, reverseGeocode, searchVillages, haversineKm } from "../../services/maps";
 import { DISTRICT_CENTERS, RW_PROVINCES } from "../../data/rwandaLocations";
-import { LanguageSelector } from "../../components/LanguageSelector";
+import { MethodPicker, VoucherField, usePaymentConfig } from "../../components/payments/PaymentUI";
+import { PAYMENT_METHODS, discountFor, methodKey, methodLabel, rwf } from "../../constants/payments";
 
-const PAYMENT_METHODS = ["Cash", "MoMo", "Airtel Money", "Card"];
-const PRICE_PER_KM = 2100;
-const SERVICES = [
-  { key: "moto", label: "Moto", multiplier: 1 },
-  { key: "cab", label: "Cab", multiplier: 1 },
-  { key: "van", label: "Van", multiplier: 1.35 },
-];
+// Vehicle categories and their prices come from the server; the server also calculates the
+// final fare when the ride is requested, so the price shown here is the price charged.
+const rateText = (c) => c ? `${Number(c.baseFare || 0).toLocaleString()} + ${Number(c.pricePerKm || 0).toLocaleString()}/km${c.pricePerMinute ? ` + ${Number(c.pricePerMinute).toLocaleString()}/min` : ""}${c.minimumFare ? ` · min ${Number(c.minimumFare).toLocaleString()}` : ""} ${c.currency || "RWF"}` : "";
 
-export function ClientBookRideScreen({ navigation }) {
+export function ClientBookRideScreen({ navigation, route: navRoute }) {
   const { user } = useAuth();
   const { t } = useLanguage();
 
@@ -38,8 +36,28 @@ export function ClientBookRideScreen({ navigation }) {
   const [isScheduled, setIsScheduled] = useState(false);
   const [scheduledDate, setScheduledDate] = useState(new Date());
   const [showDatePicker, setShowDatePicker] = useState(false);
-  const [service, setService] = useState("cab");
-  const [payment, setPayment] = useState("Cash");
+  const [categoryKey, setCategoryKey] = useState("");
+  const [passengers, setPassengers] = useState(1);
+  const [categories, setCategories] = useState([]);
+  const [categoriesLoading, setCategoriesLoading] = useState(true);
+  const [categoriesError, setCategoriesError] = useState("");
+  const [payment, setPayment] = useState("cash");
+  const [voucher, setVoucher] = useState(null);
+  const [voucherSeed, setVoucherSeed] = useState({ code: "", n: 0 });
+  const { available } = usePaymentConfig();
+
+  // Home can hand over the method and voucher the passenger picked there.
+  useEffect(() => {
+    const p = navRoute?.params || {};
+    const key = methodKey(p.paymentMethod);
+    if (p.paymentMethod && PAYMENT_METHODS.some((m) => m.key === key)) setPayment(key);
+    if (p.voucherCode) { setVoucher(null); setVoucherSeed((v) => ({ code: String(p.voucherCode), n: v.n + 1 })); }
+    if (p.vehicleCategory) setCategoryKey(String(p.vehicleCategory));
+    if (Number(p.passengers) >= 1) setPassengers(Number(p.passengers));
+  }, [navRoute?.params]);
+
+  // A method switched off on the server cannot stay selected.
+  useEffect(() => { if (available[payment] === false) setPayment("cash"); }, [available, payment]);
   const [route, setRoute] = useState(null);
   const [routeLoading, setRouteLoading] = useState(false);
   const [locLoading, setLocLoading] = useState(true);
@@ -124,11 +142,36 @@ export function ClientBookRideScreen({ navigation }) {
     return () => { cancelled = true; };
   }, [pickup?.latitude, pickup?.longitude, destination?.latitude, destination?.longitude]);
 
+  // Fares (for this route) and arrival times (from the pickup point) for every published category.
+  const [estimateSeq, setEstimateSeq] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      setCategoriesError("");
+      try {
+        const res = await estimateVehicleCategories({
+          pickup: pickup?.latitude ? { latitude: pickup.latitude, longitude: pickup.longitude } : undefined,
+          distanceKm: route?.distanceKm || undefined, durationMin: route?.durationMin || undefined, passengers,
+        });
+        if (!cancelled) setCategories(res.data || []);
+      } catch (e) {
+        if (!cancelled) setCategoriesError(e.message || "Could not load vehicle categories.");
+      } finally {
+        if (!cancelled) setCategoriesLoading(false);
+      }
+    };
+    run();
+    return () => { cancelled = true; };
+  }, [pickup?.latitude, pickup?.longitude, route?.distanceKm, route?.durationMin, passengers, estimateSeq]);
+
+  const category = useMemo(() => categories.find((c) => c.key === categoryKey) || categories.find((c) => c.bookable) || null, [categories, categoryKey]);
+  useEffect(() => { if (category && passengers > category.capacity) setPassengers(category.capacity); }, [category, passengers]);
+
   const fare = useMemo(() => {
     const km = Number(route?.distanceKm || 0);
-    const mult = SERVICES.find((s) => s.key === service)?.multiplier || 1;
-    return { km, total: Math.round(km * PRICE_PER_KM * mult) };
-  }, [route?.distanceKm, service]);
+    return { km, total: km && category?.estimatedFare ? Number(category.estimatedFare) : 0 };
+  }, [route?.distanceKm, category]);
+  const discount = discountFor(voucher, fare.total);
 
   const onSelectProvince = (label) => {
     setDestProvince(label);
@@ -207,9 +250,10 @@ export function ClientBookRideScreen({ navigation }) {
       }
     }
 
-const km = Number(finalRoute?.distanceKm || 0);
+    const km = Number(finalRoute?.distanceKm || 0);
     if (!km) { Alert.alert(t("distanceUnavailable"), t("distanceUnavailable")); return; }
-    const total = Math.round(km * PRICE_PER_KM * (SERVICES.find((s) => s.key === service)?.multiplier || 1));
+    if (!category) { Alert.alert(t("chooseVehicleCategory"), categoriesError || t("noCategoriesAvailable")); return; }
+    if (!category.bookable) { Alert.alert(category.name, category.isAvailable === false ? t("temporarilyUnavailable") : t("tooManyPassengers")); return; }
 
     setLoading(true);
     try {
@@ -217,20 +261,23 @@ const km = Number(finalRoute?.distanceKm || 0);
       const scheduledTimeStr = isScheduled
         ? `${scheduledDate.toISOString().split("T")[0]} ${requestedTime.trim()}`
         : requestedTime.trim();
-      await requestRide({
+      const created = await requestRide({
         pickup: { address: pickup.address, coordinates: [pickup.longitude, pickup.latitude], province: pickup.province || "", district: pickup.district || "", village: pickup.village || "" },
         dropoff: { address: destAddress, coordinates: [destination.longitude, destination.latitude], province: destProvince, district: destDistrict, village: destVillage || destination.village || "" },
-        fare: total,
         priceOnConfirmation: false,
+        vehicleCategory: category.key,
+        passengers,
         distance: km,
         duration: finalRoute?.durationMin || 0,
         requestedTime: requestedTime.trim(),
         scheduledTime: scheduledTimeStr,
-        paymentMethod: payment.toLowerCase().replace(" ", "_"),
+        paymentMethod: payment,
+        ...(voucher?.code ? { voucherCode: voucher.code } : {}),
       });
+      const charged = Number(created?.data?.fare || 0);
       Alert.alert(
         t("rideRequested"),
-        `${t("from")}: ${pickup.address}\n${t("to")}: ${destAddress}\n${t("distanceLabel")}: ${km} km\n${t("priceLabel")}: ${total.toLocaleString()} RWF (${PRICE_PER_KM.toLocaleString()} RWF/km)\n\n${t("adminAssignment")}`
+        `${t("from")}: ${pickup.address}\n${t("to")}: ${destAddress}\n${t("vehicleCategory")}: ${category.name} · ${passengers} ${t("passengers")}\n${t("distanceLabel")}: ${km} km\n${t("priceLabel")}: ${charged.toLocaleString()} ${category.currency || "RWF"} (${rateText(category)})\n${voucher?.code ? `Voucher: ${voucher.code} (applied when you pay)\n` : ""}Payment: ${methodLabel(payment)}\n\n${t("adminAssignment")}`
       );
       navigateToTab("MyRides");
     } catch (e) {
@@ -249,7 +296,6 @@ const km = Number(finalRoute?.distanceKm || 0);
       <StatusBar style="auto" backgroundColor={Colors.white} />
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
 <View style={styles.header}>
-          <LanguageSelector iconOnly />
           <Text style={styles.title}>Book a Ride</Text>
           <Text style={styles.subtitle}>DIRECT RIDE</Text>
         </View>
@@ -353,38 +399,69 @@ const km = Number(finalRoute?.distanceKm || 0);
             </View>
           )}
 
-          <Text style={styles.fieldLabel}>Service</Text>
-          <View style={styles.row}>
-            {SERVICES.map((s) => (
-              <TouchableOpacity key={s.key} style={[styles.option, service === s.key && styles.optionActive]} onPress={() => setService(s.key)}>
-                <Text style={[styles.optionText, service === s.key && styles.optionTextActive]}>{s.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+          <Text style={styles.fieldLabel}>{t("vehicleCategory")}</Text>
+          {categoriesLoading && !categories.length ? <ActivityIndicator color={Colors.primary} style={{ marginVertical: 8 }} /> : null}
+          {categoriesError ? (
+            <TouchableOpacity onPress={() => { setCategoriesLoading(true); setEstimateSeq((n) => n + 1); }}><Text style={styles.payHint}>{categoriesError} · {t("tapToRetry")}</Text></TouchableOpacity>
+          ) : null}
+          {!categoriesLoading && !categoriesError && !categories.length ? <Text style={styles.payHint}>{t("noCategoriesAvailable")}</Text> : null}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryRow}>
+            {categories.map((c) => {
+              const active = category?.key === c.key;
+              const off = !c.bookable;
+              return (
+                <TouchableOpacity key={c.key} testID={`book-category-${c.key}`} disabled={off} onPress={() => setCategoryKey(c.key)}
+                  style={[styles.categoryCard, active && styles.categoryCardActive, off && styles.categoryCardOff]}
+                  accessibilityRole="button" accessibilityState={{ selected: active, disabled: off }}>
+                  {c.image ? <Image source={{ uri: c.image }} style={styles.categoryImage} resizeMode="cover" /> : <MaterialCommunityIcons name={c.icon || "car"} size={30} color={active ? Colors.white : Colors.primary} />}
+                  <Text style={[styles.categoryName, active && styles.categoryTextActive]} numberOfLines={1}>{c.name}</Text>
+                  <Text style={[styles.categoryMeta, active && styles.categoryTextActive]} numberOfLines={1}>{c.capacity} {t("seats")} · {off ? t(c.isAvailable === false ? "temporarilyUnavailable" : "tooManyPassengers") : c.etaMinutes != null ? `${c.etaMinutes} min` : t("noDriversNearby")}</Text>
+                  <Text style={[styles.categoryPrice, active && styles.categoryTextActive]} numberOfLines={1}>
+                    {c.estimatedFare ? `${Number(c.estimatedFare).toLocaleString()} ${c.currency || "RWF"}` : `${t("from")} ${Number(c.fromFare || 0).toLocaleString()} ${c.currency || "RWF"}`}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+          {category ? (
+            <View style={styles.passengerRow}>
+              <Text style={styles.payHint}>{t("passengers")} ({t("upTo")} {category.capacity})</Text>
+              <View style={styles.passengerControl}>
+                <TouchableOpacity style={styles.counterButton} onPress={() => setPassengers((v) => Math.max(1, v - 1))} accessibilityLabel="-1"><MaterialCommunityIcons name="minus" size={17} color={Colors.textPrimary} /></TouchableOpacity>
+                <Text style={styles.passengerNumber}>{passengers}</Text>
+                <TouchableOpacity style={styles.counterButton} onPress={() => setPassengers((v) => Math.min(category.capacity, v + 1))} accessibilityLabel="+1"><MaterialCommunityIcons name="plus" size={17} color={Colors.textPrimary} /></TouchableOpacity>
+              </View>
+            </View>
+          ) : null}
 
           <Text style={styles.fieldLabel}>Payment</Text>
-          <View style={styles.row}>
-            {PAYMENT_METHODS.map((method) => (
-              <TouchableOpacity key={method} style={[styles.option, payment === method && styles.optionActive]} onPress={() => setPayment(method)}>
-                <Text style={[styles.optionText, payment === method && styles.optionTextActive]}>{method}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+          <MethodPicker value={payment} onChange={setPayment} available={available} compact />
+          {payment === "wallet" ? <Text style={styles.payHint}>The fare is taken from your wallet when you pay. Top up in Wallet if needed.</Text> : null}
+          {payment === "mtn_momo" || payment === "airtel_money" ? <Text style={styles.payHint}>When you pay, you'll approve the amount on your phone with your PIN.</Text> : null}
+
+          <Text style={styles.fieldLabel}>Discount voucher</Text>
+          <VoucherField key={`v${voucherSeed.n}`} initialCode={voucherSeed.code} fare={fare.total || undefined} applied={voucher} onApply={setVoucher} onRemove={() => setVoucher(null)} />
 
           <View style={styles.estimate}>
             <Text style={styles.estimateLabel}>Trip price</Text>
             <Text style={styles.summaryText}>{summary}</Text>
-            <Text style={styles.estimateMeta}>Rate: {PRICE_PER_KM.toLocaleString()} RWF per km</Text>
+            {category ? <Text style={styles.estimateMeta}>{category.name}: {rateText(category)}</Text> : null}
             <View style={styles.priceRow}>
-              <Text style={styles.estimateMeta}>{routeLoading ? "Calculating..." : `${fare.km || 0} km � ${PRICE_PER_KM.toLocaleString()} RWF`}</Text>
-              {routeLoading ? <ActivityIndicator color={Colors.primary} /> : <Text style={styles.estimateValue}>{fare.total.toLocaleString()} RWF</Text>}
+              <Text style={styles.estimateMeta}>{routeLoading ? "Calculating..." : `${fare.km || 0} km${route?.durationMin ? ` · ${route.durationMin} min` : ""}`}</Text>
+              {routeLoading ? <ActivityIndicator color={Colors.primary} /> : <Text style={[styles.estimateValue, discount > 0 && styles.struck]}>{fare.total.toLocaleString()} {category?.currency || "RWF"}</Text>}
             </View>
+            {discount > 0 && !routeLoading ? (
+              <View style={styles.priceRow}>
+                <Text style={styles.estimateMeta}>With voucher {voucher.code}</Text>
+                <Text style={styles.estimateValue}>{rwf(fare.total - discount)}</Text>
+              </View>
+            ) : null}
           </View>
 
 <TouchableOpacity style={[styles.bookButton, (loading || routeLoading) && { opacity: 0.7 }]} onPress={handleBook} disabled={loading || routeLoading}>
             <Text style={styles.buttonText}>{loading ? "Requesting..." : t("confirmPriceRequest")}</Text>
           </TouchableOpacity>
-          <Text style={styles.note}>Select province ? district ? village. Price = distance � {PRICE_PER_KM.toLocaleString()} RWF/km.</Text>
+          <Text style={styles.note}>Select province → district → village. Price = base fare + distance (and time) at the rates of the vehicle category you choose.</Text>
         </View>
       </ScrollView>
 
@@ -397,32 +474,23 @@ const km = Number(finalRoute?.distanceKm || 0);
                 <MaterialCommunityIcons name="close" size={24} color={Colors.textPrimary} />
               </TouchableOpacity>
             </View>
-            <DateTimePicker
-              testID="dateTimePicker"
-              value={scheduledDate}
-              mode="date"
-              display="default"
-              onChange={(event, selectedDate) => {
-                if (selectedDate) {
-                  const today = new Date();
-                  today.setHours(0, 0, 0, 0);
-                  const maxDate = new Date(today);
-                  maxDate.setDate(maxDate.getDate() + 1);
-                  if (selectedDate < today) {
-                    Alert.alert(t("selectDestination"), "Cannot schedule for past dates.");
-                    return;
-                  }
-                  if (selectedDate > maxDate) {
-                    Alert.alert(t("selectDestination"), "Cannot schedule more than 1 day in advance.");
-                    return;
-                  }
-                  setScheduledDate(selectedDate);
-                }
-                setShowDatePicker(false);
-              }}
-              minimumDate={new Date()}
-              maximumDate={(() => { const d = new Date(); d.setDate(d.getDate() + 1); return d; })()}
-            />
+            {/* Rides can be scheduled for today or tomorrow only. */}
+            {[0, 1].map((offset) => {
+              const day = new Date();
+              day.setHours(12, 0, 0, 0); // midday, so toISOString() keeps the local date
+              day.setDate(day.getDate() + offset);
+              const selected = scheduledDate.toDateString() === day.toDateString();
+              return (
+                <TouchableOpacity
+                  key={offset}
+                  style={[styles.dayOption, selected && styles.dayOptionActive]}
+                  onPress={() => { setScheduledDate(day); setShowDatePicker(false); }}
+                >
+                  <MaterialCommunityIcons name={selected ? "radiobox-marked" : "radiobox-blank"} size={20} color={Colors.primary} />
+                  <Text style={styles.dayOptionText}>{offset === 0 ? "Today" : "Tomorrow"} · {day.toLocaleDateString()}</Text>
+                </TouchableOpacity>
+              );
+            })}
             <TouchableOpacity style={styles.datePickerConfirm} onPress={() => setShowDatePicker(false)}>
               <Text style={styles.datePickerConfirmText}>{t("confirm")}</Text>
             </TouchableOpacity>
@@ -445,6 +513,19 @@ const styles = StyleSheet.create({
   fieldLabel: { fontSize: 13, fontWeight: "600", color: Colors.textSecondary, marginBottom: 6, marginTop: 10 },
   input: { borderWidth: 1, borderColor: Colors.border, borderRadius: radius.md, padding: 12, fontSize: 15, color: Colors.textPrimary, backgroundColor: "#fff" },
   row: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
+  categoryRow: { gap: 8, paddingVertical: 2, paddingRight: 4 },
+  categoryCard: { width: 128, borderWidth: 1, borderColor: Colors.border, borderRadius: radius.sm, padding: 8, backgroundColor: Colors.white, alignItems: "flex-start", gap: 2 },
+  categoryCardActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  categoryCardOff: { opacity: 0.45 },
+  categoryImage: { width: 110, height: 50, borderRadius: 6, marginBottom: 2 },
+  categoryName: { color: Colors.textPrimary, fontWeight: "800", fontSize: 12, marginTop: 2 },
+  categoryMeta: { color: Colors.textSecondary, fontSize: 10 },
+  categoryPrice: { color: Colors.textPrimary, fontWeight: "800", fontSize: 12, marginTop: 2 },
+  categoryTextActive: { color: Colors.white },
+  passengerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 8 },
+  passengerControl: { flexDirection: "row", alignItems: "center", gap: 10 },
+  counterButton: { width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: Colors.border, alignItems: "center", justifyContent: "center", backgroundColor: Colors.white },
+  passengerNumber: { minWidth: 18, textAlign: "center", fontWeight: "800", color: Colors.textPrimary },
   option: { borderWidth: 1, borderColor: Colors.border, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: "#fff" },
   optionActive: { borderColor: Colors.primary, backgroundColor: "#eff6ff" },
   optionText: { fontSize: 12, color: Colors.textSecondary, fontWeight: "600" },
@@ -470,6 +551,8 @@ const styles = StyleSheet.create({
   estimateMeta: { fontSize: 12, color: Colors.textSecondary, marginTop: 6 },
   priceRow: { marginTop: 10, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   estimateValue: { fontSize: 22, fontWeight: "800", color: Colors.primary, textAlign: "right" },
+  struck: { fontSize: 15, color: Colors.textSecondary, textDecorationLine: "line-through" },
+  payHint: { fontSize: 11.5, color: Colors.textSecondary, marginTop: 6 },
   bookButton: { backgroundColor: Colors.primary, borderRadius: radius.md, padding: 14, alignItems: "center", marginTop: 16 },
 buttonText: { color: Colors.white, fontSize: 16, fontWeight: "700" },
   note: { fontSize: 11, color: Colors.textLight, marginTop: 12, lineHeight: 16 },
@@ -487,6 +570,9 @@ buttonText: { color: Colors.white, fontSize: 16, fontWeight: "700" },
   datePickerContainer: { backgroundColor: Colors.white, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, padding: spacing.lg, maxHeight: "60%" },
   datePickerHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: spacing.md },
   datePickerTitle: { fontSize: 18, fontWeight: "700", color: Colors.textPrimary },
+  dayOption: { flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderColor: Colors.border, borderRadius: radius.md, paddingVertical: 12, paddingHorizontal: 14, marginBottom: 10 },
+  dayOptionActive: { borderColor: Colors.primary, backgroundColor: "#ECFDF5" },
+  dayOptionText: { fontSize: 15, fontWeight: "600", color: Colors.textPrimary },
   datePickerConfirm: { marginTop: spacing.lg, backgroundColor: Colors.primary, borderRadius: radius.md, paddingVertical: 14, alignItems: "center" },
   datePickerConfirmText: { color: Colors.white, fontSize: 16, fontWeight: "700" },
 });

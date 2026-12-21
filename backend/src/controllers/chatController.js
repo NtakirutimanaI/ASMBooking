@@ -3,17 +3,26 @@ const mongoose = require("mongoose");
 const ChatMessage = require("../models/ChatMessage");
 const Ride = require("../models/Ride");
 const { state, makeId } = require("../utils/fallbackStore");
+const { canViewRide } = require("../utils/rideOps");
+
+// Only the ride's passenger, its driver, or an admin may read or post messages.
+const assertParticipantFallback = (req, res, rideId) => {
+  const ride = state.rides.find((r) => String(r._id) === String(rideId));
+  if (!ride) { res.status(404); throw new Error("Ride not found"); }
+  if (!canViewRide(req.user, ride)) { res.status(403); throw new Error("Not allowed"); }
+};
 
 const dbReady = () => mongoose.connection.readyState === 1;
 
 exports.listMessages = asyncHandler(async (req, res) => {
   const { rideId } = req.params;
   if (!dbReady()) {
+    assertParticipantFallback(req, res, rideId);
     state.chatMessages = state.chatMessages || [];
     const list = state.chatMessages.filter((m) => String(m.ride) === String(rideId)).slice(-200);
     return res.json({ success: true, data: list });
   }
-  const ride = await Ride.findById(rideId).select("passenger driver");
+  const ride = mongoose.isValidObjectId(rideId) ? await Ride.findById(rideId).select("passenger driver") : null;
   if (!ride) { res.status(404); throw new Error("Ride not found"); }
   const uid = String(req.user.id);
   if (String(ride.passenger) !== uid && String(ride.driver) !== uid && req.user.role !== "admin") {
@@ -29,6 +38,7 @@ exports.sendMessage = asyncHandler(async (req, res) => {
   if (!text || !String(text).trim()) { res.status(400); throw new Error("text is required"); }
 
   if (!dbReady()) {
+    assertParticipantFallback(req, res, rideId);
     state.chatMessages = state.chatMessages || [];
     const msg = { _id: makeId("msg"), ride: rideId, sender: { _id: req.user.id, name: req.user.name || "User", role: req.user.role }, text: String(text).trim(), createdAt: new Date().toISOString() };
     state.chatMessages.push(msg);
@@ -36,7 +46,7 @@ exports.sendMessage = asyncHandler(async (req, res) => {
     return res.status(201).json({ success: true, data: msg, source: "fallback" });
   }
 
-  const ride = await Ride.findById(rideId).select("passenger driver");
+  const ride = mongoose.isValidObjectId(rideId) ? await Ride.findById(rideId).select("passenger driver") : null;
   if (!ride) { res.status(404); throw new Error("Ride not found"); }
   const uid = String(req.user.id);
   if (String(ride.passenger) !== uid && String(ride.driver) !== uid && req.user.role !== "admin") {

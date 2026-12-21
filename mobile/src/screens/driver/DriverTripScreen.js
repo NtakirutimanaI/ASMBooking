@@ -1,13 +1,35 @@
 import React, { useEffect, useState, useCallback } from "react";
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, TextInput, Alert, ActivityIndicator, Linking, Platform } from "react-native";
-import { StatusBar } from "expo-status-bar";
+import {
+  View, Text, TouchableOpacity, StyleSheet, ScrollView, TextInput, Alert,
+  ActivityIndicator, Linking, Platform, SafeAreaView, StatusBar,
+} from "../../ui/native";
 import { useFocusEffect } from "@react-navigation/native";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { MapPanel } from "../../components/MapPanel";
-import { getDriverRides, arriveRide, confirmPickup, startTrip, completeRide } from "../../services/api";
+import {
+  getDriverRides,
+  arriveRide,
+  confirmPickup,
+  startTrip,
+  completeRide,
+} from "../../services/api";
+import { methodLabel } from "../../constants/payments";
 
-const STEPS = ["Pickup", "Arrived", "Pickup confirmed", "OTP", "In progress", "Completed"];
+const NAVY = "#101C32";
+const GREEN = "#16A34A";
+const LIGHT_GREEN = "#DCFCE7";
+const BACKGROUND = "#F5F7FA";
+const MUTED = "#64748B";
+const BORDER = "#E2E8F0";
+const WHITE = "#FFFFFF";
+const RED = "#DC2626";
+const ORANGE = "#D97706";
+const LIGHT_ORANGE = "#FEF3C7";
+const DARK_ORANGE = "#92400E";
+
+const formatMoney = (value) =>
+  value == null ? "--" : `${Number(value).toLocaleString()} RWF`;
 
 export function DriverTripScreen({ route, navigation }) {
   const rideId = route?.params?.rideId;
@@ -25,8 +47,11 @@ export function DriverTripScreen({ route, navigation }) {
       const found = (rides.data || []).find((r) => String(r._id || r.id) === String(rideId));
       if (found) setRide(found);
       else setRide(null);
-    } catch (e) { setError(e.message || "Failed to load trip"); }
-    finally { setLoading(false); }
+    } catch (e) {
+      setError(e.message || "Failed to load trip");
+    } finally {
+      setLoading(false);
+    }
   }, [rideId]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -41,55 +66,103 @@ export function DriverTripScreen({ route, navigation }) {
       load();
     } catch (e) {
       Alert.alert("Error", e.message || "Could not complete action");
-    } finally { setActioning(false); }
+    } finally {
+      setActioning(false);
+    }
   };
 
   const openMaps = (lat, lng, label) => {
-    if (lat == null || lng == null) { Alert.alert("No location", "Pickup location coordinates are not available."); return; }
+    if (lat == null || lng == null) {
+      Alert.alert("No location", "Coordinates are not available.");
+      return;
+    }
     const ios = `maps://app?daddr=${lat},${lng}`;
     const android = `geo:${lat},${lng}?q=${lat},${lng}(${encodeURIComponent(label)})`;
-    Linking.openURL(Platform.OS === "ios" ? ios : android).catch(() => Alert.alert("Maps", "Could not open maps app."));
+    Linking.openURL(Platform.OS === "ios" ? ios : android).catch(() =>
+      Alert.alert("Maps", "Could not open maps app.")
+    );
   };
 
   const onArrive = () => call(() => arriveRide(rideId), "Arrival notified to the passenger.");
   const onConfirm = () => call(() => confirmPickup(rideId), "Passenger pickup confirmed.");
   const onStart = () => {
-    if (!otp || otp.trim().length < 4) { Alert.alert("OTP", "Enter the OTP provided to you by the passenger."); return; }
-    call(() => startTrip(rideId, otp.trim()), "Trip started. Navigate to the destination.");
+    if (!otp || otp.trim().length < 4) {
+      Alert.alert("OTP", "Enter the OTP provided to you by the passenger.");
+      return;
+    }
+    call(() => startTrip(rideId, otp.trim()), "Trip started.");
   };
-  const onComplete = () => call(() => completeRide(rideId), "Trip completed. Confirm payment status.");
+  const onComplete = () => call(() => completeRide(rideId), "Trip completed.");
 
-  if (loading) return <View style={styles.center}><ActivityIndicator color={Colors.primary} /></View>;
-  if (!ride) return (
-    <View style={styles.center}>
-      <MaterialCommunityIcons name="alert-circle-outline" size={40} color={Colors.danger} />
-      <Text style={styles.err}>Trip not found.</Text>
-      <TouchableOpacity style={styles.primaryBtn} onPress={() => navigation?.goBack()}><Text style={styles.primaryBtnText}>Back</Text></TouchableOpacity>
-    </View>
-  );
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.center}>
+        <StatusBar barStyle="dark-content" backgroundColor={WHITE} />
+        <ActivityIndicator size="large" color={GREEN} />
+      </SafeAreaView>
+    );
+  }
+
+  if (!ride) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <StatusBar barStyle="dark-content" backgroundColor={WHITE} />
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => navigation?.goBack()} style={styles.backButton} accessibilityLabel="Go back">
+            <MaterialCommunityIcons name="chevron-left" size={24} color={NAVY} />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Trip Management</Text>
+          <View style={{ width: 44 }} />
+        </View>
+        <View style={styles.center}>
+          <MaterialCommunityIcons name="alert-circle-outline" size={48} color={RED} />
+          <Text style={styles.err}>Trip not found.</Text>
+          <TouchableOpacity style={styles.primaryBtn} onPress={() => navigation?.goBack()}>
+            <Text style={styles.primaryBtnText}>Back</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   const status = ride.status;
-  const stepIndex = ["requested", "accepted", "picked_up", "in_progress", "completed"].indexOf(status);
+  const stepIndex = ["requested", "accepted", "arrived", "picked_up", "in_progress", "completed"].indexOf(status);
   const pickup = ride.pickup || {};
   const dropoff = ride.dropoff || {};
   const passenger = ride.passenger || {};
   const isDone = status === "completed" || status === "cancelled";
 
+  const fare = Number(ride.fare || 0);
+  const distance = ride.distance ? `${ride.distance} km` : "-";
+  const payment = `${methodLabel(ride.paymentMethod || "cash")} • ${ride.paymentStatus || "pending"}`;
+
   return (
-    <View style={styles.container}>
-      <StatusBar style="auto" />
+    <SafeAreaView style={styles.container}>
+      <StatusBar barStyle="dark-content" backgroundColor={WHITE} />
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation?.goBack()}><MaterialCommunityIcons name="chevron-left" size={24} color={Colors.textPrimary} /></TouchableOpacity>
+        <TouchableOpacity onPress={() => navigation?.goBack()} style={styles.backButton} accessibilityLabel="Go back">
+          <MaterialCommunityIcons name="chevron-left" size={24} color={NAVY} />
+        </TouchableOpacity>
         <Text style={styles.headerTitle}>Trip Management</Text>
-        <View style={{ width: 24 }} />
+        <View style={{ width: 44 }} />
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {/* STATUS CARD */}
         <View style={styles.statusCard}>
-          <Text style={styles.statusLabel}>Status</Text>
-          <Text style={styles.statusValue}>{String(status || "requested").replace(/_/g, " ").toUpperCase()}</Text>
+          <View style={styles.statusRow}>
+            <View style={styles.statusDotContainer}>
+              <View style={[styles.statusDot, { backgroundColor: statusDotColor(status) }]} />
+            </View>
+            <View style={{ flex: 1, marginLeft: 10 }}>
+              <Text style={styles.statusLabel}>Trip status</Text>
+              <Text style={[styles.statusValue, { color: statusTextColor(status) }]}>
+                {String(status || "requested").replace(/_/g, " ").toUpperCase()}
+              </Text>
+            </View>
+          </View>
           <View style={styles.stepTrack}>
-            {STEPS.map((s, i) => (
+            {["Pickup", "Arrived", "Pickup confirmed", "OTP", "In progress", "Completed"].map((s, i) => (
               <View key={s} style={styles.stepWrap}>
                 <View style={[styles.stepDot, i <= stepIndex && styles.stepDotActive]} />
                 <Text style={[styles.stepText, i <= stepIndex && styles.stepTextActive]}>{s}</Text>
@@ -98,128 +171,536 @@ export function DriverTripScreen({ route, navigation }) {
           </View>
         </View>
 
+        {/* TRIP DETAILS */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Trip details</Text>
+          <View style={styles.cardHeader}>
+            <MaterialCommunityIcons name="clipboard-outline" size={20} color={NAVY} />
+            <Text style={styles.cardTitle}>Trip details</Text>
+          </View>
+
           <View style={styles.routeRow}>
-            <MaterialCommunityIcons name="map-marker-radius" size={20} color={Colors.primary} />
+            <MaterialCommunityIcons name="map-marker-radius" size={20} color={GREEN} />
             <View style={styles.routeInfo}>
-              <Text style={styles.routeLabel}>Pickup</Text>
+              <Text style={styles.routeLabel}>PICKUP</Text>
               <Text style={styles.routeAddr}>{pickup.address || "-"}</Text>
-              {pickup.province || pickup.district ? <Text style={styles.routeMeta}>{[pickup.province, pickup.district, pickup.village].filter(Boolean).join(", ")}</Text> : null}
+              {pickup.province || pickup.district ? (
+                <Text style={styles.routeMeta}>{[pickup.province, pickup.district, pickup.village].filter(Boolean).join(", ")}</Text>
+              ) : null}
             </View>
           </View>
+
           <View style={styles.routeRow}>
-            <MaterialCommunityIcons name="flag-checkered" size={20} color={Colors.accentDark} />
+            <MaterialCommunityIcons name="flag-checkered" size={20} color="#DC2626" />
             <View style={styles.routeInfo}>
-              <Text style={styles.routeLabel}>Destination</Text>
+              <Text style={styles.routeLabel}>DESTINATION</Text>
               <Text style={styles.routeAddr}>{dropoff.address || "-"}</Text>
-              {dropoff.province || dropoff.district ? <Text style={styles.routeMeta}>{[dropoff.province, dropoff.district, dropoff.village].filter(Boolean).join(", ")}</Text> : null}
+              {dropoff.province || dropoff.district ? (
+                <Text style={styles.routeMeta}>{[dropoff.province, dropoff.district, dropoff.village].filter(Boolean).join(", ")}</Text>
+              ) : null}
             </View>
           </View>
+
           <View style={styles.metaGrid}>
-            <View style={styles.metaItem}><Text style={styles.metaLabel}>Distance</Text><Text style={styles.metaVal}>{ride.distance ? `${ride.distance} km` : "-"}</Text></View>
-            <View style={styles.metaItem}><Text style={styles.metaLabel}>Estimated fare</Text><Text style={styles.metaVal}>{Number(ride.fare || 0).toLocaleString()} RWF</Text></View>
-            <View style={styles.metaItem}><Text style={styles.metaLabel}>Payment</Text><Text style={styles.metaVal}>{ride.paymentMethod || "cash"} • {ride.paymentStatus || "pending"}</Text></View>
-            <View style={styles.metaItem}><Text style={styles.metaLabel}>Passenger</Text><Text style={styles.metaVal}>{passenger.name || "-"}</Text></View>
+            <View style={styles.metaItem}>
+              <Text style={styles.metaLabel}>Distance</Text>
+              <Text style={styles.metaVal}>{distance}</Text>
+            </View>
+            <View style={styles.metaItem}>
+              <Text style={styles.metaLabel}>Estimated fare</Text>
+              <Text style={styles.metaVal}>{formatMoney(fare)}</Text>
+            </View>
+            {ride.categorySnapshot?.name ? (
+              <View style={styles.metaItem}>
+                <Text style={styles.metaLabel}>Category</Text>
+                <Text style={styles.metaVal}>{ride.categorySnapshot.name}{ride.passengers ? ` · ${ride.passengers} pax` : ""}</Text>
+              </View>
+            ) : null}
+            <View style={styles.metaItem}>
+              <Text style={styles.metaLabel}>Payment</Text>
+              <Text style={styles.metaVal}>{payment}</Text>
+            </View>
+            <View style={styles.metaItem}>
+              <Text style={styles.metaLabel}>Passenger</Text>
+              <Text style={styles.metaVal}>{passenger.name || "-"}</Text>
+            </View>
           </View>
-          {ride.driverNote ? <Text style={styles.instructions}><Text style={styles.bold}>Instructions:</Text> {ride.driverNote}</Text> : null}
+
+          {ride.driverNote ? (
+            <View style={styles.instructionsWrap}>
+              <Text style={styles.instructionsLabel}>Instructions:</Text>
+              <Text style={styles.instructionsText}>{ride.driverNote}</Text>
+            </View>
+          ) : null}
         </View>
 
-        <MapPanel
-          pickup={pickup.coordinates ? { address: pickup.address, latitude: pickup.coordinates[1], longitude: pickup.coordinates[0] } : null}
-          dropoff={dropoff.coordinates ? { address: dropoff.address, latitude: dropoff.coordinates[1], longitude: dropoff.coordinates[0] } : null}
-          height={240}
-        />
+        {/* MAP */}
+        <View style={styles.mapSection}>
+          <View style={styles.mapHeader}>
+            <Text style={styles.mapTitle}>Route</Text>
+          </View>
+          <View style={styles.mapContainer}>
+            <MapPanel
+              pickup={pickup.coordinates ? { address: pickup.address, latitude: pickup.coordinates[1], longitude: pickup.coordinates[0] } : null}
+              dropoff={dropoff.coordinates ? { address: dropoff.address, latitude: dropoff.coordinates[1], longitude: dropoff.coordinates[0] } : null}
+              height={220}
+            />
+          </View>
+        </View>
 
+        {/* NAVIGATION */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Navigation</Text>
+          <View style={styles.cardHeader}>
+            <MaterialCommunityIcons name="directions" size={20} color={NAVY} />
+            <Text style={styles.cardTitle}>Navigation</Text>
+          </View>
           <View style={styles.navBtns}>
             <TouchableOpacity style={styles.navBtn} onPress={() => openMaps(pickup.coordinates?.[1], pickup.coordinates?.[0], pickup.address)}>
-              <MaterialCommunityIcons name="directions" size={20} color={Colors.primary} />
+              <MaterialCommunityIcons name="directions" size={20} color="#1D4ED8" />
               <Text style={styles.navBtnText}>Navigate to pickup</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.navBtn} onPress={() => openMaps(dropoff.coordinates?.[1], dropoff.coordinates?.[0], dropoff.address)}>
-              <MaterialCommunityIcons name="directions" size={20} color={Colors.accentDark} />
+              <MaterialCommunityIcons name="directions" size={20} color={ORANGE} />
               <Text style={styles.navBtnText}>Navigate to destination</Text>
             </TouchableOpacity>
           </View>
         </View>
 
-        <View style={styles.actions}>
+        {/* ACTIONS */}
+        <View style={styles.actionsCard}>
+          <View style={styles.actionsHeader}>
+            <Text style={styles.actionsTitle}>Trip actions</Text>
+          </View>
+
           {status === "accepted" && (
             <TouchableOpacity style={[styles.primaryBtn, actioning && { opacity: 0.7 }]} disabled={actioning} onPress={onArrive}>
-              {actioning ? <ActivityIndicator color="#fff" /> : <><MaterialCommunityIcons name="directions" size={20} color="#fff" style={{ marginRight: 8 }} /><Text style={styles.primaryBtnText}>I arrived at pickup (notify passenger)</Text></>}
+              {actioning ? <ActivityIndicator color="#fff" size="small" /> : (
+                <>
+                  <MaterialCommunityIcons name="directions" size={20} color="#fff" style={{ marginRight: 8 }} />
+                  <Text style={styles.primaryBtnText}>I arrived at pickup</Text>
+                </>
+              )}
             </TouchableOpacity>
           )}
+
           {status === "arrived" && (
             <TouchableOpacity style={[styles.primaryBtn, actioning && { opacity: 0.7 }]} disabled={actioning} onPress={onConfirm}>
-              {actioning ? <ActivityIndicator color="#fff" /> : <><MaterialCommunityIcons name="check-circle-outline" size={20} color="#fff" style={{ marginRight: 8 }} /><Text style={styles.primaryBtnText}>Confirm passenger pickup</Text></>}
+              {actioning ? <ActivityIndicator color="#fff" size="small" /> : (
+                <>
+                  <MaterialCommunityIcons name="check-circle-outline" size={20} color="#fff" style={{ marginRight: 8 }} />
+                  <Text style={styles.primaryBtnText}>Confirm passenger pickup</Text>
+                </>
+              )}
             </TouchableOpacity>
           )}
+
           {status === "picked_up" && (
             <View style={styles.otpBox}>
               <Text style={styles.otpLabel}>Enter OTP to start trip</Text>
               <TextInput style={styles.otpInput} value={otp} onChangeText={setOtp} placeholder="OTP" keyboardType="number-pad" maxLength={6} />
               <TouchableOpacity style={[styles.primaryBtn, actioning && { opacity: 0.7 }]} disabled={actioning} onPress={onStart}>
-                {actioning ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>Start trip</Text>}
+                {actioning ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.primaryBtnText}>Start trip</Text>}
               </TouchableOpacity>
             </View>
           )}
+
           {status === "in_progress" && (
             <TouchableOpacity style={[styles.primaryBtn, actioning && { opacity: 0.7 }]} disabled={actioning} onPress={onComplete}>
-              {actioning ? <ActivityIndicator color="#fff" /> : <><MaterialCommunityIcons name="flag-checkered" size={20} color="#fff" style={{ marginRight: 8 }} /><Text style={styles.primaryBtnText}>Complete trip</Text></>}
+              {actioning ? <ActivityIndicator color="#fff" size="small" /> : (
+                <>
+                  <MaterialCommunityIcons name="flag-checkered" size={20} color="#fff" style={{ marginRight: 8 }} />
+                  <Text style={styles.primaryBtnText}>Complete trip</Text>
+                </>
+              )}
             </TouchableOpacity>
           )}
+
           {isDone && (
             <View style={styles.doneCard}>
-              <MaterialCommunityIcons name={status === "completed" ? "check-circle" : "close-circle"} size={36} color={status === "completed" ? Colors.success : Colors.danger} />
-              <Text style={styles.doneText}>{status === "completed" ? "Trip completed. Confirm payment status with the passenger." : "Trip cancelled."}</Text>
+              <MaterialCommunityIcons name={status === "completed" ? "check-circle" : "close-circle"} size={36} color={status === "completed" ? GREEN : RED} />
+              <Text style={styles.doneText}>
+                {status === "completed" ? "Trip completed. Confirm payment status with the passenger." : "Trip cancelled."}
+              </Text>
             </View>
           )}
         </View>
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
+const statusDotColor = (status) => {
+  switch (status) {
+    case "accepted": return GREEN;
+    case "arrived": return "#1D4ED8";
+    case "picked_up": return ORANGE;
+    case "in_progress": return ORANGE;
+    case "completed": return GREEN;
+    default: return MUTED;
+  }
+};
+
+const statusTextColor = (status) => {
+  switch (status) {
+    case "completed": return GREEN;
+    case "cancelled": return RED;
+    default: return NAVY;
+  }
+};
+
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.background },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: spacing.lg },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: spacing.md, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
-  headerTitle: { fontSize: 17, fontWeight: "800", color: Colors.textPrimary },
-  scrollContent: { padding: spacing.md, paddingBottom: 32, gap: 12 },
-  statusCard: { backgroundColor: "#fff", borderRadius: radius.lg, padding: spacing.lg },
-  statusLabel: { fontSize: 12, color: Colors.textSecondary, fontWeight: "600" },
-  statusValue: { fontSize: 18, fontWeight: "800", color: Colors.primary, marginTop: 2 },
-  stepTrack: { flexDirection: "row", justifyContent: "space-between", marginTop: 14 },
-  stepWrap: { alignItems: "center", flex: 1 },
-  stepDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: Colors.border, marginBottom: 4 },
-  stepDotActive: { backgroundColor: Colors.primary },
-  stepText: { fontSize: 9, color: Colors.textSecondary, textAlign: "center" },
-  stepTextActive: { color: Colors.primary, fontWeight: "700" },
-  card: { backgroundColor: "#fff", borderRadius: radius.lg, padding: spacing.lg, gap: 8 },
-  cardTitle: { fontSize: 16, fontWeight: "800", color: Colors.textPrimary },
-  routeRow: { flexDirection: "row", gap: 10, alignItems: "flex-start" },
-  routeInfo: { flex: 1 },
-  routeLabel: { fontSize: 11, color: Colors.textSecondary, fontWeight: "700", textTransform: "uppercase" },
-  routeAddr: { fontSize: 15, fontWeight: "700", color: Colors.textPrimary, marginTop: 2 },
-  routeMeta: { fontSize: 12, color: Colors.textSecondary, marginTop: 2 },
-  metaGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 4 },
-  metaItem: { flex: 1, minWidth: "45%" },
-  metaLabel: { fontSize: 11, color: Colors.textSecondary },
-  metaVal: { fontSize: 14, fontWeight: "800", color: Colors.textPrimary, marginTop: 2 },
-  instructions: { fontSize: 13, color: Colors.textPrimary, marginTop: 4, lineHeight: 19 },
-  bold: { fontWeight: "800" },
-  navBtns: { flexDirection: "row", gap: 10 },
-  navBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: Colors.lightGrey, borderRadius: radius.md, padding: 14, borderWidth: 1, borderColor: Colors.border },
-  navBtnText: { fontSize: 13, fontWeight: "700", color: Colors.textPrimary },
-  actions: { gap: 10 },
-  primaryBtn: { backgroundColor: Colors.primary, padding: 15, borderRadius: radius.md, alignItems: "center", justifyContent: "center", flexDirection: "row" },
-  primaryBtnText: { color: "#fff", fontWeight: "800", fontSize: 15 },
-  otpBox: { backgroundColor: Colors.lightGrey, borderRadius: radius.md, padding: 14, gap: 10 },
-  otpLabel: { fontSize: 14, fontWeight: "700", color: Colors.textPrimary },
-  otpInput: { borderWidth: 1, borderColor: Colors.border, borderRadius: radius.md, padding: 12, fontSize: 20, letterSpacing: 6, textAlign: "center", color: Colors.textPrimary, backgroundColor: "#fff" },
-  doneCard: { alignItems: "center", gap: 8, backgroundColor: "#fff", borderRadius: radius.lg, padding: spacing.lg },
-  doneText: { fontSize: 14, color: Colors.textSecondary, textAlign: "center" },
-  err: { color: Colors.danger, fontSize: 16, fontWeight: "700", textAlign: "center" },
+  container: {
+    flex: 1,
+    backgroundColor: BACKGROUND,
+  },
+
+  center: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+    padding: spacing.lg,
+  },
+
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    padding: spacing.md,
+    backgroundColor: WHITE,
+    borderBottomWidth: 1,
+    borderBottomColor: BORDER,
+  },
+
+  backButton: {
+    padding: 6,
+  },
+
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: "900",
+    color: NAVY,
+  },
+
+  scrollContent: {
+    padding: spacing.md,
+    paddingBottom: 40,
+    gap: 14,
+  },
+
+  err: {
+    color: RED,
+    fontSize: 16,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+
+  statusCard: {
+    backgroundColor: WHITE,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+
+  statusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 14,
+  },
+
+  statusDotContainer: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: "#F1F5F9",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  statusDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+  },
+
+  statusLabel: {
+    fontSize: 11,
+    color: MUTED,
+    fontWeight: "700",
+  },
+
+  statusValue: {
+    fontSize: 16,
+    fontWeight: "900",
+    marginTop: 2,
+  },
+
+  stepTrack: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginTop: 14,
+  },
+
+  stepWrap: {
+    alignItems: "center",
+    flex: 1,
+  },
+
+  stepDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: BORDER,
+    marginBottom: 4,
+  },
+
+  stepDotActive: {
+    backgroundColor: GREEN,
+  },
+
+  stepText: {
+    fontSize: 9,
+    color: MUTED,
+    textAlign: "center",
+  },
+
+  stepTextActive: {
+    color: GREEN,
+    fontWeight: "700",
+  },
+
+  card: {
+    backgroundColor: WHITE,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+    gap: 8,
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+
+  cardHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+
+  cardTitle: {
+    fontSize: 16,
+    fontWeight: "900",
+    color: NAVY,
+  },
+
+  routeRow: {
+    flexDirection: "row",
+    gap: 10,
+    alignItems: "flex-start",
+  },
+
+  routeInfo: {
+    flex: 1,
+  },
+
+  routeLabel: {
+    fontSize: 10,
+    color: MUTED,
+    fontWeight: "900",
+    letterSpacing: 0.8,
+    textTransform: "uppercase",
+  },
+
+  routeAddr: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: NAVY,
+    marginTop: 2,
+  },
+
+  routeMeta: {
+    fontSize: 12,
+    color: MUTED,
+    marginTop: 2,
+  },
+
+  metaGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+    marginTop: 8,
+  },
+
+  metaItem: {
+    flex: 1,
+    minWidth: "45%",
+  },
+
+  metaLabel: {
+    fontSize: 10,
+    color: MUTED,
+    fontWeight: "700",
+  },
+
+  metaVal: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: NAVY,
+    marginTop: 2,
+  },
+
+  instructionsWrap: {
+    marginTop: 8,
+    backgroundColor: "#FFF7ED",
+    borderRadius: radius.md,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: "#FED7AA",
+  },
+
+  instructionsLabel: {
+    fontSize: 11,
+    fontWeight: "900",
+    color: "#92400E",
+    marginBottom: 4,
+  },
+
+  instructionsText: {
+    fontSize: 12,
+    color: "#92400E",
+    lineHeight: 18,
+  },
+
+  mapSection: {
+    marginBottom: 14,
+  },
+
+  mapHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 8,
+  },
+
+  mapTitle: {
+    fontSize: 14,
+    fontWeight: "900",
+    color: NAVY,
+  },
+
+  mapContainer: {
+    borderRadius: radius.lg,
+    overflow: "hidden",
+    backgroundColor: WHITE,
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+
+  navBtns: {
+    flexDirection: "row",
+    gap: 10,
+  },
+
+  navBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#F1F5F9",
+    borderRadius: radius.md,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+
+  navBtnText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: NAVY,
+  },
+
+  actionsCard: {
+    backgroundColor: WHITE,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+
+  actionsHeader: {
+    marginBottom: 12,
+  },
+
+  actionsTitle: {
+    fontSize: 14,
+    fontWeight: "900",
+    color: NAVY,
+  },
+
+  primaryBtn: {
+    backgroundColor: GREEN,
+    padding: 15,
+    borderRadius: radius.md,
+    alignItems: "center",
+    justifyContent: "center",
+    flexDirection: "row",
+  },
+
+  primaryBtnText: {
+    color: "#fff",
+    fontWeight: "900",
+    fontSize: 15,
+  },
+
+  otpBox: {
+    backgroundColor: "#F1F5F9",
+    borderRadius: radius.md,
+    padding: 14,
+    gap: 10,
+  },
+
+  otpLabel: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: NAVY,
+  },
+
+  otpInput: {
+    borderWidth: 1,
+    borderColor: BORDER,
+    borderRadius: radius.md,
+    padding: 12,
+    fontSize: 20,
+    letterSpacing: 6,
+    textAlign: "center",
+    color: NAVY,
+    backgroundColor: WHITE,
+  },
+
+  doneCard: {
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#F1F5F9",
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+  },
+
+  doneText: {
+    fontSize: 14,
+    color: MUTED,
+    textAlign: "center",
+  },
+
+  primaryBtn: {
+    backgroundColor: GREEN,
+    padding: 15,
+    borderRadius: radius.md,
+    alignItems: "center",
+    justifyContent: "center",
+    flexDirection: "row",
+  },
+
+  primaryBtnText: {
+    color: "#fff",
+    fontWeight: "900",
+    fontSize: 15,
+  },
 });

@@ -1,14 +1,41 @@
 const fs = require("fs");
 const path = require("path");
+const { isHashed, hashPasswordSync } = require("./passwords");
 
-const DATA_FILE = path.join(__dirname, "..", "..", ".fallback-state.json");
-const COLLECTIONS = ["users", "rides", "notifications", "ratings", "safetyReports", "trustedContacts", "chatMessages", "withdrawals", "complaints"];
+// Offline / development data store used when MongoDB is not connected.
+// The file location can be overridden (tests use an isolated temp file).
+const DATA_FILE = process.env.FALLBACK_STATE_FILE
+  ? path.resolve(process.env.FALLBACK_STATE_FILE)
+  : path.join(__dirname, "..", "..", ".fallback-state.json");
+const COLLECTIONS = ["users", "rides", "notifications", "ratings", "safetyReports", "trustedContacts", "chatMessages", "withdrawals", "complaints", "promotions", "walletTransactions", "settings", "policies", "policyAcceptances", "auditLogs", "documents", "documentShares", "counters", "vehicleCategories", "vehicles"];
 
-const SEED_USERS = [
-  { _id: "seed-admin-1", name: "DIRECT RIDE Admin", email: "info@directride.com", phone: "+250788000001", password: "DIRECTRIDE123@", role: "admin", isOnline: false, availabilityFrom: "08:00", availabilityTo: "18:00" },
-  { _id: "seed-passenger-1", name: "Jean Umunyana", email: "passenger@asmbooking.com", phone: "+250788123456", password: "Passenger@123", role: "passenger" },
-  { _id: "seed-driver-1", name: "Paul Ndayisaba", email: "driver@asmbooking.com", phone: "+250788987654", password: "Driver@123", role: "driver", isOnline: false, availabilityFrom: "08:00", availabilityTo: "18:00", plateNumber: "RAB 001 A", vehicleModel: "Toyota Corolla", vehicleType: "car", serviceCategories: ["car"], driverCode: "DRV001", verificationStatus: "approved", isVerified: true, rating: 4.8, totalRides: 0, earnings: 0, documents: { profileImage: "" }, lastLocation: { type: "Point", coordinates: [30.0619, -1.9441], updatedAt: new Date().toISOString() }, profileImage: "" },
-];
+// Seed accounts come only from environment variables (see .env.example).
+// An account is seeded only when both its EMAIL and PASSWORD are set.
+// Existing accounts are never overwritten (their password is left as is).
+const seedFromEnv = (prefix, base) => {
+  const email = process.env[`SEED_${prefix}_EMAIL`];
+  const password = process.env[`SEED_${prefix}_PASSWORD`];
+  if (!email || !password) return null;
+  return {
+    ...base,
+    email: String(email).toLowerCase().trim(),
+    password,
+    name: process.env[`SEED_${prefix}_NAME`] || base.name,
+    phone: process.env[`SEED_${prefix}_PHONE`] || base.phone,
+  };
+};
+
+const buildSeedUsers = () => [
+  seedFromEnv("ADMIN", { _id: "seed-admin-1", name: "DIRECT RIDE Admin", phone: "", role: "admin", isOnline: false }),
+  seedFromEnv("PASSENGER", { _id: "seed-passenger-1", name: "Demo Passenger", phone: "", role: "passenger" }),
+  seedFromEnv("DRIVER", {
+    _id: "seed-driver-1", name: "Demo Driver", phone: "", role: "driver", isOnline: false,
+    availabilityFrom: "08:00", availabilityTo: "18:00",
+    plateNumber: process.env.SEED_DRIVER_PLATE || "", vehicleModel: process.env.SEED_DRIVER_VEHICLE_MODEL || "",
+    vehicleType: "car", serviceCategories: ["car"], verificationStatus: "approved", isVerified: true,
+    rating: 0, totalRides: 0, earnings: 0, documents: { profileImage: "" }, profileImage: "",
+  }),
+].filter(Boolean);
 
 const state = {
   users: [],
@@ -44,25 +71,32 @@ const loadState = () => {
   }
 };
 
+// Older offline data stored passwords in plaintext. Hash them in memory so
+// plaintext is never compared or written back; the file is rewritten with
+// hashes on the next persist. Accounts and passwords stay the same.
+const hashLegacyPasswords = () => {
+  let changed = false;
+  state.users.forEach((u) => {
+    if (u.password && !isHashed(u.password)) { u.password = hashPasswordSync(u.password); changed = true; }
+  });
+  return changed;
+};
+
 const mergeSeedUsers = () => {
   let changed = false;
-  SEED_USERS.forEach((seed) => {
-    let u = state.users.find((x) => String(x.email).toLowerCase() === String(seed.email).toLowerCase());
-    if (!u) { state.users.push({ ...seed }); changed = true; return; }
-    Object.keys(seed).forEach((k) => {
-      if (u[k] === undefined || u[k] === null) { u[k] = seed[k]; changed = true; }
-    });
-    if (!Array.isArray(u.serviceCategories) || u.serviceCategories.length === 0) { u.serviceCategories = seed.serviceCategories || ["car"]; changed = true; }
-    if (!u.documents || typeof u.documents !== "object") { u.documents = seed.documents || { profileImage: "" }; changed = true; }
-    if (u.verificationStatus === undefined) { u.verificationStatus = seed.verificationStatus || "pending"; changed = true; }
-    if (u.isVerified === undefined) { u.isVerified = u.verificationStatus === "approved"; changed = true; }
-    if (u.verificationStatus === "rejected") u.isVerified = false;
+  buildSeedUsers().forEach((seed) => {
+    const u = state.users.find((x) => String(x.email).toLowerCase() === seed.email);
+    if (!u) {
+      state.users.push({ ...seed, password: hashPasswordSync(seed.password), createdAt: new Date().toISOString() });
+      changed = true;
+    }
   });
   return changed;
 };
 
 loadState();
-if (mergeSeedUsers()) persistState();
-if (!fs.existsSync(DATA_FILE)) persistState();
+const migrated = hashLegacyPasswords();
+const seeded = mergeSeedUsers();
+if (migrated || seeded || !fs.existsSync(DATA_FILE)) persistState();
 
-module.exports = { state, makeId, persistState, loadState };
+module.exports = { state, makeId, persistState, loadState, DATA_FILE };

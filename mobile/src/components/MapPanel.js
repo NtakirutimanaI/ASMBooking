@@ -1,5 +1,5 @@
-﻿import React from "react";
-import { View, Text, StyleSheet, Platform, Linking, TouchableOpacity, Image } from "react-native";
+﻿import React, { useEffect, useState } from "react";
+import { View, Text, StyleSheet, Platform, Linking, TouchableOpacity, Image } from "../ui/native";
 import { Colors, radius, spacing } from "../theme/colors";
 
 let MapView;
@@ -18,73 +18,106 @@ if (Platform.OS !== "web") {
 
 const KIGALI = { latitude: -1.9441, longitude: 30.0619, latitudeDelta: 0.12, longitudeDelta: 0.12 };
 
-const generateNearbyCoords = (centerLat, centerLng, count) => {
-  const coords = [];
-  for (let i = 0; i < count; i++) {
-    const angle = (Math.PI * 2 * i) / count;
-    const distanceKm = 0.5 + Math.random() * 2.5;
-    const latOffset = (distanceKm / 111) * Math.cos(angle);
-    const lngOffset = (distanceKm / (111 * Math.cos(centerLat * Math.PI / 180))) * Math.sin(angle);
-    coords.push({
-      latitude: centerLat + latOffset,
-      longitude: centerLng + lngOffset,
-    });
+// A map marker with a missing or non-numeric position crashes Google Maps on
+// Android (the whole app closes), so every coordinate is checked first.
+const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+const toCoord = (p) => {
+  if (!p) return null;
+  let lat = p.latitude;
+  let lng = p.longitude;
+  const geo = p.lastLocation?.coordinates || p.location?.coordinates || p.coordinates;
+  if ((!isNum(lat) || !isNum(lng)) && Array.isArray(geo) && geo.length >= 2) {
+    lng = geo[0]; // GeoJSON order is [longitude, latitude]
+    lat = geo[1];
   }
-  return coords;
+  lat = Number(lat);
+  lng = Number(lng);
+  if (!isNum(lat) || !isNum(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  if (lat === 0 && lng === 0) return null;
+  return { latitude: lat, longitude: lng };
 };
 
-export function MapPanel({ pickup, dropoff, driver, nearbyDrivers, height = 260, style }) {
-  if (Platform.OS === "web" || !MapView) {
+const generateNearbyCoords = (nearbyDrivers) => {
+  return (nearbyDrivers || []).map((d) => ({ d, c: toCoord(d) })).filter((x) => x.c).map(({ d, c }) => ({
+    latitude: c.latitude,
+    longitude: c.longitude,
+    name: d.name,
+    vehicle: d.vehicleNumber || d.vehicle || "",
+    plate: d.plateNumber || d.plate || "",
+    distance: d.distance || "",
+  }));
+};
+
+export function MapPanel({ pickup, dropoff, driver, nearbyDrivers, height, style }) {
+  // Only show the "my location" dot once location permission is granted;
+  // asking Google Maps for it without permission closes the app on Android.
+  const [canShowMe, setCanShowMe] = useState(false);
+  useEffect(() => {
+    if (Platform.OS === "web" || !MapView) return undefined;
+    let active = true;
+    (async () => {
+      try {
+        const Location = require("expo-location");
+        const { status } = await Location.getForegroundPermissionsAsync();
+        if (active) setCanShowMe(status === "granted");
+      } catch {
+        if (active) setCanShowMe(false);
+      }
+    })();
+    return () => { active = false; };
+  }, [pickup?.latitude, pickup?.longitude]);
+
+  if (Platform.OS === "web") {
     return (
-      <View style={[styles.fallback, { height }, style]}>
-        <Text style={styles.fallbackTitle}>Live Map (mobile)</Text>
+      <View style={[styles.fallback, style, height ? { height } : null]}>
+        <Text style={styles.fallbackTitle}>Live Map</Text>
         <Text style={styles.fallbackText}>Pickup: {pickup?.address || "Set pickup"}</Text>
         <Text style={styles.fallbackText}>Dropoff: {dropoff?.address || "Set destination"}</Text>
         {driver?.address ? <Text style={styles.fallbackText}>Driver: {driver.address}</Text> : null}
-        {nearbyDrivers && nearbyDrivers.length > 0 && (
-          <Text style={styles.fallbackText}>{nearbyDrivers.length} nearby driver(s) within 3km</Text>
-        )}
-        <Text style={styles.fallbackHint}>Open in Expo Go on your phone to see live Google tracking.</Text>
-        <TouchableOpacity onPress={() => Linking.openURL("https://www.arrivalstayandmove.com")}>
-          <Text style={styles.link}>www.arrivalstayandmove.com</Text>
-        </TouchableOpacity>
+        <Text style={styles.fallbackHint}>Live GPS tracking via web map</Text>
+      </View>
+    );
+  }
+  if (!MapView) {
+    return (
+      <View style={[styles.fallback, style, height ? { height } : null]}>
+        <Text style={styles.fallbackTitle}>Tracking Unavailable</Text>
+        <Text style={styles.fallbackText}>Google Maps is not available on this device.</Text>
+        <Text style={styles.fallbackText}>Pickup: {pickup?.address || "Set pickup"}</Text>
+        <Text style={styles.fallbackText}>Dropoff: {dropoff?.address || "Set destination"}</Text>
+        {driver?.address ? <Text style={styles.fallbackText}>Driver: {driver.address}</Text> : null}
       </View>
     );
   }
 
-  const pickupCoord = pickup?.latitude ? { latitude: pickup.latitude, longitude: pickup.longitude } : null;
-  const dropoffCoord = dropoff?.latitude ? { latitude: dropoff.latitude, longitude: dropoff.longitude } : null;
-  const driverCoord = driver?.latitude ? { latitude: driver.latitude, longitude: driver.longitude } : null;
-  const center = pickupCoord || driverCoord || dropoffCoord || KIGALI;
-  const region = { latitude: center.latitude, longitude: center.longitude, latitudeDelta: 0.12, longitudeDelta: 0.12 };
-
-  const nearbyDriverCoords = pickupCoord && nearbyDrivers && nearbyDrivers.length > 0
-    ? generateNearbyCoords(pickupCoord.latitude, pickupCoord.longitude, nearbyDrivers.length)
-    : [];
+  const pickupCoord = toCoord(pickup);
+  const dropoffCoord = toCoord(dropoff);
+  const driverCoord = toCoord(driver);
+  const nearbyDriverList = generateNearbyCoords(nearbyDrivers);
+  const allCoords = [pickupCoord, dropoffCoord, driverCoord, ...nearbyDriverList].filter(Boolean);
+  const center = allCoords[0] || KIGALI;
+  const region = { latitude: center.latitude, longitude: center.longitude, latitudeDelta: 0.15, longitudeDelta: 0.15 };
 
   return (
-    <View style={[styles.wrap, { height }, style]}>
+    <View style={[styles.wrap, style, height ? { height } : null]}>
       <MapView
         style={StyleSheet.absoluteFill}
         initialRegion={region}
         region={region}
         provider={Platform.OS === "android" ? PROVIDER_GOOGLE : undefined}
-        showsUserLocation
-        showsMyLocationButton
+        showsUserLocation={canShowMe}
+        showsMyLocationButton={canShowMe}
       >
         {pickupCoord ? <Marker coordinate={pickupCoord} title="Pickup" description={pickup?.address || "Pickup"} pinColor={Colors.primary} /> : null}
         {dropoffCoord ? <Marker coordinate={dropoffCoord} title="Dropoff" description={dropoff?.address || "Dropoff"} pinColor={Colors.accentDark} /> : null}
         {driverCoord ? <Marker coordinate={driverCoord} title="Driver" description={driver?.address || "Driver location"} pinColor="#16a34a" /> : null}
-        {nearbyDriverCoords.map((coord, index) => {
-          const driverData = nearbyDrivers[index];
-          return (
-            <Marker key={`nearby-${driverData.id}`} coordinate={coord} title={driverData.name} description={`${driverData.vehicle} · ${driverData.plate} · ${driverData.distance} away`}>
-              <View style={styles.carMarker}>
-                <Text style={styles.carIcon}>🚗</Text>
-              </View>
-            </Marker>
-          );
-        })}
+        {nearbyDriverList.map((d, index) => (
+          <Marker key={`nearby-${d.name || ""}-${index}`} coordinate={{ latitude: d.latitude, longitude: d.longitude }} title={d.name || "Driver"} description={`${d.vehicle} · ${d.plate}`} tracksViewChanges={false}>
+            <View style={styles.carMarker}>
+              <Text style={styles.carIcon}>🚗</Text>
+            </View>
+          </Marker>
+        ))}
       </MapView>
       <View style={styles.badge}><Text style={styles.badgeText}>DIRECT RIDE Live Map</Text></View>
     </View>

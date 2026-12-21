@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, TouchableOpacity, StyleSheet, Animated, TextInput, ScrollView, Image, Alert, Dimensions, Keyboard, SafeAreaView, PanResponder } from "react-native";
-import { StatusBar } from "expo-status-bar";
+import { View, Text, TouchableOpacity, StyleSheet, Animated, TextInput, ScrollView, Image, Alert, Dimensions, Keyboard, SafeAreaView, PanResponder, ActivityIndicator } from "../../ui/native";
+import { StatusBar } from "../../ui/statusBar";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { useAuth } from "../../context/AuthContext";
 import { useLanguage } from "../../components/LanguageContext";
-import { LanguageSelector } from "../../components/LanguageSelector";
+import { HomePreferences } from "../../components/HomePreferences";
 import { MapPanel } from "../../components/MapPanel";
-import { getMyRides } from "../../services/api";
+import { checkVoucher, estimateVehicleCategories, getMyRides, getNearbyDrivers, getVouchers, getWallet } from "../../services/api";
+import { PAYMENT_METHODS, rwf, voucherText } from "../../constants/payments";
+import { usePaymentConfig } from "../../components/payments/PaymentUI";
 import { reverseGeocode } from "../../services/maps";
 import * as Location from "expo-location";
 
@@ -17,16 +19,7 @@ const BOTTOM_SHEET_MAX_HEIGHT = SCREEN_HEIGHT * 0.92;
 const BOTTOM_SHEET_MIN_HEIGHT = 160;
 const BOTTOM_SHEET_PEEK_HEIGHT = 160;
 
-const VEHICLES = [
-  { key: "4seats", name: "Ride 4Seats", desc: "Standard sedan · 4 seats", icon: "car", seats: 4, multiplier: 1.0, eta: "2 min" },
-  { key: "luxury", name: "Luxury/SUV", desc: "Premium comfort · 4 seats", icon: "car-sports", seats: 4, multiplier: 1.8, eta: "4 min" },
-  { key: "electric", name: "Electric", desc: "Eco-friendly · 4 seats", icon: "leaf", seats: 4, multiplier: 1.2, eta: "3 min" },
-  { key: "7seats", name: "7 Seats", desc: "Family/group · 7 seats", icon: "bus", seats: 7, multiplier: 1.5, eta: "5 min" },
-  { key: "12seats", name: "12 Seats", desc: "Large group · 12 seats", icon: "bus-double-decker", seats: 12, multiplier: 2.0, eta: "7 min" },
-  { key: "moto", name: "Moto Taxi", desc: "Fast & cheap · 1 seat", icon: "motorbike", seats: 1, multiplier: 0.6, eta: "1 min" },
-  { key: "women", name: "Women Plus", desc: "Women drivers · 4 seats", icon: "account-women", seats: 4, multiplier: 1.1, eta: "3 min" },
-  { key: "tourist", name: "The Tourist", desc: "Tourist service · 4 seats", icon: "camera", seats: 4, multiplier: 1.4, eta: "4 min" },
-];
+// Vehicle categories, their prices and arrival times come from the server (Admin > Vehicle Categories).
 
 const SAVED_PLACES = [
   { key: "home", label: "Home", address: "KG 11 Ave, Kigali", icon: "home-outline" },
@@ -40,28 +33,6 @@ const RECENT_DESTINATIONS = [
   { address: "Convention Centre, Kigali", time: "Dec 15 10:00" },
 ];
 
-const NEARBY_DRIVERS = [
-  { id: 1, name: "Jean C.", photo: null, vehicle: "Toyota Corolla", plate: "RAB 123A", distance: "0.3 km", eta: "2 min", type: "4seats", rating: 4.9 },
-  { id: 2, name: "Marie U.", photo: null, vehicle: "Honda CBR", plate: "RAC 456B", distance: "0.5 km", eta: "1 min", type: "moto", rating: 4.8 },
-  { id: 3, name: "Paul K.", photo: null, vehicle: "Hyundai H1", plate: "RAD 789C", distance: "0.8 km", eta: "3 min", type: "12seats", rating: 4.7 },
-  { id: 4, name: "Grace M.", photo: null, vehicle: "Tesla Model 3", plate: "RAE 101E", distance: "0.6 km", eta: "2 min", type: "electric", rating: 4.9 },
-  { id: 5, name: "David R.", photo: null, vehicle: "Toyota Land Cruiser", plate: "RAF 202F", distance: "1.2 km", eta: "4 min", type: "luxury", rating: 5.0 },
-  { id: 6, name: "Lina P.", photo: null, vehicle: "Suzuki Swift", plate: "RAH 310G", distance: "3.1 km", eta: "6 min", type: "4seats", rating: 4.6 },
-  { id: 7, name: "Marko B.", photo: null, vehicle: "Nissan Frontier", plate: "RAJ 777K", distance: "4.5 km", eta: "8 min", type: "4seats", rating: 4.4 },
-];
-
-const PROMOS = [
-  { title: "20% off first ride", code: "WELCOME20", expires: "Valid until Dec 31" },
-  { title: "Airport special", code: "FLY10", expires: "Valid until Jan 15" },
-];
-
-const PAYMENT_METHODS = [
-  { key: "cash", label: "Cash", icon: "cash" },
-  { key: "mtn", label: "MTN MoMo", icon: "cellphone" },
-  { key: "airtel", label: "Airtel Money", icon: "cellphone" },
-  { key: "wallet", label: "In-App Wallet", icon: "wallet" },
-  { key: "voucher", label: "Discount Voucher", icon: "ticket-percent" },
-];
 
 const FILTERS = [
   { key: "recommended", label: "recommended", icon: "star" },
@@ -84,7 +55,10 @@ export function ClientHomeScreen() {
   const [pickup, setPickup] = useState({ address: "Detecting current location...", detectedAddress: "", latitude: -1.9441, longitude: 30.0619, province: "", district: "", village: "" });
   const [pickupEditing, setPickupEditing] = useState(false);
   const [destination, setDestination] = useState({ address: "", latitude: null, longitude: null });
-  const [selectedVehicle, setSelectedVehicle] = useState("4seats");
+  const [selectedVehicle, setSelectedVehicle] = useState("");
+  const [categories, setCategories] = useState([]);
+  const [categoriesLoading, setCategoriesLoading] = useState(true);
+  const [categoriesError, setCategoriesError] = useState("");
   const [filter, setFilter] = useState("recommended");
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -98,9 +72,18 @@ export function ClientHomeScreen() {
   const [showPromos, setShowPromos] = useState(false);
   const [showCategories, setShowCategories] = useState(false);
   const [showPayment, setShowPayment] = useState(false);
-  const [isBooking, setIsBooking] = useState(false);
+  const isBooking = false;
   const [activeRide, setActiveRide] = useState(null);
-  const [walletBalance, setWalletBalance] = useState(0);
+  const [walletBalance, setWalletBalance] = useState(null);
+  const [vouchers, setVouchers] = useState([]);
+  const [appliedVoucher, setAppliedVoucher] = useState(null);
+  const [promoError, setPromoError] = useState("");
+  const [promoBusy, setPromoBusy] = useState(false);
+  const promoInputRef = useRef(null);
+  const { available: payAvailable } = usePaymentConfig();
+  const [nearbyDrivers, setNearbyDrivers] = useState([]);
+  const [nearbyDriversLoading, setNearbyDriversLoading] = useState(false);
+  const [nearbyDriversError, setNearbyDriversError] = useState("");
   const panRef = useRef(new Animated.Value(0)).current;
   const headerSlideRef = useRef(new Animated.Value(0)).current;
   const sheetRef = useRef(null);
@@ -129,6 +112,8 @@ export function ClientHomeScreen() {
   };
 
   const load = useCallback(async () => {
+    getVouchers().then((r) => setVouchers(r.data || [])).catch(() => setVouchers([]));
+    getWallet().then((r) => setWalletBalance(r.data.balance)).catch(() => setWalletBalance(null));
     try {
       const res = await getMyRides();
       setRides((res.data || []).slice(0, 3));
@@ -142,16 +127,29 @@ export function ClientHomeScreen() {
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const vehicle = useMemo(() => VEHICLES.find((v) => v.key === selectedVehicle) || VEHICLES[0], [selectedVehicle]);
-  const nearbyDrivers = useMemo(() => {
-    const parseKm = (s) => parseFloat(String(s).replace(/[^0-9.]/g, "")) || 0;
-    return NEARBY_DRIVERS.filter((d) => parseKm(d.distance) <= 3);
-  }, []);
-  const baseFare = 2300;
-  const distanceKm = 8.5;
-  const durationMin = 18;
-  const estimatedFare = Math.round(baseFare * distanceKm * vehicle.multiplier);
-  const estimatedTime = Math.round(durationMin * vehicle.multiplier);
+  // Published categories with live availability around the pickup point.
+  const loadCategories = useCallback(async () => {
+    setCategoriesError("");
+    try {
+      const hasPickup = pickup.latitude != null && pickup.longitude != null;
+      const res = await estimateVehicleCategories({ pickup: hasPickup ? { latitude: pickup.latitude, longitude: pickup.longitude } : undefined, passengers: 1 });
+      setCategories(res.data || []);
+    } catch (e) {
+      setCategoriesError(e.message || "Could not load vehicle categories.");
+    } finally {
+      setCategoriesLoading(false);
+    }
+  }, [pickup.latitude, pickup.longitude]);
+  useFocusEffect(useCallback(() => { loadCategories(); }, [loadCategories]));
+
+  const sortedCategories = useMemo(() => {
+    const list = categories.slice();
+    if (filter === "faster") list.sort((a, b) => (a.etaMinutes ?? 9999) - (b.etaMinutes ?? 9999));
+    else if (filter === "cheaper") list.sort((a, b) => a.fromFare - b.fromFare);
+    return list;
+  }, [categories, filter]);
+  const vehicle = useMemo(() => categories.find((v) => v.key === selectedVehicle) || categories.find((v) => v.bookable) || categories[0] || null, [categories, selectedVehicle]);
+  useEffect(() => { if (vehicle && passengers > vehicle.capacity) setPassengers(vehicle.capacity); }, [vehicle, passengers]);
 
   const snapSheet = (to, slideHeader = false) => {
     Animated.timing(panRef, { toValue: to, duration: 300, useNativeDriver: false }).start();
@@ -200,8 +198,36 @@ export function ClientHomeScreen() {
         village: geo?.village || "",
       }));
       snapSheet(BOTTOM_SHEET_PEEK_HEIGHT);
+      await fetchNearbyDrivers(latitude, longitude);
     } catch (e) {
       Alert.alert("Location", "Could not get current location. Enable GPS on your device.");
+    }
+  };
+
+  const fetchNearbyDrivers = async (lat, lng) => {
+    setNearbyDriversLoading(true);
+    setNearbyDriversError("");
+    try {
+      const res = await getNearbyDrivers(lat, lng, 3);
+      const data = res.data || [];
+      setNearbyDrivers(data.map((d) => ({
+        id: d._id,
+        name: d.name,
+        vehicle: d.vehicleType || "Car",
+        plate: d.plateNumber || "N/A",
+        distance: `${d.distance} km`,
+        eta: `${Math.max(1, Math.round(d.distance * 3))} min`,
+        type: d.vehicleType || "4seats",
+        rating: d.rating || 0,
+        phone: d.phone,
+        isOnline: d.isOnline,
+        lastLocation: d.lastLocation,
+      })));
+    } catch (e) {
+      setNearbyDriversError(e.message || "Failed to load nearby drivers");
+      setNearbyDrivers([]);
+    } finally {
+      setNearbyDriversLoading(false);
     }
   };
 
@@ -243,26 +269,9 @@ export function ClientHomeScreen() {
     }, 350);
   };
 
+  // Booking happens on Book Ride, which prices the real route; pass along the payment choice.
   const handleBook = () => {
-    if (!destination.address) { Alert.alert("Set destination", "Please enter a destination to continue."); return; }
-    setIsBooking(true);
-    setTimeout(() => {
-      const driver = NEARBY_DRIVERS.find((d) => d.type === selectedVehicle) || NEARBY_DRIVERS[0];
-      setActiveRide({
-        id: Date.now().toString(),
-        pickup: pickup.address,
-        destination: destination.address,
-        category: selectedVehicle,
-        fare: estimatedFare,
-        distance: distanceKm,
-        duration: estimatedTime,
-        driver,
-        status: "assigned",
-        startTime: new Date().toISOString(),
-      });
-      setIsBooking(false);
-      Alert.alert("Ride Booked", `Driver ${driver.name} assigned. Tracking started.`);
-    }, 1500);
+    navigation.navigate("BookRide", { paymentMethod, voucherCode: appliedVoucher?.code || "", vehicleCategory: vehicle?.key || "", passengers, from: Date.now() });
   };
 
   const handleSavedPlacePress = (place) => { setDestination({ address: place.address, latitude: 0, longitude: 0 }); setDestFocused(false); Keyboard.dismiss(); openBottomSheet(); };
@@ -287,45 +296,66 @@ export function ClientHomeScreen() {
   const reportEmergency = () => { Alert.alert("Emergency", "Emergency services contacted. Help is on the way."); };
   const rateDriver = () => { Alert.alert("Rate Driver", "Rate your driver 1-5 stars"); };
   const contactSupport = () => { navigateToStackScreen("ClientSafety"); };
-  const applyPromo = () => { if (!promoCode.trim()) { Alert.alert("Promo code", "Please enter a promo code."); return; } Alert.alert("Promo code", "Connect your promo validation API to apply this code."); };
+  const applyPromo = async (value = promoCode) => {
+    const code = String(value || "").trim().toUpperCase();
+    if (!code) { setPromoError("Enter a voucher code."); return; }
+    setPromoBusy(true); setPromoError("");
+    try {
+      const res = await checkVoucher(code);
+      setAppliedVoucher(res.data);
+      setPromoCode("");
+    } catch (e) {
+      setPromoError(e.message);
+    } finally {
+      setPromoBusy(false);
+    }
+  };
+  const pickVoucher = (v) => { setShowPayment(true); openBottomSheet(); applyPromo(v.code); };
 
   const renderVehicleRow = (item) => {
-    const active = selectedVehicle === item.key;
-    const fare = Math.round(baseFare * distanceKm * item.multiplier);
-    const eta = Math.round(durationMin * item.multiplier);
+    const active = vehicle?.key === item.key;
+    const off = !item.bookable;
+    const eta = item.etaMinutes != null ? `${item.etaMinutes} min` : t("noDriversNearby");
     return (
       <TouchableOpacity
         key={item.key}
+        testID={`home-category-${item.key}`}
         activeOpacity={0.85}
-        onPress={() => { setSelectedVehicle(item.key); if (!allVehicles) setAllVehicles(false); }}
-        style={[styles.vehicleRow, active && styles.vehicleRowSelected]}
+        disabled={off}
+        onPress={() => setSelectedVehicle(item.key)}
+        style={[styles.vehicleRow, active && styles.vehicleRowSelected, off && styles.vehicleRowOff]}
+        accessibilityRole="button"
+        accessibilityState={{ selected: active, disabled: off }}
+        accessibilityLabel={`${item.name}, ${item.capacity} ${t("seats")}, ${t("from")} ${item.fromFare} ${item.currency}, ${eta}`}
       >
         <View style={styles.vehicleIconWrap}>
-          <MaterialCommunityIcons name={item.icon} size={37} color={active ? Colors.white : Colors.primary} />
+          {item.image ? <Image source={{ uri: item.image }} style={styles.vehicleImage} resizeMode="cover" /> : <MaterialCommunityIcons name={item.icon || "car"} size={37} color={active ? Colors.white : Colors.primary} />}
         </View>
         <View style={styles.vehicleDetails}>
           <View style={styles.vehicleTitleRow}>
-            <Text style={[styles.vehicleName, active && styles.vehicleNameActive]}>{item.name}</Text>
-            {active && <View style={styles.selectedTag}><Text style={styles.selectedTagText}>SELECTED</Text></View>}
+            <Text style={[styles.vehicleName, active && styles.vehicleNameActive]} numberOfLines={1}>{item.name}</Text>
+            {active && <View style={styles.selectedTag}><Text style={styles.selectedTagText}>{t("selected")}</Text></View>}
           </View>
-          <Text style={[styles.vehicleDescription, active && styles.vehicleDescriptionActive]}>{item.desc}</Text>
+          {item.description ? <Text style={[styles.vehicleDescription, active && styles.vehicleDescriptionActive]} numberOfLines={1}>{item.description}</Text> : null}
           <View style={styles.vehicleMeta}>
-            <Text style={[styles.metaText, active && styles.metaTextActive]}>{eta}</Text>
+            <MaterialCommunityIcons name="clock-outline" size={12} color={active ? Colors.white : Colors.textSecondary} />
+            <Text style={[styles.metaText, active && styles.metaTextActive]}>{off ? t(item.isAvailable === false ? "temporarilyUnavailable" : "tooManyPassengers") : eta}</Text>
             <Text style={[styles.metaDot, active && styles.metaDotActive]}>·</Text>
             <MaterialCommunityIcons name="account-multiple-outline" size={12} color={active ? Colors.white : Colors.textSecondary} />
-            <Text style={[styles.metaText, active && styles.metaTextActive]}>{item.seats} Seats</Text>
+            <Text style={[styles.metaText, active && styles.metaTextActive]}>{item.capacity} {t("seats")}</Text>
           </View>
         </View>
         <View style={styles.priceWrap}>
-          <Text style={[styles.price, active && styles.priceActive]}>{fare.toLocaleString()}</Text>
-          <Text style={[styles.currency, active && styles.currencyActive]}>RWF</Text>
+          <Text style={[styles.currency, active && styles.currencyActive]}>{t("from")}</Text>
+          <Text style={[styles.price, active && styles.priceActive]}>{Number(item.fromFare || 0).toLocaleString()}</Text>
+          <Text style={[styles.currency, active && styles.currencyActive]}>{item.currency || "RWF"}</Text>
         </View>
       </TouchableOpacity>
     );
   };
 
   const renderDriverCard = (driver) => (
-    <TouchableOpacity key={driver.id} style={styles.driverCard} onPress={() => { setSelectedVehicle(driver.type); scrollToDrivers(); }}>
+    <TouchableOpacity key={driver.id} style={styles.driverCard} onPress={() => { if (categories.some((c) => c.key === driver.type)) setSelectedVehicle(driver.type); scrollToDrivers(); }}>
       <View style={styles.driverAvatar}>
         <MaterialCommunityIcons name={driver.type === "moto" ? "motorbike" : driver.type === "12seats" ? "bus-double-decker" : "car"} size={22} color={Colors.white} />
       </View>
@@ -343,9 +373,9 @@ export function ClientHomeScreen() {
       <SafeAreaView style={styles.activeContainer} edges={["top", "bottom"]}>
         <StatusBar style="light" backgroundColor="transparent" translucent />
         <View style={styles.activeMapContainer}>
-          <MapPanel pickup={pickup.latitude ? { address: pickup.address, latitude: pickup.latitude, longitude: pickup.longitude } : null} dropoff={destination.latitude ? { address: destination.address, latitude: destination.latitude, longitude: destination.longitude } : null} style={StyleSheet.absoluteFill} />
+          <MapPanel pickup={pickup.latitude ? { address: pickup.address, latitude: pickup.latitude, longitude: pickup.longitude } : null} dropoff={destination.latitude ? { address: destination.address, latitude: destination.latitude, longitude: destination.longitude } : null} nearbyDrivers={nearbyDrivers} style={StyleSheet.absoluteFill} />
         <View style={styles.activeTopBar}>
-          <TouchableOpacity style={styles.activeMenuBtn} onPress={openDrawer}><MaterialCommunityIcons name="menu" size={26} color={Colors.white} /></TouchableOpacity>
+          <TouchableOpacity style={styles.activeMenuBtn} onPress={openDrawer} accessibilityLabel="Open menu"><MaterialCommunityIcons name="menu" size={24} color={Colors.primary} /></TouchableOpacity>
           <View style={styles.activeRideInfo}>
             <Text style={styles.activeRideStatus}>{activeRide.status}</Text>
             <Text style={styles.activeRideRoute}>{activeRide.pickup} → {activeRide.destination}</Text>
@@ -368,7 +398,7 @@ export function ClientHomeScreen() {
             <View style={styles.trackingInfo}>
               <View style={styles.trackingRow}><MaterialCommunityIcons name="map-marker-distance" size={18} color={Colors.primary} /><Text style={styles.trackingText}>Driver is {activeRide.driver.distance} away</Text></View>
               <View style={styles.trackingRow}><MaterialCommunityIcons name="clock-outline" size={18} color={Colors.accentDark} /><Text style={styles.trackingText}>Arrives in {activeRide.driver.eta}</Text></View>
-              <View style={styles.trackingRow}><MaterialCommunityIcons name="map-marker-path" size={18} color={Colors.textSecondary} /><Text style={styles.trackingText}>Route: {distanceKm} km · {estimatedTime} min</Text></View>
+              {activeRide.distanceKm ? <View style={styles.trackingRow}><MaterialCommunityIcons name="map-marker-path" size={18} color={Colors.textSecondary} /><Text style={styles.trackingText}>Route: {activeRide.distanceKm} km{activeRide.durationMin ? ` · ${activeRide.durationMin} min` : ""}</Text></View> : null}
             </View>
             <View style={styles.journeyActions}>
               <TouchableOpacity style={styles.journeyBtn} onPress={reportEmergency}><MaterialCommunityIcons name="alert-circle-outline" size={20} color={Colors.danger} /><Text>Emergency</Text></TouchableOpacity>
@@ -446,17 +476,6 @@ export function ClientHomeScreen() {
               </View>
             </View>
 
-            {/* Animated content area - slides under fixed header */}
-            <Animated.View style={[
-              styles.animatedContent,
-              {
-                opacity: headerSlideRef.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }),
-                transform: [{ translateY: headerSlideRef.interpolate({ inputRange: [0, 1], outputRange: [0, -80] }) }],
-              },
-            ]}>
-              <View style={{ height: 120 }} />
-            </Animated.View>
-
             <ScrollView ref={scrollRef} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             {showSavedPlaces && (
               <View style={styles.section}>
@@ -514,16 +533,36 @@ export function ClientHomeScreen() {
 
             {showNearbyDrivers && (
               <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>{t("nearbyDrivers")} within 3 km</Text>
-                <Text style={styles.sectionCount}>{nearbyDrivers.length} available</Text>
-                <TouchableOpacity onPress={() => { setShowNearbyDrivers(false); snapSheet(BOTTOM_SHEET_MIN_HEIGHT); }} style={styles.collapseBtn}>
-                    <MaterialCommunityIcons name="chevron-up" size={16} color={Colors.textSecondary} />
-                  </TouchableOpacity>
+                <View style={styles.sectionHeader}>
+                  <Text style={styles.sectionTitle}>{t("nearbyDrivers")} within 3 km</Text>
+                  {nearbyDriversLoading ? (
+                    <View style={styles.loadingInline}><ActivityIndicator size="small" color={Colors.primary} style={{ marginRight: 6 }} /><Text style={styles.sectionCount}>Loading...</Text></View>
+                  ) : nearbyDriversError ? (
+                    <Text style={styles.sectionCount}>{nearbyDriversError}</Text>
+                  ) : (
+                    <Text style={styles.sectionCount}>{nearbyDrivers.length} available</Text>
+                  )}
+                  <TouchableOpacity onPress={() => { setShowNearbyDrivers(false); snapSheet(BOTTOM_SHEET_MIN_HEIGHT); }} style={styles.collapseBtn}>
+                      <MaterialCommunityIcons name="chevron-up" size={16} color={Colors.textSecondary} />
+                    </TouchableOpacity>
                 </View>
-                <ScrollView horizontal={true} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.driversScrollContent}>
-                  {nearbyDrivers.map(renderDriverCard)}
-                </ScrollView>
+                {nearbyDriversLoading ? (
+                  <View style={styles.driversLoadingContainer}>
+                    <ActivityIndicator size="large" color={Colors.primary} />
+                  </View>
+                ) : nearbyDriversError || nearbyDrivers.length === 0 ? (
+                  <View style={styles.driversEmptyContainer}>
+                    <MaterialCommunityIcons name="car-off" size={32} color={Colors.textLight} />
+                    <Text style={styles.driversEmptyText}>No nearby drivers available</Text>
+                    {nearbyDriversError ? (
+                        <Text style={styles.driversEmptySub}>Tap to retry</Text>
+                      ) : null}
+                  </View>
+                ) : (
+                  <ScrollView horizontal={true} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.driversScrollContent}>
+                    {nearbyDrivers.map(renderDriverCard)}
+                  </ScrollView>
+                )}
               </View>
             )}
             {!showNearbyDrivers && (
@@ -542,7 +581,12 @@ export function ClientHomeScreen() {
                   </TouchableOpacity>
                 </View>
               <View style={styles.categoriesContainer}>
-                {(allVehicles ? VEHICLES : [vehicle]).map(renderVehicleRow)}
+                {categoriesLoading && !categories.length ? <ActivityIndicator color={Colors.primary} style={{ marginVertical: 12 }} /> : null}
+                {categoriesError ? (
+                  <TouchableOpacity onPress={loadCategories} style={styles.categoriesNotice}><Text style={styles.categoriesNoticeText}>{categoriesError} · {t("tapToRetry")}</Text></TouchableOpacity>
+                ) : null}
+                {!categoriesLoading && !categoriesError && !categories.length ? <Text style={styles.categoriesNoticeText}>{t("noCategoriesAvailable")}</Text> : null}
+                {(allVehicles ? sortedCategories : vehicle ? [vehicle] : []).map(renderVehicleRow)}
               </View>
               </View>
             )}
@@ -562,13 +606,13 @@ export function ClientHomeScreen() {
                   </TouchableOpacity>
                 </View>
                 <ScrollView horizontal={true} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promosScrollContent}>
-                  {PROMOS.map((promo) => (
-                    <View key={promo.code} style={styles.promoCard}>
-                      <Text style={styles.promoTitle}>{promo.title}</Text>
-                      <Text style={styles.promoCode}>Code: {promo.code}</Text>
-                      <Text style={styles.promoExpires}>{promo.expires}</Text>
-                    </View>
-                  ))}
+                  {vouchers.length ? vouchers.map((v) => (
+                    <TouchableOpacity key={v.code} style={styles.promoCard} onPress={() => pickVoucher(v)} accessibilityRole="button" accessibilityLabel={`Use voucher ${v.code}`}>
+                      <Text style={styles.promoTitle}>{v.title || voucherText(v)}</Text>
+                      <Text style={styles.promoCode}>Code: {v.code} · {voucherText(v)}</Text>
+                      <Text style={styles.promoExpires}>{v.expiresAt ? `Valid until ${new Date(v.expiresAt).toLocaleDateString()}` : "Tap to use"}</Text>
+                    </TouchableOpacity>
+                  )) : <Text style={styles.noVouchers}>No vouchers available right now.</Text>}
                 </ScrollView>
               </View>
             )}
@@ -590,11 +634,11 @@ export function ClientHomeScreen() {
                 <View style={styles.paymentCard}>
                   <View style={styles.paymentHeader}>
                     <TouchableOpacity style={styles.paymentMethod} onPress={() => setPaymentOpen((v) => !v)}>
-                      <MaterialCommunityIcons name="credit-card-outline" size={16} color={Colors.textPrimary} />
+                      <MaterialCommunityIcons name={PAYMENT_METHODS.find((item) => item.key === paymentMethod)?.icon || "cash"} size={16} color={Colors.textPrimary} />
                       <Text style={styles.paymentMethodText}>{PAYMENT_METHODS.find((item) => item.key === paymentMethod)?.label}</Text>
                       <MaterialCommunityIcons name="chevron-down" size={15} color={Colors.textSecondary} />
                     </TouchableOpacity>
-                    <TouchableOpacity style={styles.promoLink} onPress={() => Alert.alert(t("addPromo"), t("enterPromoCode"))}>
+                    <TouchableOpacity style={styles.promoLink} onPress={() => promoInputRef.current?.focus()}>
                       <MaterialCommunityIcons name="ticket-percent-outline" size={16} color={Colors.textPrimary} />
                       <Text style={styles.promoLinkText}>{t("addPromo")}</Text>
                     </TouchableOpacity>
@@ -602,16 +646,21 @@ export function ClientHomeScreen() {
 
                   {paymentOpen && (
                     <View style={styles.paymentOptions}>
-                      {PAYMENT_METHODS.map((item) => (
-                        <TouchableOpacity
-                          key={item.key}
-                          onPress={() => { setPaymentMethod(item.key); setPaymentOpen(false); }}
-                          style={[styles.paymentOption, paymentMethod === item.key && styles.paymentOptionActive]}
-                        >
-                          <MaterialCommunityIcons name={item.icon} size={16} color={paymentMethod === item.key ? Colors.white : Colors.primary} />
-                          <Text style={[styles.paymentOptionText, paymentMethod === item.key && styles.paymentOptionTextActive]}>{item.label}</Text>
-                        </TouchableOpacity>
-                      ))}
+                      {PAYMENT_METHODS.map((item) => {
+                        const off = payAvailable[item.key] === false;
+                        return (
+                          <TouchableOpacity
+                            key={item.key}
+                            disabled={off}
+                            onPress={() => { setPaymentMethod(item.key); setPaymentOpen(false); }}
+                            style={[styles.paymentOption, paymentMethod === item.key && styles.paymentOptionActive, off && styles.paymentOptionOff]}
+                            accessibilityState={{ disabled: off, selected: paymentMethod === item.key }}
+                          >
+                            <MaterialCommunityIcons name={item.icon} size={16} color={paymentMethod === item.key ? Colors.white : Colors.primary} />
+                            <Text style={[styles.paymentOptionText, paymentMethod === item.key && styles.paymentOptionTextActive]}>{item.label}{off ? " (soon)" : ""}</Text>
+                          </TouchableOpacity>
+                        );
+                      })}
                     </View>
                   )}
 
@@ -623,32 +672,50 @@ export function ClientHomeScreen() {
                         <MaterialCommunityIcons name="minus" size={17} color={Colors.textPrimary} />
                       </TouchableOpacity>
                       <Text style={styles.passengerNumber}>{passengers}</Text>
-                      <TouchableOpacity style={styles.counterButton} onPress={() => setPassengers((v) => Math.min(vehicle.seats, v + 1))}>
+                      <TouchableOpacity style={styles.counterButton} onPress={() => setPassengers((v) => Math.min(vehicle?.capacity || 1, v + 1))}>
                         <MaterialCommunityIcons name="plus" size={17} color={Colors.textPrimary} />
                       </TouchableOpacity>
                     </View>
                     <View style={styles.fareSummary}>
-                      <Text style={styles.fareAmount}>{estimatedFare.toLocaleString()} RWF</Text>
-                      <Text style={styles.fareCaption}>{t("estimatedFare")} · {distanceKm} km</Text>
+                      <Text style={styles.fareAmount}>{vehicle ? `${t("from")} ${Number(vehicle.fromFare || 0).toLocaleString()} ${vehicle.currency || "RWF"}` : "—"}</Text>
+                      <Text style={styles.fareCaption}>{vehicle ? `${vehicle.name} · ${t("finalPriceOnRoute")}` : t("chooseVehicleCategory")}</Text>
                     </View>
                   </View>
 
+                  {walletBalance !== null ? (
+                    <TouchableOpacity style={styles.walletLine} onPress={() => navigateToTab("Wallet")}>
+                      <MaterialCommunityIcons name="wallet" size={14} color={Colors.primary} />
+                      <Text style={styles.walletLineText}>Wallet balance: {rwf(walletBalance)} · Top up</Text>
+                    </TouchableOpacity>
+                  ) : null}
+
+                  {appliedVoucher ? (
+                    <View style={styles.voucherApplied}>
+                      <MaterialCommunityIcons name="ticket-percent" size={16} color="#15803D" />
+                      <Text style={styles.voucherAppliedText}>{appliedVoucher.code} · {voucherText(appliedVoucher)} (applied when you pay)</Text>
+                      <TouchableOpacity onPress={() => setAppliedVoucher(null)}><Text style={styles.voucherRemove}>Remove</Text></TouchableOpacity>
+                    </View>
+                  ) : (
                   <View style={styles.promoInputRow}>
                     <MaterialCommunityIcons name="ticket-percent-outline" size={16} color={Colors.textSecondary} />
                     <TextInput
+                      ref={promoInputRef}
+                      testID="home-voucher-input"
                       value={promoCode}
-                      onChangeText={setPromoCode}
+                      onChangeText={(v) => { setPromoCode(v.toUpperCase()); setPromoError(""); }}
                       placeholder={t("promoCode")}
                       placeholderTextColor={Colors.textSecondary}
                       autoCapitalize="characters"
                       style={styles.promoInput}
                       returnKeyType="done"
-                      onSubmitEditing={applyPromo}
+                      onSubmitEditing={() => applyPromo()}
                     />
-                    <TouchableOpacity onPress={applyPromo} style={styles.applyButton}>
-                      <Text style={styles.applyButtonText}>{t("apply")}</Text>
+                    <TouchableOpacity onPress={() => applyPromo()} style={styles.applyButton} disabled={promoBusy} testID="home-voucher-apply">
+                      {promoBusy ? <ActivityIndicator size="small" color={Colors.white} /> : <Text style={styles.applyButtonText}>{t("apply")}</Text>}
                     </TouchableOpacity>
                   </View>
+                  )}
+                  {promoError ? <Text style={styles.promoErrorText}>{promoError}</Text> : null}
                 </View>
               </View>
             )}
@@ -700,7 +767,7 @@ export function ClientHomeScreen() {
             <Text style={styles.logoText} numberOfLines={1} adjustsFontSizeToFit={true} minimumFontScale={0.6}>DIRECT RIDE</Text>
           </View>
         </View>
-          <LanguageSelector iconOnly />
+          <HomePreferences />
         </View>
         <View style={styles.destinationMarker}><MaterialCommunityIcons name="map-marker" size={14} color={Colors.white} /><Text style={styles.destinationText}>{destination.address || "Choose destination"}</Text></View>
         <View style={styles.pickupMarker}>
@@ -784,6 +851,10 @@ const styles = StyleSheet.create({
   recentAddress: { fontSize: 12, fontWeight: "600", color: Colors.textPrimary },
   recentTime: { fontSize: 10, color: Colors.textSecondary, marginTop: 1 },
   driversScrollContent: { gap: 8, paddingHorizontal: 2, paddingVertical: 2 },
+  loadingInline: { flexDirection: "row", alignItems: "center", gap: 4 },
+  driversLoadingContainer: { alignItems: "center", paddingVertical: 40 },
+  driversEmptyContainer: { alignItems: "center", paddingVertical: 40 },
+  driversEmptyText: { fontSize: 14, fontWeight: "700", color: Colors.textPrimary, marginTop: 8 },
   driverCard: { width: 130, backgroundColor: Colors.white, borderRadius: 14, padding: 10, alignItems: "center", borderWidth: 1, borderColor: Colors.border, shadowColor: "#000", shadowOpacity: 0.04, shadowRadius: 6, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
   driverAvatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center", marginBottom: 6 },
   driverName: { fontSize: 12, fontWeight: "700", color: Colors.textPrimary, textAlign: "center" },
@@ -794,7 +865,11 @@ const styles = StyleSheet.create({
   categoriesScrollContent: { gap: 8, paddingHorizontal: 2, paddingVertical: 2 },
   categoriesContainer: { gap: 8 },
   vehicleRow: { minHeight: 68, paddingVertical: 7, paddingHorizontal: 5, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: Colors.border, borderRadius: 10 },
-  vehicleRowSelected: { backgroundColor: Colors.lightGrey },
+  vehicleRowSelected: { backgroundColor: Colors.primary, borderBottomColor: Colors.primary },
+  vehicleRowOff: { opacity: 0.45 },
+  vehicleImage: { width: 58, height: 42, borderRadius: 8 },
+  categoriesNotice: { paddingVertical: 8 },
+  categoriesNoticeText: { color: Colors.textSecondary, fontSize: 11, textAlign: "center", paddingVertical: 8 },
   vehicleIconWrap: { width: 62, height: 48, alignItems: "center", justifyContent: "center" },
   vehicleDetails: { flex: 1, minWidth: 0, paddingLeft: 5 },
   vehicleTitleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
@@ -837,6 +912,14 @@ const styles = StyleSheet.create({
   promoInput: { flex: 1, paddingVertical: 5, color: Colors.textPrimary, fontSize: 10 },
   applyButton: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 8, backgroundColor: Colors.primary },
   applyButtonText: { color: Colors.white, fontSize: 9, fontWeight: "700" },
+  paymentOptionOff: { opacity: 0.45 },
+  noVouchers: { color: Colors.textSecondary, fontSize: 11, paddingVertical: 6 },
+  walletLine: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 8 },
+  walletLineText: { color: Colors.primary, fontSize: 10.5, fontWeight: "700" },
+  voucherApplied: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 8, padding: 7, borderRadius: 8, backgroundColor: "#F0FDF4" },
+  voucherAppliedText: { flex: 1, color: "#15803D", fontSize: 10.5, fontWeight: "600" },
+  voucherRemove: { color: Colors.primary, fontSize: 10.5, fontWeight: "700" },
+  promoErrorText: { color: Colors.danger, fontSize: 10.5, marginTop: 4 },
   bookBtn: { minHeight: 42, marginTop: 9, paddingHorizontal: 17, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, borderRadius: 24, backgroundColor: Colors.primary },
   bookBtnDisabled: { opacity: 0.65 },
   bookBtnText: { color: Colors.white, fontSize: 12, fontWeight: "800" },

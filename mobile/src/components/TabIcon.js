@@ -1,5 +1,5 @@
 import React from "react";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import MaterialCommunityIcons from "../ui/icons";
 import { Colors } from "../theme/colors";
 
 export function TabIcon({ name, focused, color, size = 24 }) {

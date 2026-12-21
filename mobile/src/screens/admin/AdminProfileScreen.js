@@ -1,6 +1,6 @@
 ﻿import React, { useEffect, useState } from "react";
-import { View, Text, TouchableOpacity, StyleSheet, TextInput, Alert, ActivityIndicator, Image, Platform, ScrollView } from "react-native";
-import { StatusBar } from "expo-status-bar";
+import { View, Text, TouchableOpacity, StyleSheet, TextInput, Alert, ActivityIndicator, Image, Platform, ScrollView } from "../../ui/native";
+import { StatusBar } from "../../ui/statusBar";
 import * as ImagePicker from "expo-image-picker";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { useAuth } from "../../context/AuthContext";

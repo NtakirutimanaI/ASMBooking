@@ -1,192 +1,182 @@
-﻿import React, { useState } from "react";
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  Platform,
-  ScrollView,
-  Alert,
-} from "react-native";
-import { StatusBar } from "expo-status-bar";
-import { SafeAreaView } from "react-native-safe-area-context";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
-import { Colors, spacing, radius } from "../../theme/colors";
+﻿import React, { useEffect, useState } from "react";
+import { StyleSheet, Text } from "../../ui/native";
 import { useAuth } from "../../context/AuthContext";
-import { BrandLogo } from "../../components/BrandLogo";
-import { AppInput } from "../../components/AppInput";
-import { AppButton } from "../../components/AppButton";
+import { showAlert } from "../../utils/dialog";
+import { getAuthConfig, sendPhoneCode } from "../../services/api";
+import { Colors } from "../../theme/colors";
+import {
+  AuthScreen, Button, Check, Divider, Field, LinkText, Notice, PasswordStrength, Row,
+  emailProblem, passwordProblem, phoneProblem,
+} from "../../components/auth/AuthUI";
+import { PhoneVerification } from "../../components/auth/PhoneVerification";
+import { PolicyConsent, usePublishedPolicies } from "../../components/policies/PolicyUI";
 
+// Passenger sign-up: 1) details  2) confirm the phone number with an SMS code.
+// The account is created only after the phone is verified.
 export function RegisterScreen({ navigation }) {
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [acceptedTerms, setAcceptedTerms] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
   const { register } = useAuth();
+  const [form, setForm] = useState({ firstName: "", lastName: "", email: "", phone: "", password: "", confirm: "" });
+  const [terms, setTerms] = useState(false);
+  const [errors, setErrors] = useState({});
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [step, setStep] = useState(0);
+  const [sent, setSent] = useState(null); // { phone, delivery, resendAfterSeconds }
+  const policies = usePublishedPolicies("passenger");
+  const [config, setConfig] = useState({ phoneVerificationRequired: true, googleEnabled: false });
 
-  const handleRegister = async () => {
+  useEffect(() => {
+    getAuthConfig().then((r) => r.data && setConfig(r.data)).catch(() => {});
+  }, []);
+
+  const set = (k) => (v) => { setForm((p) => ({ ...p, [k]: v })); setErrors((p) => ({ ...p, [k]: "" })); };
+
+  const validate = () => {
+    const e = {};
+    if (form.firstName.trim().length < 2) e.firstName = "Enter your first name.";
+    if (form.lastName.trim().length < 1) e.lastName = "Enter your last name.";
+    e.email = emailProblem(form.email);
+    e.phone = phoneProblem(form.phone);
+    e.password = passwordProblem(form.password);
+    if (!e.password && form.password !== form.confirm) e.confirm = "Passwords do not match.";
+    if (!form.confirm) e.confirm = "Repeat your password.";
+    Object.keys(e).forEach((k) => !e[k] && delete e[k]);
+    setErrors(e);
+    if (Object.keys(e).length) return false;
+    if (!policies.loaded || policies.error) { setError(policies.error || "The terms and privacy policy are still loading. Try again in a moment."); policies.reload(); return false; }
+    if (!terms) { setError("Please accept the terms of service and privacy policy."); return false; }
+    return true;
+  };
+
+  const create = async (phoneToken) => {
+    await register({
+      name: `${form.firstName.trim()} ${form.lastName.trim()}`.trim(),
+      email: form.email.trim(),
+      phone: sent?.phone || form.phone.trim(),
+      password: form.password,
+      ...(phoneToken ? { phoneToken } : {}),
+      acceptedPolicies: policies.acceptedIds,
+    });
+    // Signed in: the app switches to the passenger home screen.
+  };
+
+  const next = async () => {
     setError("");
-    if (!name.trim() || !email.trim() || !phone.trim() || !password || !confirmPassword) {
-      setError("Please fill in every field, including your password confirmation.");
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setError("Enter a valid email address.");
-      return;
-    }
-    if (password.length < 8) {
-      setError("Password must be at least 8 characters.");
-      return;
-    }
-    if (password !== confirmPassword) {
-      setError("Passwords do not match.");
-      return;
-    }
-    if (!acceptedTerms) {
-      setError("Please accept the terms to create your account.");
-      return;
-    }
+    if (!validate()) return;
     setLoading(true);
     try {
-      await register({ name: name.trim(), email: email.trim(), phone: phone.trim(), password, role: "passenger" });
+      if (!config.phoneVerificationRequired) { await create(null); return; }
+      const res = await sendPhoneCode(form.phone.trim());
+      setSent(res.data);
+      setStep(1);
     } catch (e) {
-      setError(e.message || "Registration failed");
+      const samePhone = sent && form.phone.replace(/\D/g, "").slice(-9) === String(sent.phone).replace(/\D/g, "").slice(-9);
+      if (e.retryAfter && samePhone) setStep(1); // a code was already sent to this number a moment ago
+      else {
+        if (e.code === "POLICY_CHANGED" || e.code === "POLICY_REQUIRED") { setTerms(false); policies.reload(); }
+        setError(e.code === "POLICY_CHANGED" ? "Our policies were just updated. Please review and accept them again." : e.message);
+      }
     } finally {
       setLoading(false);
     }
   };
 
-  const handleTerms = () => {
-    Alert.alert("Terms and conditions", "The full terms and conditions will be available in the next update.");
+  const verified = async (phoneToken) => {
+    try {
+      await create(phoneToken);
+    } catch (e) {
+      setStep(0);
+      if (e.code === "POLICY_CHANGED" || e.code === "POLICY_REQUIRED") { setTerms(false); policies.reload(); }
+      setError(e.code === "POLICY_CHANGED" ? "Our policies were just updated. Please review and accept them again." : e.message);
+    }
   };
 
-  return (
-    <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
-      <StatusBar style="light" backgroundColor={Colors.primary} />
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        showsVerticalScrollIndicator={false}
+  const terms_ = () => showAlert(
+    "Terms and privacy",
+    "DIRECT RIDE uses your name, phone number and email to create your account, arrange rides and keep trips safe. We never share your password, and you can delete your account at any time from your profile."
+  );
+
+  if (step === 1) {
+    return (
+      <AuthScreen
+        title="Verify your phone"
+        subtitle="This keeps your account and your rides secure."
+        steps={{ index: 1, total: 2, label: "Verify phone" }}
+        onBack={() => setStep(0)}
       >
-        <View style={styles.header}>
-          <BrandLogo light size="compact" />
-        </View>
+        <PhoneVerification
+          phone={sent?.phone || form.phone}
+          delivery={sent?.delivery}
+          resendAfter={sent?.resendAfterSeconds || 60}
+          onVerified={verified}
+          onChangeNumber={() => setStep(0)}
+          verifyLabel="Verify and create account"
+        />
+      </AuthScreen>
+    );
+  }
 
-        <View style={styles.card}>
-          <Text style={styles.title}>Create account</Text>
-          <Text style={styles.subtitle}>Join DIRECT RIDE and start booking rides with confidence.</Text>
+  return (
+    <AuthScreen
+      title="Create your account"
+      subtitle="Book rides in minutes. It only takes a moment."
+      steps={config.phoneVerificationRequired ? { index: 0, total: 2, label: "Your details" } : null}
+      onBack={() => navigation.goBack()}
+      footer={
+        <Text style={s.footer}>
+          Want to drive instead? <LinkText style={s.footerLink} onPress={() => navigation.navigate("DriverSignup")}>Register as a driver</LinkText>
+        </Text>
+      }
+    >
+      <Notice tone="error">{error}</Notice>
+      <Row>
+        <Field style={s.half} label="First name" icon="account-outline" placeholder="e.g. Aline" value={form.firstName}
+          onChangeText={set("firstName")} error={errors.firstName} autoCapitalize="words" textContentType="givenName" autoComplete="name-given" />
+        <Field style={s.half} label="Last name" placeholder="e.g. Uwase" value={form.lastName}
+          onChangeText={set("lastName")} error={errors.lastName} autoCapitalize="words" textContentType="familyName" autoComplete="name-family" />
+      </Row>
+      <Field label="Email" icon="email-outline" placeholder="you@example.com" value={form.email} onChangeText={set("email")}
+        error={errors.email} autoCapitalize="none" keyboardType="email-address" textContentType="emailAddress" autoComplete="email" />
+      <Field label="Phone number" icon="phone-outline" placeholder="0788 123 456" value={form.phone} onChangeText={set("phone")}
+        error={errors.phone} hint={config.phoneVerificationRequired ? "We'll text a 6-digit code to confirm it." : undefined}
+        keyboardType="phone-pad" textContentType="telephoneNumber" autoComplete="tel" />
+      <Field label="Password" icon="lock-outline" placeholder="8+ characters, letters and numbers" value={form.password}
+        onChangeText={set("password")} error={errors.password} secureTextEntry togglePassword textContentType="newPassword" autoComplete="new-password" />
+      <PasswordStrength password={form.password} />
+      <Field label="Confirm password" icon="lock-check-outline" placeholder="Repeat your password" value={form.confirm}
+        onChangeText={set("confirm")} error={errors.confirm} secureTextEntry togglePassword textContentType="newPassword" autoComplete="new-password" />
 
-          {error ? <Text style={styles.error}>{error}</Text> : null}
+      {policies.required.length ? (
+        <PolicyConsent state={policies} checked={terms} onToggle={() => { setTerms((v) => !v); setError(""); }} />
+      ) : (
+        <Check checked={terms} onToggle={() => { setTerms((v) => !v); setError(""); }}>
+          I agree to the <LinkText onPress={terms_}>terms of service and privacy policy</LinkText>.
+        </Check>
+      )}
 
-          <View style={styles.fieldSpace}>
-            <Text style={styles.label}>Full name</Text>
-            <AppInput hint="Your name" icon="person-outline" value={name} onChangeText={setName} />
-          </View>
+      <Button title={config.phoneVerificationRequired ? "Continue" : "Create account"} onPress={next} loading={loading} style={s.cta} />
 
-          <View style={styles.fieldSpace}>
-            <Text style={styles.label}>Email</Text>
-            <AppInput
-              hint="you@example.com"
-              icon="mail-outline"
-              value={email}
-              onChangeText={setEmail}
-              autoCapitalize="none"
-              keyboardType="email-address"
-              textContentType="emailAddress"
-            />
-          </View>
+      <Divider text="OR" />
+      <Button
+        title="Sign up with Google"
+        icon="google"
+        variant="outline"
+        onPress={() => showAlert("Google sign-up", config.googleEnabled
+          ? "Google sign-up needs the installed DIRECT RIDE app (it is not available in Expo Go). Use the form for now."
+          : "Google sign-up is not set up yet. Use the form above to create your account.")}
+      />
 
-          <View style={styles.fieldSpace}>
-            <Text style={styles.label}>Phone number</Text>
-            <AppInput hint="+250 788 000 000" icon="phone" value={phone} onChangeText={setPhone} keyboardType="phone-pad" />
-          </View>
-
-          <View style={styles.fieldSpace}>
-            <Text style={styles.label}>Password</Text>
-            <AppInput
-              hint="At least 8 characters"
-              icon="lock-outline"
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-              togglePassword
-              textContentType="newPassword"
-            />
-          </View>
-
-          <View style={styles.fieldSpace}>
-            <Text style={styles.label}>Confirm password</Text>
-            <AppInput
-              hint="Repeat your password"
-              icon="lock-outline"
-              value={confirmPassword}
-              onChangeText={setConfirmPassword}
-              secureTextEntry
-              togglePassword
-              textContentType="newPassword"
-            />
-          </View>
-
-          <TouchableOpacity
-            style={styles.termsRow}
-            onPress={() => setAcceptedTerms((current) => !current)}
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: acceptedTerms }}
-          >
-            <MaterialCommunityIcons
-              name={acceptedTerms ? "checkbox-marked-circle" : "checkbox-blank-circle-outline"}
-              size={22}
-              color={Colors.primary}
-            />
-            <Text style={styles.termsText}>I agree to the terms of service and privacy policy.</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity style={styles.termsLink} onPress={handleTerms}>
-            <Text style={styles.termsLinkText}>Read the terms</Text>
-          </TouchableOpacity>
-
-          <AppButton title="Create Account" onPress={handleRegister} loading={loading} style={styles.button} />
-
-          <View style={styles.footerRow}>
-            <Text style={styles.footerText}>Already have an account?</Text>
-            <TouchableOpacity onPress={() => navigation.navigate("Login")}>
-              <Text style={styles.footerLink}>Sign in</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+      <Text style={s.switch}>
+        Already have an account? <LinkText onPress={() => navigation.navigate("Login")}>Sign in</LinkText>
+      </Text>
+    </AuthScreen>
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
-  scrollContent: { flexGrow: 1, paddingHorizontal: spacing.lg, paddingTop: Platform.OS === "ios" ? 36 : 22, paddingBottom: spacing.xl },
-  header: { alignItems: "center", marginBottom: spacing.lg },
-  card: {
-    backgroundColor: Colors.surface,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    padding: spacing.lg,
-    flex: 1,
-  },
-  title: { fontSize: 24, fontWeight: "700", color: Colors.textPrimary, marginBottom: 6 },
-  subtitle: { fontSize: 14, color: Colors.textSecondary, marginBottom: 18, lineHeight: 20 },
-  error: { color: Colors.danger, marginBottom: 12, fontSize: 13, lineHeight: 18 },
-  fieldSpace: { marginBottom: 14 },
-  label: { fontSize: 13, fontWeight: "600", color: Colors.textSecondary, marginBottom: 7 },
-  termsRow: { flexDirection: "row", alignItems: "flex-start", marginTop: 4 },
-  termsText: { flex: 1, fontSize: 12.5, color: Colors.textSecondary, marginLeft: 9, lineHeight: 18 },
-  termsLink: { alignSelf: "flex-end", marginTop: 8, paddingVertical: 2 },
-  termsLinkText: { color: Colors.primary, fontSize: 12, fontWeight: "700" },
-  button: { marginTop: 16 },
-  footerRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", marginTop: 18, flexWrap: "wrap" },
-  footerText: { color: Colors.textSecondary, fontSize: 13 },
-  footerLink: { color: Colors.primary, fontSize: 13, fontWeight: "700", marginLeft: 4 },
+const s = StyleSheet.create({
+  half: { flex: 1 },
+  cta: { marginTop: 12 },
+  switch: { textAlign: "center", marginTop: 14, fontSize: 13, color: Colors.textSecondary },
+  footer: { color: "rgba(255,255,255,0.85)", fontSize: 13 },
+  footerLink: { color: Colors.accent },
 });

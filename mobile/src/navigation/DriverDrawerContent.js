@@ -1,17 +1,19 @@
 import React from "react";
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from "react-native";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from "../ui/native";
+import MaterialCommunityIcons from "../ui/icons";
+import { SafeAreaView } from "../ui/safeArea";
 import { Colors, spacing, radius } from "../theme/colors";
 import { useAuth } from "../context/AuthContext";
 
 const items = [
   { key: "Home", label: "Home", screen: "DriverHome", icon: "home-outline" },
-  { key: "My Rides", label: "My Rides", screen: "DriverMyRides", icon: "map-marker-path-outline" },
+  { key: "My Rides", label: "My Rides", screen: "DriverMyRides", icon: "map-marker-outline" },
   { key: "Availability", label: "Availability", screen: "DriverAvailability", icon: "calendar-clock-outline" },
-  { key: "Earnings", label: "Earnings", screen: "DriverEarnings", icon: "cash-multiple-outline" },
-  { key: "Performance", label: "Performance", screen: "DriverPerformance", icon: "chart-bar-outline" },
+  { key: "Earnings", label: "Earnings", screen: "DriverEarnings", icon: "cash" },
+  { key: "Performance", label: "Performance", screen: "DriverPerformance", icon: "chart-bar" },
   { key: "Profile", label: "Profile", screen: "DriverProfile", icon: "account-outline" },
+  { key: "Bills", label: "Bills & statements", screen: "MyBills", icon: "receipt-text-outline" },
+  { key: "Policies", label: "Privacy & terms", screen: "Policies", icon: "file-document-outline" },
 ];
 
 export function DriverDrawerContent({ navigation, state }) {
@@ -27,7 +29,7 @@ export function DriverDrawerContent({ navigation, state }) {
     <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
       <View style={styles.header}>
         <View style={styles.logoWrap}>
-          <MaterialCommunityIcons name="location-on" size={26} color={Colors.accent} />
+          <MaterialCommunityIcons name="map-marker" size={26} color={Colors.accent} />
         </View>
         <View style={styles.brandTexts}>
           <Text style={styles.brand}>DIRECT RIDE</Text>

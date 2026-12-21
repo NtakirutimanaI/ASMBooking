@@ -1,8 +1,7 @@
-﻿import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, Alert, TextInput, Image, ScrollView } from "react-native";
-import { StatusBar } from "expo-status-bar";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, Alert, TextInput, Image, ScrollView } from "../../ui/native";
+import { StatusBar } from "../../ui/statusBar";
 import { Colors, spacing, radius } from "../../theme/colors";
-import { AdminMenuButton } from "../../components/AdminMenuButton";
 import { assignRideDriver, getAdminDrivers, getAdminRides } from "../../services/api";
 
 const FILTERS = ["all", "requested", "assigned", "accepted", "completed", "cancelled"];
@@ -77,9 +76,7 @@ export function AdminRidesScreen() {
       <StatusBar style="auto" backgroundColor={Colors.white} />
       <View style={styles.header}>
         <View style={styles.headerRow}>
-          <AdminMenuButton />
           <View style={styles.headerText}>
-            <Text style={styles.title}>Ride Requests</Text>
             <Text style={styles.subtitle}>Assign driver, plate and pickup time</Text>
           </View>
         </View>
@@ -154,7 +151,7 @@ export function AdminRidesScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
-  header: { padding: spacing.lg, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  header: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
   headerRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   headerText: { flex: 1 },
   title: { fontSize: 20, fontWeight: "700", color: Colors.textPrimary },

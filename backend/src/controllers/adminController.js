@@ -8,9 +8,47 @@ const Withdrawal = require("../models/Withdrawal");
 const asyncHandler = require("express-async-handler");
 const mongoose = require("mongoose");
 const { state, makeId } = require("../utils/fallbackStore");
-const { enrichFallbackRide } = require("../utils/rideOps");
+const { enrichFallbackRide, sanitizeRide, sanitizeRides } = require("../utils/rideOps");
+const VC = require("../utils/vehicleCategories");
+
+// For a ride booked in a vehicle category, the driver must be eligible for it. Returns the
+// driver's registered vehicle for that category (or null), or answers 409 and returns false.
+const checkCategoryEligibility = async (res, ride, driverId) => {
+  if (!ride.vehicleCategory) return { vehicle: null };
+  const category = await VC.getCategory(ride.vehicleCategoryId || ride.vehicleCategory);
+  if (!category) return { vehicle: null };
+  const [drivers, byDriver] = await Promise.all([VC.loadDrivers(), VC.vehiclesByDriver()]);
+  const d = drivers.find((x) => x.userId === String(driverId));
+  const el = d ? VC.eligibility(category, d, byDriver, Number(ride.passengers) || 1) : { ok: false };
+  if (!el.ok) {
+    res.status(409).json({ success: false, code: "CATEGORY_MISMATCH", error: `${d?.name || "This driver"} has no vehicle for ${category.name}${ride.passengers > 1 ? ` with ${ride.passengers} seats` : ""}. Register a vehicle for this driver in Vehicle Categories, or choose another driver.` });
+    return false;
+  }
+  return { vehicle: el.vehicle };
+};
+
+// Category names each driver can serve (for the live map and driver lists).
+const driverCategoryNames = async () => {
+  const [categories, drivers, byDriver] = await Promise.all([VC.publishedCategories(), VC.loadDrivers(), VC.vehiclesByDriver()]);
+  const map = {};
+  drivers.forEach((d) => { map[d.userId] = categories.filter((c) => VC.eligibility(c, d, byDriver, 1).ok).map((c) => c.name); });
+  return map;
+};
 
 const dbReady = () => mongoose.connection.readyState === 1;
+const { trySendSms } = require("../utils/sms");
+const { normalizePhone } = require("../utils/phone");
+
+// Tells a driver about the decision on their application (in-app, plus SMS when possible).
+const notifyDriverDecision = (u, approved, reason) => {
+  const title = approved ? "Driver application approved" : "Driver application not approved";
+  const message = approved
+    ? "Congratulations! Your DIRECT RIDE driver account is approved. You can now go online and receive ride requests."
+    : `Your DIRECT RIDE driver application was not approved. Reason: ${reason}. Update your details and submit again.`;
+  notify(u._id, title, message, null);
+  const phone = normalizePhone(u.phone);
+  if (phone && u.notificationPrefs?.sms !== false) trySendSms(phone, `DIRECT RIDE: ${message}`);
+};
 const notify = (userId, title, message, rideId) => {
   if (!userId) return;
   state.notifications.unshift({ _id: makeId("ntf"), user: String(userId), title, message, ride: rideId ? String(rideId) : null, read: false, createdAt: new Date().toISOString() });
@@ -56,6 +94,24 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
     const revenue = completed.reduce((s, r) => s + Number(r.fare || 0), 0);
     const pendingWithdrawals = (state.withdrawals || []).filter((w) => w.status === "pending");
     const complaints = (state.complaints || []).filter((c) => c.status === "open");
+
+    // Monthly revenue: group completed rides by year-month
+    const monthlyMap = {};
+    completed.forEach((r) => {
+      const d = new Date(r.rideEndTime || r.createdAt);
+      if (isNaN(d.getTime())) return;
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      monthlyMap[key] = (monthlyMap[key] || 0) + Number(r.fare || 0);
+    });
+    const monthlyRevenue = Object.entries(monthlyMap)
+      .map(([label, value]) => ({ label, revenue: Math.round(value) }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+
+    // Only safe, non-secret driver fields (never password hashes or documents).
+    const onlineDriverLocations = drivers
+      .filter((d) => d.isOnline && d.lastLocation)
+      .map((d) => ({ _id: d._id, name: d.name, plateNumber: d.plateNumber || "", vehicleModel: d.vehicleModel || "", lastLocation: d.lastLocation }));
+    const activeTrips = sanitizeRides(active, req.user);
     return res.json({ success: true, data: {
       source: "local",
       totalPassengers: users.filter((u) => u.role === "passenger").length,
@@ -65,6 +121,8 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
       activeDrivers: drivers.filter((d) => d.isOnline).length,
       onlineDrivers: drivers.filter((d) => d.isOnline).length,
       offlineDrivers: drivers.filter((d) => !d.isOnline).length,
+      onlineDriverLocations,
+      activeTrips,
       totalBookings: rides.length,
       activeRides: active.length,
       completedRides: completed.length,
@@ -72,9 +130,12 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
       totalRevenue: revenue,
       driverEarnings: Math.round(revenue * (1 - COMMISSION)),
       platformCommissions: Math.round(revenue * COMMISSION),
+      platformRevenue: Math.round(revenue * COMMISSION),
       pendingWithdrawals: pendingWithdrawals.reduce((s, w) => s + Number(w.amount || 0), 0),
       complaints: complaints.length,
       totalUsers: users.length,
+      monthlyRevenue,
+      recentRides: sanitizeRides(rides.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 50), req.user),
     }});
   }
   const [users, rides, drivers, withdrawals, complaints] = await Promise.all([
@@ -92,6 +153,19 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
   const active = rides.filter((r) => ["accepted", "arrived", "picked_up", "in_progress"].includes(r.status));
   const revenue = completed.reduce((s, r) => s + Number(r.fare || 0), 0);
   const commission = Math.round(revenue * COMMISSION);
+
+  // Monthly revenue: group completed rides by year-month
+  const monthlyMap = {};
+  completed.forEach((r) => {
+    const d = new Date(r.rideEndTime || r.createdAt);
+    if (isNaN(d.getTime())) return;
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    monthlyMap[key] = (monthlyMap[key] || 0) + Number(r.fare || 0);
+  });
+  const monthlyRevenue = Object.entries(monthlyMap)
+    .map(([label, value]) => ({ label, revenue: Math.round(value) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+
   res.json({ success: true, data: {
     source: "database",
     totalPassengers: passengerCount,
@@ -108,19 +182,23 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
     totalRevenue: revenue,
     driverEarnings: revenue - commission,
     platformCommissions: commission,
+    platformRevenue: commission,
     pendingWithdrawals: withdrawals.reduce((s, w) => s + Number(w.amount || 0), 0),
     complaints: complaints.length,
     totalUsers: users.length,
+    monthlyRevenue,
+    recentRides: rides.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 50),
   }});
 });
 
 exports.getLiveDrivers = asyncHandler(async (req, res) => {
+  const cats = await driverCategoryNames();
   if (!dbReady()) {
-    const drivers = state.users.filter((u) => u.role === "driver").map((u) => ({ _id: u._id, name: u.name, isOnline: !!u.isOnline, isVerified: u.isVerified, lastLocation: u.lastLocation || null, plateNumber: u.plateNumber || "", vehicleModel: u.vehicleModel || "" }));
+    const drivers = state.users.filter((u) => u.role === "driver").map((u) => ({ _id: u._id, name: u.name, isOnline: !!u.isOnline, isVerified: u.isVerified, lastLocation: u.lastLocation || null, plateNumber: u.plateNumber || "", vehicleModel: u.vehicleModel || "", categories: cats[String(u._id)] || [] }));
     return res.json({ success: true, data: drivers });
   }
-  const drivers = await User.find({ role: "driver" }).select("name isOnline isVerified verificationStatus lastLocation plateNumber vehicleModel rating");
-  res.json({ success: true, data: drivers });
+  const drivers = await User.find({ role: "driver" }).select("name isOnline isVerified verificationStatus lastLocation plateNumber vehicleModel rating").lean();
+  res.json({ success: true, data: drivers.map((d) => ({ ...d, categories: cats[String(d._id)] || [] })) });
 });
 
 exports.getAdminWithdrawals = asyncHandler(async (req, res) => {
@@ -133,14 +211,49 @@ exports.getAdminWithdrawals = asyncHandler(async (req, res) => {
 });
 
 exports.approveWithdrawal = asyncHandler(async (req, res) => {
+  const status = req.body?.status || "approved";
+  if (!["approved", "rejected"].includes(status)) { res.status(400); throw new Error("Status must be approved or rejected"); }
+  if (!dbReady()) {
+    const w = (state.withdrawals || []).find((x) => String(x._id) === String(req.params.id));
+    if (!w) { res.status(404); throw new Error("Withdrawal not found"); }
+    if (w.status !== "pending") { res.status(400); throw new Error("This withdrawal was already decided"); }
+    w.status = status;
+    w.decidedAt = new Date().toISOString();
+    notify(w.driver, status === "approved" ? "Withdrawal approved" : "Withdrawal rejected", `Your withdrawal of ${Number(w.amount || 0).toLocaleString()} RWF was ${status}.`, null);
+    return res.json({ success: true, data: w });
+  }
   const w = await Withdrawal.findById(req.params.id);
   if (!w) { res.status(404); throw new Error("Withdrawal not found"); }
-  w.status = req.body?.status || "approved";
+  if (w.status !== "pending") { res.status(400); throw new Error("This withdrawal was already decided"); }
+  w.status = status;
   await w.save();
+  notify(w.driver, status === "approved" ? "Withdrawal approved" : "Withdrawal rejected", `Your withdrawal of ${Number(w.amount || 0).toLocaleString()} RWF was ${status}.`, null);
   res.json({ success: true, data: w });
 });
 
+// Pricing settings. Offline mode keeps them in the development data file.
+const cleanPricing = (value) => {
+  const rate = Number(value?.commissionRate);
+  if (!Number.isFinite(rate) || rate < 0 || rate > 0.5) return null;
+  if (!Array.isArray(value?.categories) || !value.categories.length) return null;
+  const fields = ["baseFare", "pricePerKm", "pricePerMinute", "minimumFare", "waitingFeePerMinute", "airportSurcharge"];
+  const categories = [];
+  for (const c of value.categories.slice(0, 10)) {
+    const category = String(c?.category || "").trim().toLowerCase();
+    if (!/^[a-z]{2,20}$/.test(category)) return null;
+    const row = { category };
+    for (const f of fields) {
+      const n = Number(c?.[f] ?? 0);
+      if (!Number.isFinite(n) || n < 0 || n > 1000000) return null;
+      row[f] = n;
+    }
+    categories.push(row);
+  }
+  return { commissionRate: rate, categories };
+};
+
 exports.getSettings = asyncHandler(async (req, res) => {
+  if (!dbReady()) return res.json({ success: true, data: state.settings?.pricing || Setting.PRICING_DEFAULT });
   let doc = await Setting.findOne({ key: "pricing" });
   if (!doc) {
     doc = await Setting.create({ key: "pricing", value: Setting.PRICING_DEFAULT });
@@ -149,8 +262,12 @@ exports.getSettings = asyncHandler(async (req, res) => {
 });
 
 exports.updateSettings = asyncHandler(async (req, res) => {
-  const value = req.body;
-  if (!value) { res.status(400); throw new Error("Settings value is required"); }
+  const value = cleanPricing(req.body);
+  if (!value) { res.status(400); throw new Error("Invalid pricing settings"); }
+  if (!dbReady()) {
+    state.settings = { ...(state.settings || {}), pricing: value };
+    return res.json({ success: true, data: value });
+  }
   const doc = await Setting.findOneAndUpdate({ key: "pricing" }, { value }, { upsert: true, new: true });
   res.json({ success: true, data: doc.value });
 });
@@ -162,14 +279,25 @@ exports.getPromotions = asyncHandler(async (req, res) => {
 });
 
 exports.createPromotion = asyncHandler(async (req, res) => {
-  const { code, discountType, discountValue, expiresAt, maxUses, campaign, active } = req.body || {};
-  if (!code) { res.status(400); throw new Error("Promo code is required"); }
+  const { code, title, discountType, discountValue, expiresAt, maxUses, campaign, active } = req.body || {};
+  const clean = String(code || "").trim().toUpperCase();
+  if (!/^[A-Z0-9_-]{3,20}$/.test(clean)) { res.status(400); throw new Error("Voucher code must be 3-20 letters or numbers"); }
+  const type = discountType === "amount" ? "amount" : "percent";
+  const value = Number(discountValue);
+  if (!Number.isFinite(value) || value <= 0 || (type === "percent" && value > 100) || value > 1000000) { res.status(400); throw new Error("Enter a valid discount"); }
+  const expiry = expiresAt ? new Date(expiresAt) : null;
+  if (expiry && Number.isNaN(expiry.getTime())) { res.status(400); throw new Error("Invalid expiry date"); }
+  const limit = maxUses ? Math.floor(Number(maxUses)) : null;
+  if (limit !== null && (!Number.isFinite(limit) || limit < 1)) { res.status(400); throw new Error("Maximum uses must be 1 or more"); }
+  const fields = { code: clean, title: String(title || "").trim().slice(0, 80), discountType: type, discountValue: value, campaign: String(campaign || "").trim().slice(0, 80), active: active !== false };
   if (!dbReady()) {
-    const p = { _id: makeId("prm"), code: String(code).toUpperCase(), discountType: discountType || "percent", discountValue: Number(discountValue || 0), expiresAt: expiresAt || null, maxUses: maxUses ? Number(maxUses) : null, uses: 0, active: active !== false, campaign: campaign || "" };
+    if ((state.promotions || []).some((p) => p.code === clean)) { res.status(409); throw new Error("This voucher code already exists"); }
+    const p = { _id: makeId("prm"), ...fields, expiresAt: expiry ? expiry.toISOString() : null, maxUses: limit, uses: 0, redeemedBy: [], createdAt: new Date().toISOString() };
     state.promotions = (state.promotions || []).concat(p);
     return res.status(201).json({ success: true, data: p });
   }
-  const p = await Promotion.create({ code: String(code).toUpperCase(), discountType: discountType || "percent", discountValue: Number(discountValue || 0), expiresAt: expiresAt || undefined, maxUses: maxUses ? Number(maxUses) : undefined, campaign: campaign || "", active: active !== false });
+  if (await Promotion.exists({ code: clean })) { res.status(409); throw new Error("This voucher code already exists"); }
+  const p = await Promotion.create({ ...fields, expiresAt: expiry || undefined, maxUses: limit || undefined });
   res.status(201).json({ success: true, data: p });
 });
 
@@ -181,6 +309,7 @@ exports.getComplaints = asyncHandler(async (req, res) => {
 
 exports.updateComplaint = asyncHandler(async (req, res) => {
   const { status, resolution, assignedTo, escalated } = req.body || {};
+  if (status !== undefined && !["open", "investigating", "resolved", "escalated"].includes(status)) { res.status(400); throw new Error("Invalid complaint status"); }
   if (!dbReady()) {
     const c = (state.complaints || []).find((x) => String(x._id) === String(req.params.id));
     if (!c) { res.status(404); throw new Error("Complaint not found"); }
@@ -196,14 +325,22 @@ exports.updateComplaint = asyncHandler(async (req, res) => {
 });
 
 exports.getAllUsers = asyncHandler(async (req, res) => {
-  if (!dbReady()) return res.json({ success: true, data: state.users.map(safeUser) });
+  if (!dbReady()) {
+    // Older offline data files can hold the same account twice; list each account once.
+    const seen = new Set();
+    const users = state.users.filter((u) => { const k = String(u._id); if (seen.has(k)) return false; seen.add(k); return true; });
+    return res.json({ success: true, data: users.map(safeUser) });
+  }
   const users = await User.find().select("-password").sort({ createdAt: -1 });
   res.json({ success: true, data: users });
 });
 
 exports.getAllRides = asyncHandler(async (req, res) => {
+  // ?category=<key> limits the list to one vehicle category; ?category=none to rides without one.
+  const category = String(req.query.category || "").trim().toLowerCase();
+  const byCategory = (r) => !category || (category === "none" ? !r.vehicleCategory : r.vehicleCategory === category);
   if (!dbReady()) {
-    const data = state.rides.map((r) => {
+    const data = state.rides.filter(byCategory).map((r) => {
       const passenger = state.users.find((u) => String(u._id) === String(r.passenger?._id || r.passenger));
       const driver = state.users.find((u) => String(u._id) === String(r.driver?._id || r.driver));
       return {
@@ -212,9 +349,10 @@ exports.getAllRides = asyncHandler(async (req, res) => {
         driver: driver ? safeUser(driver) : r.driver || null,
       };
     });
-    return res.json({ success: true, data });
+    return res.json({ success: true, data: sanitizeRides(data, req.user) });
   }
-  const rides = await Ride.find().populate("passenger driver", "name email phone role profileImage plateNumber vehicleModel isOnline lastLocation rating").sort({ createdAt: -1 });
+  const filter = !category ? {} : category === "none" ? { vehicleCategory: mongoose.trusted({ $in: [null, ""] }) } : { vehicleCategory: category };
+  const rides = await Ride.find(filter).populate("passenger driver", "name email phone role profileImage plateNumber vehicleModel isOnline lastLocation rating").sort({ createdAt: -1 });
   res.json({ success: true, data: rides });
 });
 
@@ -237,29 +375,35 @@ exports.assignRide = asyncHandler(async (req, res) => {
     if (!ride) { res.status(404); throw new Error("Ride not found"); }
     const driver = state.users.find((u) => String(u._id) === String(driverId) && u.role === "driver");
     if (!driver) { res.status(404); throw new Error("Driver not found"); }
+    const fit = await checkCategoryEligibility(res, ride, driver._id);
+    if (!fit) return;
+    if (fit.vehicle) ride.vehicle = fit.vehicle._id;
 const passengerId = ride.passenger?._id || ride.passenger;
     const passenger = state.users.find((u) => String(u._id) === String(passengerId));
     ride.driver = driver._id;
     ride.status = "assigned";
     ride.scheduledTime = scheduledTime;
-    ride.assignedPlateNumber = plateNumber || driver.plateNumber || "";
+    ride.assignedPlateNumber = plateNumber || fit.vehicle?.plateNumber || driver.plateNumber || "";
     ride.assignedByAdmin = true;
     ride.driverNote = `Assigned by admin for ${scheduledTime}`;
     if (!ride.statusHistory) ride.statusHistory = [];
     ride.statusHistory.push({ status: "assigned", at: new Date().toISOString(), by: "admin", note: `Assigned to ${driver.name}` });
     notify(passengerId, "Driver assigned", `Driver ${driver.name} (${ride.assignedPlateNumber || "plate pending"}) is assigned. Pickup time: ${scheduledTime}. Track driver location in My Rides.`, ride._id);
 notify(driver._id, "New mission assigned", `Admin assigned you a ride for ${passenger?.name || "passenger"}. Pickup: ${ride.pickup?.address || "-"} -> ${ride.dropoff?.address || "-"}. Time: ${scheduledTime}.`, ride._id);
-    return res.json({ success: true, data: enrichFallbackRide(ride) });
+    return res.json({ success: true, data: sanitizeRide(enrichFallbackRide(ride), req.user) });
   }
 
   const ride = await Ride.findById(req.params.id);
   if (!ride) { res.status(404); throw new Error("Ride not found"); }
   const driver = await User.findById(driverId);
   if (!driver || driver.role !== "driver") { res.status(404); throw new Error("Driver not found"); }
+  const fit = await checkCategoryEligibility(res, ride, driver._id);
+  if (!fit) return;
+  if (fit.vehicle) ride.vehicle = fit.vehicle._id;
   ride.driver = driver._id;
   ride.status = "assigned";
   ride.scheduledTime = scheduledTime;
-  ride.assignedPlateNumber = plateNumber || driver.plateNumber || "";
+  ride.assignedPlateNumber = plateNumber || fit.vehicle?.plateNumber || driver.plateNumber || "";
   ride.assignedByAdmin = true;
   ride.driverNote = `Assigned by admin for ${scheduledTime}`;
   if (!ride.statusHistory) ride.statusHistory = [];
@@ -339,7 +483,7 @@ exports.cancelRideAdmin = asyncHandler(async (req, res) => {
     const ride = state.rides.find((r) => String(r._id) === String(req.params.id));
     if (!ride) { res.status(404); throw new Error("Ride not found"); }
     ride.status = "cancelled"; ride.cancelledBy = "admin"; if (reason) ride.cancellationReason = reason;
-    return res.json({ success: true, data: ride });
+    return res.json({ success: true, data: sanitizeRide(ride, req.user) });
   }
   const ride = await Ride.findById(req.params.id);
   if (!ride) { res.status(404); throw new Error("Ride not found"); }
@@ -349,12 +493,16 @@ exports.cancelRideAdmin = asyncHandler(async (req, res) => {
 });
 
 exports.sendNotification = asyncHandler(async (req, res) => {
-  const { userId, title, message, type } = req.body || {};
-  if (!title || !message) { res.status(400); throw new Error("title and message are required"); }
-  const recipients = [];
-  if (userId) recipients.push(String(userId));
-  else (state.users || []).forEach((u) => recipients.push(String(u._id)));
-  recipients.forEach((uid) => notify(uid, title, message, null));
+  const { userId, title, message, type, audience } = req.body || {};
+  const cleanTitle = String(title || "").trim().slice(0, 120);
+  const cleanMessage = String(message || "").trim().slice(0, 1000);
+  if (!cleanTitle || !cleanMessage) { res.status(400); throw new Error("title and message are required"); }
+  const roles = { passengers: ["passenger"], drivers: ["driver"], admins: ["admin"] }[audience] || ["passenger", "driver", "admin"];
+  let recipients = [];
+  if (userId) recipients = [String(userId)];
+  else if (dbReady()) recipients = (await User.find({ role: mongoose.trusted({ $in: roles }) }).select("_id")).map((u) => String(u._id));
+  else recipients = (state.users || []).filter((u) => roles.includes(u.role)).map((u) => String(u._id));
+  recipients.forEach((uid) => notify(uid, cleanTitle, cleanMessage, null));
   res.json({ success: true, data: { recipients: recipients.length, type: type || "push" } });
 });
 
@@ -369,6 +517,7 @@ exports.approveDriver = asyncHandler(async (req, res) => {
     const u = state.users.find((x) => String(x._id) === String(req.params.id));
     if (!u || u.role !== "driver") { res.status(404); throw new Error("Driver not found"); }
     u.isVerified = true; u.verificationStatus = "approved"; u.rejectionReason = undefined;
+    notifyDriverDecision(u, true);
     return res.json({ success: true, data: { verificationStatus: "approved" }, source: "fallback" });
   }
   const driver = await Driver.findOne({ user: req.params.id });
@@ -376,7 +525,7 @@ exports.approveDriver = asyncHandler(async (req, res) => {
   driver.isVerified = true; driver.verificationStatus = "approved"; driver.rejectionReason = undefined;
   await driver.save();
   const user = await User.findById(req.params.id);
-  if (user) { user.isVerified = true; user.verificationStatus = "approved"; await user.save(); }
+  if (user) { user.isVerified = true; user.verificationStatus = "approved"; user.rejectionReason = undefined; await user.save(); notifyDriverDecision(user, true); }
   res.json({ success: true, data: { verificationStatus: "approved" } });
 });
 
@@ -387,6 +536,7 @@ exports.rejectDriver = asyncHandler(async (req, res) => {
     const u = state.users.find((x) => String(x._id) === String(req.params.id));
     if (!u || u.role !== "driver") { res.status(404); throw new Error("Driver not found"); }
     u.isVerified = false; u.verificationStatus = "rejected"; u.rejectionReason = reason;
+    notifyDriverDecision(u, false, reason);
     return res.json({ success: true, data: { verificationStatus: "rejected", rejectionReason: reason }, source: "fallback" });
   }
   const driver = await Driver.findOne({ user: req.params.id });
@@ -394,6 +544,6 @@ exports.rejectDriver = asyncHandler(async (req, res) => {
   driver.isVerified = false; driver.verificationStatus = "rejected"; driver.rejectionReason = reason;
   await driver.save();
   const user = await User.findById(req.params.id);
-  if (user) { user.isVerified = false; user.verificationStatus = "rejected"; user.rejectionReason = reason; await user.save(); }
+  if (user) { user.isVerified = false; user.verificationStatus = "rejected"; user.rejectionReason = reason; await user.save(); notifyDriverDecision(user, false, reason); }
   res.json({ success: true, data: { verificationStatus: "rejected", rejectionReason: reason } });
 });

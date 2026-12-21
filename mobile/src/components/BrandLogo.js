@@ -1,5 +1,5 @@
 import React from "react";
-import { View, Text, StyleSheet, Image } from "react-native";
+import { View, Text, StyleSheet, Image } from "../ui/native";
 import { Colors } from "../theme/colors";
 
 export function BrandLogo({ light = false, size = "normal" }) {

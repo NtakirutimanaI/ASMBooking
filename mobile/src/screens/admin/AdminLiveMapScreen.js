@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { View, Text, FlatList, StyleSheet, RefreshControl, ActivityIndicator } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import { View, Text, FlatList, StyleSheet, RefreshControl, ActivityIndicator } from "../../ui/native";
+import { SafeAreaView } from "../../ui/safeArea";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { MapPanel } from "../../components/MapPanel";
-import { AdminMenuButton } from "../../components/AdminMenuButton";
 import { getAdminRides } from "../../services/api";
 
 export function AdminLiveMapScreen() {
@@ -30,16 +29,14 @@ export function AdminLiveMapScreen() {
 
   const active = rides.filter((ride) => !["completed", "cancelled"].includes(ride.status));
   const selected = active[0] || rides[0];
-  const pickup = selected?.pickup ? { address: selected.pickup.address, latitude: selected.pickup.coordinates?.[0], longitude: selected.pickup.coordinates?.[1] } : null;
-  const dropoff = selected?.dropoff ? { address: selected.dropoff.address, latitude: selected.dropoff.coordinates?.[0], longitude: selected.dropoff.coordinates?.[1] } : null;
+  const pickup = selected?.pickup ? { address: selected.pickup.address, latitude: selected.pickup.coordinates?.[1], longitude: selected.pickup.coordinates?.[0] } : null;
+  const dropoff = selected?.dropoff ? { address: selected.dropoff.address, latitude: selected.dropoff.coordinates?.[1], longitude: selected.dropoff.coordinates?.[0] } : null;
 
   return (
-    <SafeAreaView style={styles.container} edges={["top"]}>
+    <SafeAreaView style={styles.container} edges={[]}>
       <View style={styles.header}>
         <View style={styles.headerRow}>
-          <AdminMenuButton />
           <View style={styles.headerText}>
-            <Text style={styles.title}>Live Map & Tracking</Text>
             <Text style={styles.subtitle}>Active trips and assigned drivers</Text>
           </View>
         </View>
@@ -79,7 +76,7 @@ export function AdminLiveMapScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
-  header: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.sm, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  header: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
   headerRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   headerText: { flex: 1 },
   title: { fontSize: 22, fontWeight: "800", color: Colors.textPrimary },

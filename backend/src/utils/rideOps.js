@@ -3,6 +3,7 @@ const Ride = require("../models/Ride");
 const User = require("../models/User");
 const Driver = require("../models/Driver");
 const { state, makeId } = require("./fallbackStore");
+const VC = require("./vehicleCategories");
 
 const dbReady = () => mongoose.connection.readyState === 1;
 const COMMISSION = 0.2;
@@ -49,10 +50,15 @@ const toDriverCard = (u) => ({
   lastLocation: u.lastLocation || null,
 });
 
-const findAvailableDriver = async ({ pickup, vehicleCategory, excludeDriverId, maxDistanceKm = DEFAULT_RADIUS_KM } = {}) => {
+const findAvailableDriver = async ({ pickup, vehicleCategory, vehicleCategoryId, passengers, excludeDriverId, maxDistanceKm = DEFAULT_RADIUS_KM } = {}) => {
+  // Bookings with a vehicle category are matched only to drivers eligible for that category.
+  if (vehicleCategory) {
+    const category = await VC.getCategory(vehicleCategoryId || vehicleCategory);
+    if (category) return VC.findDriverForCategory({ pickup, category, passengers: Number(passengers) || 1, excludeDriverId, maxDistanceKm });
+  }
   if (dbReady()) {
     let docs = [];
-    try { docs = await Driver.find({ isVerified: true }).populate("user", "name phone profileImage plateNumber vehicleModel rating isOnline"); } catch (e) { docs = []; }
+    try { docs = await Driver.find({ isVerified: true }).populate("user", "name phone profileImage plateNumber vehicleModel rating isOnline lastLocation"); } catch (e) { docs = []; }
     let best = null;
     let bestDist = Infinity;
     for (const d of docs) {
@@ -61,9 +67,12 @@ const findAvailableDriver = async ({ pickup, vehicleCategory, excludeDriverId, m
       if (!(d.isOnline || d.user?.isOnline)) continue;
       const cats = d.serviceCategories || [];
       if (vehicleCategory && !cats.includes(vehicleCategory) && !cats.includes("car")) continue;
-      const dist = haversineKm(pickup, d.currentLocation);
+      // Drivers report their position on the user account; the profile location is the older field.
+      const userLoc = toCoordArray(d.user?.lastLocation);
+      const loc = userLoc && (userLoc[0] || userLoc[1]) ? d.user.lastLocation : d.currentLocation;
+      const dist = haversineKm(pickup, loc);
       if (dist == null || dist > maxDistanceKm) continue;
-      if (dist < bestDist) { bestDist = dist; best = { _id: uid, name: d.user?.name, phone: d.user?.phone, plateNumber: d.vehicleNumber || "", vehicleModel: d.vehicleModel || "", isOnline: true, rating: d.user?.rating || d.rating || 0, verificationStatus: "approved", lastLocation: d.currentLocation || null }; }
+      if (dist < bestDist) { bestDist = dist; best = { _id: uid, name: d.user?.name, phone: d.user?.phone, plateNumber: d.vehicleNumber || "", vehicleModel: d.vehicleModel || "", isOnline: true, rating: d.user?.rating || d.rating || 0, verificationStatus: "approved", lastLocation: loc || null }; }
     }
     if (best) return best;
     return null;
@@ -83,12 +92,28 @@ const findAvailableDriver = async ({ pickup, vehicleCategory, excludeDriverId, m
   return any ? toDriverCard(any) : null;
 };
 
+// Trip fare from the prices saved with the booking (vehicle category snapshot); bookings made
+// without a category keep the original distance x PRICE_PER_KM rule.
+const fareForRide = (ride) => {
+  const km = Number(ride.distance) || 0;
+  const snap = ride.categorySnapshot;
+  if (snap && snap.pricePerKm !== undefined && snap.pricePerKm !== null) return VC.fareFor(snap, km, ride.duration) || 0;
+  return Math.round(km * PRICE_PER_KM);
+};
+
+// Puts the matched driver's registered vehicle (if any) on the ride.
+const applyMatchedVehicle = (ride, driver) => {
+  if (driver?.vehicleId) { ride.vehicle = String(driver.vehicleId); ride.assignedPlateNumber = driver.plateNumber || ride.assignedPlateNumber; }
+};
+
+const matchArgs = (ride, extra = {}) => ({ pickup: ride.pickup, vehicleCategory: ride.vehicleCategory, vehicleCategoryId: ride.vehicleCategoryId, passengers: ride.passengers, ...extra });
+
 const computeFinalFare = (ride) => {
+  const calculated = fareForRide(ride);
   if (ride.priceOnConfirmation) {
-    const km = Number(ride.distance) || 0;
-    return Math.round(km * PRICE_PER_KM);
+    return calculated;
   }
-  return Number(ride.fare) || 0;
+  return Number(ride.fare || calculated);
 };
 
 const enrichFallbackRide = (ride) => {
@@ -103,8 +128,10 @@ const enrichFallbackRide = (ride) => {
 };
 
 const autoAssign = async (ride, isFallback) => {
-  const driver = await findAvailableDriver({ pickup: ride.pickup, vehicleCategory: ride.vehicleCategory });
+  const driver = await findAvailableDriver(matchArgs(ride));
   if (!driver) return { assigned: false, driver: null };
+  if (!ride.priceOnConfirmation) ride.fare = fareForRide(ride);
+  applyMatchedVehicle(ride, driver);
   if (isFallback) {
     ride.driver = driver._id;
     ride.status = "assigned";
@@ -124,21 +151,25 @@ const autoAssign = async (ride, isFallback) => {
 };
 
 const finalizeRide = async (ride, isFallback) => {
-  const fare = computeFinalFare(ride);
-  ride.fare = fare;
+  const calculated = fareForRide(ride);
+  if (!ride.priceOnConfirmation && ride.fare && ride.fare > 0) {
+    ride.fare = Number(ride.fare);
+  } else {
+    ride.fare = calculated;
+  }
   if (!ride.paymentStatus) ride.paymentStatus = "pending";
   const driverId = ride.driver?._id || ride.driver;
   if (driverId) {
     if (isFallback) {
       const d = state.users.find((u) => String(u._id) === String(driverId));
-      if (d) { d.totalRides = (d.totalRides || 0) + 1; d.earnings = (d.earnings || 0) + Math.round(fare * (1 - COMMISSION)); }
+      if (d) { d.totalRides = (d.totalRides || 0) + 1; d.earnings = (d.earnings || 0) + Math.round(ride.fare * (1 - COMMISSION)); }
     } else {
-      try { await Driver.updateOne({ user: driverId }, { $inc: { totalRides: 1, earnings: Math.round(fare * (1 - COMMISSION)) } }); } catch (e) {}
+      try { await Driver.updateOne({ user: driverId }, { $inc: { totalRides: 1, earnings: Math.round(ride.fare * (1 - COMMISSION)) } }); } catch (e) {}
     }
   }
   if (!isFallback) await ride.save();
-  pushNotification(ride.passenger?._id || ride.passenger, "Trip completed", `Your trip is completed. Fare: ${fare.toLocaleString()} RWF. Please confirm payment.`, ride._id);
-  return fare;
+  pushNotification(ride.passenger?._id || ride.passenger, "Trip completed", `Your trip is completed. Fare: ${ride.fare.toLocaleString()} RWF. Please confirm payment.`, ride._id);
+  return ride.fare;
 };
 
 const recomputeDriverStatsFallback = (userId) => {
@@ -156,9 +187,10 @@ const reassignOrCancel = async ({ rideId, rejectingDriverId, reason, byRole = "d
     if (!ride) return { ride: null, error: "Ride not found", status: 404 };
     if (expectedDriverId && String(ride.driver?._id || ride.driver) !== String(expectedDriverId)) return { ride: null, error: "Not your assigned ride", status: 403 };
     if (!rejectable.includes(ride.status)) return { ride: null, error: "Ride cannot be rejected in current status", status: 400 };
-    const alt = await findAvailableDriver({ pickup: ride.pickup, vehicleCategory: ride.vehicleCategory, excludeDriverId: rejectingDriverId });
+    const alt = await findAvailableDriver(matchArgs(ride, { excludeDriverId: rejectingDriverId }));
     if (alt) {
       ride.driver = alt._id;
+      applyMatchedVehicle(ride, alt);
       ride.status = "assigned";
       ride.assignedByAdmin = false;
       ride.statusHistory.push({ status: "assigned", at: new Date(), by: "system", note: `Reassigned to ${alt.name} after rejection` });
@@ -179,9 +211,10 @@ const reassignOrCancel = async ({ rideId, rejectingDriverId, reason, byRole = "d
   if (!ride) return { ride: null, error: "Ride not found", status: 404 };
   if (expectedDriverId && String(ride.driver?._id || ride.driver) !== String(expectedDriverId)) return { ride: null, error: "Not your assigned ride", status: 403 };
   if (!rejectable.includes(ride.status)) return { ride: null, error: "Ride cannot be rejected in current status", status: 400 };
-  const alt = await findAvailableDriver({ pickup: ride.pickup, vehicleCategory: ride.vehicleCategory, excludeDriverId: rejectingDriverId });
+  const alt = await findAvailableDriver(matchArgs(ride, { excludeDriverId: rejectingDriverId }));
   if (alt) {
     ride.driver = alt._id;
+    applyMatchedVehicle(ride, alt);
     ride.status = "assigned";
     ride.assignedByAdmin = false;
     ride.statusHistory = ride.statusHistory || [];
@@ -199,9 +232,34 @@ const reassignOrCancel = async ({ rideId, rejectingDriverId, reason, byRole = "d
   return { ride: enrichFallbackRide(ride), reassigned: false };
 };
 
+// ---- Access control helpers -------------------------------------------------
+
+const idOf = (v) => (v && typeof v === "object" ? String(v._id || "") : v ? String(v) : "");
+const passengerIdOf = (ride) => idOf(ride?.passenger);
+const driverIdOf = (ride) => idOf(ride?.driver);
+
+const isRidePassenger = (user, ride) => !!user && passengerIdOf(ride) === String(user.id);
+const isRideDriver = (user, ride) => !!user && !!driverIdOf(ride) && driverIdOf(ride) === String(user.id);
+const canViewRide = (user, ride) => !!user && (user.role === "admin" || isRidePassenger(user, ride) || isRideDriver(user, ride));
+
+// The trip code is shown only to the ride's passenger, and only while it is useful.
+const OTP_VISIBLE_STATUSES = ["accepted", "arrived", "picked_up"];
+
+// Returns a plain copy of a ride that is safe to send to `viewer`.
+const sanitizeRide = (ride, viewer) => {
+  if (!ride) return ride;
+  const plain = typeof ride.toObject === "function" ? ride.toObject() : { ...ride };
+  const showOtp = viewer && isRidePassenger(viewer, plain) && OTP_VISIBLE_STATUSES.includes(plain.status);
+  if (!showOtp) delete plain.otp;
+  return plain;
+};
+const sanitizeRides = (rides, viewer) => (rides || []).map((r) => sanitizeRide(r, viewer));
+
 module.exports = {
+  idOf, passengerIdOf, driverIdOf, isRidePassenger, isRideDriver, canViewRide,
+  OTP_VISIBLE_STATUSES, sanitizeRide, sanitizeRides,
   dbReady, COMMISSION, PRICE_PER_KM, DEFAULT_RADIUS_KM,
   toCoordArray, haversineKm, isVerified, pushNotification, toDriverCard,
-  findAvailableDriver, computeFinalFare, enrichFallbackRide, autoAssign,
+  findAvailableDriver, computeFinalFare, fareForRide, enrichFallbackRide, autoAssign,
   finalizeRide, recomputeDriverStatsFallback, reassignOrCancel,
 };

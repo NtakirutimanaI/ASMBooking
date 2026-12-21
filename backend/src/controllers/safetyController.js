@@ -5,6 +5,16 @@ const TrustedContact = require("../models/TrustedContact");
 const Ride = require("../models/Ride");
 const User = require("../models/User");
 const { state, makeId } = require("../utils/fallbackStore");
+const { canViewRide } = require("../utils/rideOps");
+
+// A safety report may reference only a ride the user takes part in.
+const assertRideAccess = async (req, res, rideId) => {
+  if (!rideId) return;
+  let ride = null;
+  if (!dbReady()) ride = state.rides.find((r) => String(r._id) === String(rideId));
+  else if (mongoose.isValidObjectId(rideId)) ride = await Ride.findById(rideId).select("passenger driver");
+  if (!ride || !canViewRide(req.user, ride)) { res.status(404); throw new Error("Ride not found"); }
+};
 
 const dbReady = () => mongoose.connection.readyState === 1;
 
@@ -34,6 +44,7 @@ exports.createSos = asyncHandler(async (req, res) => {
   const { rideId, message, latitude, longitude } = req.body || {};
   const loc = buildLocation(latitude, longitude);
   const text = message || "SOS triggered by passenger/driver.";
+  await assertRideAccess(req, res, rideId);
 
   if (!dbReady()) {
     state.safetyReports = state.safetyReports || [];
@@ -64,6 +75,7 @@ exports.shareTrip = asyncHandler(async (req, res) => {
   const { rideId, message, latitude, longitude } = req.body || {};
   const loc = buildLocation(latitude, longitude);
   const text = message || "Trip share requested.";
+  await assertRideAccess(req, res, rideId);
 
   if (!dbReady()) {
     state.safetyReports = state.safetyReports || [];
@@ -115,7 +127,7 @@ exports.deleteTrustedContact = asyncHandler(async (req, res) => {
     state.trustedContacts.splice(idx, 1);
     return res.json({ success: true });
   }
-  const c = await TrustedContact.findOne({ _id: req.params.id, user: req.user.id });
+  const c = mongoose.isValidObjectId(req.params.id) ? await TrustedContact.findOne({ _id: req.params.id, user: req.user.id }) : null;
   if (!c) { res.status(404); throw new Error("Contact not found"); }
   await c.deleteOne();
   res.json({ success: true });

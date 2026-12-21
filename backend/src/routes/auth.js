@@ -1,41 +1,79 @@
 ﻿const express = require("express");
 const router = express.Router();
 const { body } = require("express-validator");
-const { register, login, getProfile, updateProfile } = require("../controllers/authController");
+const {
+  register, login, getProfile, updateProfile, getAuthConfig, sendPhoneCode, verifyPhoneCode,
+  googleSignIn, forgotPassword, resetPassword, deactivateAccount, deleteAccount,
+} = require("../controllers/authController");
 const { protect } = require("../middleware/auth");
+const { loginGuard, codeRequestGuard } = require("../middleware/security");
 const validate = require("../middleware/validate");
 const { upload } = require("../middleware/upload");
+
+const newPassword = (field) =>
+  body(field).isString().isLength({ min: 8, max: 128 }).withMessage("Password must be at least 8 characters")
+    .matches(/[A-Za-z]/).withMessage("Password must contain a letter")
+    .matches(/\d/).withMessage("Password must contain a number");
+const identifier = body("identifier").isString().trim().notEmpty().withMessage("Enter your email or phone number").isLength({ max: 120 });
+const code = body("code").isString().trim().matches(/^\d{6}$/).withMessage("Enter the 6-digit code");
+
+router.get("/config", getAuthConfig);
+
+// Phone verification by SMS code (sign-up and phone changes).
+router.post("/phone/send-code", codeRequestGuard, [body("phone").isString().trim().notEmpty().withMessage("Phone number is required")], validate, sendPhoneCode);
+router.post("/phone/verify", codeRequestGuard, [body("phone").isString().trim().notEmpty().withMessage("Phone number is required"), code], validate, verifyPhoneCode);
 
 router.post(
   "/register",
   [
-    body("name").trim().notEmpty().withMessage("Name is required").isLength({ min: 2 }).withMessage("Name must be at least 2 chars"),
-    body("email").isEmail().normalizeEmail().withMessage("Valid email is required"),
-    body("phone").notEmpty().withMessage("Phone is required"),
-    body("password").isLength({ min: 6 }).withMessage("Password must be at least 6 chars"),
-    body("role").optional().isIn(["passenger", "driver", "admin"]).withMessage("Invalid role"),
+    body("name").isString().trim().isLength({ min: 2, max: 50 }).withMessage("Enter your full name (2-50 characters)"),
+    body("email").isEmail().normalizeEmail().withMessage("Enter a valid email address"),
+    body("phone").isString().trim().notEmpty().withMessage("Phone number is required"),
+    newPassword("password"),
+    body("phoneToken").optional().isString(),
+    body("language").optional().isIn(["en", "rw", "fr"]),
   ],
   validate,
   register
 );
+
+// Sign in with email or phone number (the web admin still sends `email`).
 router.post(
   "/login",
   [
-    body("email").isEmail().normalizeEmail().withMessage("Valid email is required"),
-    body("password").notEmpty().withMessage("Password is required"),
+    body("identifier").customSanitizer((v, { req }) => v || req.body.email),
+    identifier,
+    body("password").isString().notEmpty().withMessage("Password is required"),
+    body("reactivate").optional().isBoolean(),
   ],
   validate,
+  loginGuard,
   login
 );
+router.post("/google", [body("idToken").isString().notEmpty().withMessage("Google sign-in token is required"), body("reactivate").optional().isBoolean()], validate, googleSignIn);
+
+router.post("/password/forgot", codeRequestGuard, [identifier], validate, forgotPassword);
+router.post("/password/reset", codeRequestGuard, [identifier, code, newPassword("newPassword")], validate, resetPassword);
+
 router.get("/profile", protect, getProfile);
 router.put(
   "/profile",
   protect,
   upload.single("profileImage"),
-  [body("name").optional().trim().notEmpty(), body("phone").optional().trim().notEmpty(), body("password").optional().isLength({ min: 6 })],
+  [
+    body("name").optional().isString().trim().isLength({ min: 2, max: 50 }).withMessage("Enter your full name (2-50 characters)"),
+    body("phone").optional().isString().trim().notEmpty(),
+    body("phoneToken").optional().isString(),
+    body("password").optional().isString().isLength({ min: 8, max: 128 }).withMessage("Password must be at least 8 characters")
+      .matches(/[A-Za-z]/).withMessage("Password must contain a letter").matches(/\d/).withMessage("Password must contain a number"),
+    body("currentPassword").optional().isString(),
+    body("language").optional().isIn(["en", "rw", "fr"]).withMessage("Unsupported language"),
+  ],
   validate,
   updateProfile
 );
 
-module.exports = router;
+router.post("/account/deactivate", protect, [body("password").optional().isString(), body("confirm").optional().isString()], validate, deactivateAccount);
+router.delete("/account", protect, [body("password").optional().isString(), body("confirm").isString().withMessage("Type DELETE to confirm")], validate, deleteAccount);
 
+module.exports = router;

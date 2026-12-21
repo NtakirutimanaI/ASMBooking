@@ -1,7 +1,7 @@
 import React from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "./src/ui/native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider } from "./src/ui/safeArea";
 import { LanguageProvider } from "./src/components/LanguageContext";
 import RootNavigator from "./src/navigation/RootNavigator";
 

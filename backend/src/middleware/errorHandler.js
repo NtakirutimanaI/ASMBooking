@@ -29,11 +29,18 @@ const errorHandler = (err, req, res, next) => {
     error = { message, statusCode: 400 };
   }
 
-  const statusCode = error.statusCode || err.statusCode || 500;
-  const message = error.message || "Server Error";
+  let statusCode = error.statusCode || err.statusCode || (res.statusCode >= 400 ? res.statusCode : 500);
+  if (!Number.isInteger(statusCode) || statusCode < 400) statusCode = 500;
+  let message = error.message || "Server Error";
+  // Never leak internal error details (DB errors, stack info) in production.
+  if (statusCode >= 500) {
+    console.error(err);
+    if (process.env.NODE_ENV === "production") message = "Server Error";
+  }
   res.status(statusCode).json({
     success: false,
     error: message,
+    ...(typeof err.retryAfter === "number" && { retryAfter: err.retryAfter }),
     ...(process.env.NODE_ENV === "development" && { stack: err.stack }),
   });
 };

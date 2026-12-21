@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { View, Text, StyleSheet, TouchableOpacity, FlatList, TextInput, ActivityIndicator, KeyboardAvoidingView, Platform } from "react-native";
-import { StatusBar } from "expo-status-bar";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import { View, Text, StyleSheet, TouchableOpacity, FlatList, TextInput, ActivityIndicator, KeyboardAvoidingView, Platform } from "../../ui/native";
+import { StatusBar } from "../../ui/statusBar";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { getRideChatMessages, sendRideChatMessage } from "../../services/api";
 
@@ -42,6 +42,13 @@ export function ClientChatScreen({ route, navigation }) {
     }
   };
 
+  const senderName = (sender) => {
+    if (!sender) return "Unknown";
+    const name = String(sender.name || "").trim();
+    if (name) return name;
+    return sender.role === "driver" ? "Driver" : "User";
+  };
+
   return (
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <StatusBar style="auto" />
@@ -58,8 +65,8 @@ export function ClientChatScreen({ route, navigation }) {
           keyExtractor={(m) => String(m._id || m.id || Math.random())}
           renderItem={({ item }) => (
             <View style={styles.bubble}>
-              <Text style={styles.meta}>{item.sender?.name || "User"} • {new Date(item.createdAt || Date.now()).toLocaleString()}</Text>
-              <Text style={styles.msg}>{item.text}</Text>
+              <Text style={styles.meta}>{senderName(item.sender)} â€¢ {new Date(item.createdAt || Date.now()).toLocaleString()}</Text>
+              <Text style={styles.msg}>{String(item.text || "").replace(/\ufffd/g, "").trim()}</Text>
             </View>
           )}
           ListEmptyComponent={<Text style={styles.empty}>No messages yet. Say hello to your driver/admin context.</Text>}

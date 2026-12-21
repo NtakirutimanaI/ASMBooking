@@ -1,11 +1,11 @@
 import React, { useState } from "react";
-import { View, TextInput, TouchableOpacity, StyleSheet } from "react-native";
-import MaterialIcons from "@expo/vector-icons/MaterialIcons";
+import { View, TextInput, TouchableOpacity, StyleSheet } from "../ui/native";
+import MaterialIcons from "../ui/materialIcons";
 import { Colors } from "../theme/colors";
 
 export function AppInput({
   hint,
-  icon = "edit-outline",
+  icon = "edit",
   value,
   onChangeText,
   secureTextEntry,
