@@ -2,12 +2,12 @@
 import {
   View, Text, TouchableOpacity, StyleSheet, TextInput, Alert, ActivityIndicator,
   Image, Platform, ScrollView, SafeAreaView, StatusBar,
-} from "react-native";
+} from "../../ui/native";
 import * as ImagePicker from "expo-image-picker";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { useAuth } from "../../context/AuthContext";
-import { updateProfile, getVerificationStatus } from "../../services/api";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import { updateProfile, getVerificationStatus, getMyVehicleCategories } from "../../services/api";
+import MaterialCommunityIcons from "../../ui/icons";
 
 const NAVY = "#101C32";
 const GREEN = "#16A34A";
@@ -25,6 +25,7 @@ export function DriverProfileScreen({ navigation }) {
   const [photo, setPhoto] = useState(null);
   const [saving, setSaving] = useState(false);
   const [verification, setVerification] = useState(null);
+  const [fleet, setFleet] = useState(null);
 
   useEffect(() => {
     setName(user?.name || "");
@@ -32,6 +33,10 @@ export function DriverProfileScreen({ navigation }) {
     getVerificationStatus()
       .then((res) => setVerification(res.data || null))
       .catch(() => {});
+    // Vehicle categories this driver can serve and vehicles registered to them by an administrator.
+    getMyVehicleCategories()
+      .then((res) => setFleet(res.data || null))
+      .catch(() => setFleet(null));
   }, [user]);
 
   const initials = (name || "D")
@@ -128,6 +133,33 @@ export function DriverProfileScreen({ navigation }) {
           </View>
         )}
 
+        {fleet ? (
+          <View style={[styles.card, { marginBottom: spacing.md }]} testID="driver-vehicle-categories">
+            <Text style={styles.fleetTitle}>My vehicle categories</Text>
+            {fleet.categories.length ? (
+              <View style={styles.fleetChips}>
+                {fleet.categories.map((c) => (
+                  <View key={c._id} style={styles.fleetChip}>
+                    <MaterialCommunityIcons name={c.icon || "car"} size={14} color={GREEN} />
+                    <Text style={styles.fleetChipText}>{c.name} · {c.capacity} seats</Text>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <Text style={styles.fleetMuted}>You are not matched to any vehicle category yet. An administrator registers your vehicle in a category.</Text>
+            )}
+            {fleet.vehicles.length ? fleet.vehicles.map((v) => (
+              <View key={v._id} style={styles.fleetVehicle}>
+                <MaterialCommunityIcons name="car-info" size={18} color={NAVY} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.fleetPlate}>{v.plateNumber}{v.status !== "active" ? ` (${v.status})` : ""}</Text>
+                  <Text style={styles.fleetMuted}>{[v.make, v.model, v.color].filter(Boolean).join(" · ") || "Vehicle"} · {v.categoryName}{v.capacity ? ` · ${v.capacity} seats` : ""}</Text>
+                </View>
+              </View>
+            )) : fleet.registeredVehicleType ? <Text style={styles.fleetMuted}>Matched by the vehicle type in your application ({fleet.registeredVehicleType}).</Text> : null}
+          </View>
+        ) : null}
+
         <View style={styles.card}>
           <View style={styles.avatarRow}>
             <TouchableOpacity onPress={pickPhoto} style={styles.avatarWrap} activeOpacity={0.8}>
@@ -176,6 +208,13 @@ export function DriverProfileScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
+  fleetTitle: { fontSize: 15, fontWeight: "900", color: NAVY, marginBottom: 8 },
+  fleetChips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 6 },
+  fleetChip: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: LIGHT_GREEN, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
+  fleetChipText: { fontSize: 12, fontWeight: "700", color: "#166534" },
+  fleetVehicle: { flexDirection: "row", alignItems: "center", gap: 10, borderTopWidth: 1, borderTopColor: BORDER, paddingTop: 8, marginTop: 8 },
+  fleetPlate: { fontSize: 14, fontWeight: "800", color: NAVY },
+  fleetMuted: { fontSize: 12, color: MUTED, lineHeight: 17 },
   container: {
     flex: 1,
     backgroundColor: BACKGROUND,

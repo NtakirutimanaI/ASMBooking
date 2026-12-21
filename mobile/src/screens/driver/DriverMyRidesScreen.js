@@ -2,9 +2,9 @@ import React, { useCallback, useState } from "react";
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator,
   RefreshControl, Alert, SafeAreaView, StatusBar,
-} from "react-native";
+} from "../../ui/native";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
 import {
   getDriverRides,
@@ -94,7 +94,8 @@ export function DriverMyRidesScreen() {
           <Text style={styles.ridePassenger}>{passengerName}</Text>
           <Text style={styles.rideRoute}>{pickupAddr} ? {dropoffAddr}</Text>
           <Text style={styles.rideMeta}>Pickup time: {scheduledTime}</Text>
-          <Text style={styles.rideMeta}>Distance: {item.distance || 0} km • Fare: {formatMoney(item.fare)}</Text>
+          <Text style={styles.rideMeta}>Distance: {item.distance || 0} km â€¢ Fare: {formatMoney(item.fare)}</Text>
+          {item.categorySnapshot?.name ? <Text style={styles.rideMeta}>Category: {item.categorySnapshot.name}{item.passengers ? ` â€¢ ${item.passengers} passenger${item.passengers === 1 ? "" : "s"}` : ""}</Text> : null}
           {item.assignedPlateNumber ? <Text style={styles.plate}>Plate: {item.assignedPlateNumber}</Text> : null}
           <Text style={styles.rideMeta}>Passenger phone: {item.passenger?.phone || "-"}</Text>
           {item.statusHistory && item.statusHistory.length > 0 ? (
@@ -177,14 +178,14 @@ export function DriverMyRidesScreen() {
                 <Text style={styles.noticeTitle}>Admin notifications</Text>
               </View>
               {notifications.map((n) => (
-                <Text key={n._id || n.title + n.createdAt} style={styles.noticeMsg}>• {n.title}: {n.message}</Text>
+                <Text key={n._id || n.title + n.createdAt} style={styles.noticeMsg}>â€¢ {n.title}: {n.message}</Text>
               ))}
             </View>
           ) : null}
           ListEmptyComponent={
             <View style={styles.emptyState}>
               <View style={styles.emptyIcon}>
-                <MaterialCommunityIcons name="map-marker-path-outline" size={48} color="#94A3B8" />
+                <MaterialCommunityIcons name="map-marker-path" size={48} color="#94A3B8" />
               </View>
               <Text style={styles.emptyTitle}>No trips yet</Text>
               <Text style={styles.emptyDescription}>Your accepted and completed rides will appear here.</Text>

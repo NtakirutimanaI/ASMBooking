@@ -11,6 +11,7 @@ const { initSocket } = require("./sockets");
 const errorHandler = require("./middleware/errorHandler");
 const mongoose = require("mongoose");
 const { persistState } = require("./utils/fallbackStore");
+const { storageMode, UPLOAD_DIR } = require("./utils/uploads");
 
 const authRoutes = require("./routes/auth");
 const rideRoutes = require("./routes/rides");
@@ -45,6 +46,12 @@ app.use((req, res, next) => {
   next();
 });
 
+// Locally stored uploads (development without Cloudinary). File names are random.
+if (storageMode() === "local") {
+  app.use("/uploads", (req, res, next) => { res.set("Cross-Origin-Resource-Policy", "cross-origin"); next(); },
+    express.static(UPLOAD_DIR, { index: false, dotfiles: "deny", maxAge: "1d" }));
+}
+
 app.use("/api/auth", authRoutes);
 app.use("/api/rides", rideRoutes);
 app.use("/api/drivers", driverRoutes);
@@ -54,8 +61,12 @@ app.use("/api/ratings", ratingRoutes);
 app.use("/api/safety", safetyRoutes);
 app.use("/api/chat", chatRoutes);
 app.use("/api/earnings", earningsRoutes);
+app.use("/api/payments", require("./routes/payments"));
+app.use("/api/policies", require("./routes/policies"));
+app.use("/api/documents", require("./routes/documents"));
+app.use("/api/vehicle-categories", require("./routes/vehicleCategories"));
 
-app.get("/api/health", (req, res) => res.json({ success: true, message: "ASMBooking API is running" }));
+app.get("/api/health", (req, res) => res.json({ success: true, message: "DIRECT RIDE API is running" }));
 
 app.use((req, res) => res.status(404).json({ success: false, error: "Not found" }));
 app.use(errorHandler);

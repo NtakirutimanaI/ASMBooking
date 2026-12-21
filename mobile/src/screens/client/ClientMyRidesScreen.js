@@ -1,10 +1,12 @@
 import React, { useCallback, useMemo, useState } from "react";
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, Alert, ScrollView, Image, Modal, TextInput } from "react-native";
-import { StatusBar } from "expo-status-bar";
+import { View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, Alert, ScrollView, Image, Modal, TextInput } from "../../ui/native";
+import { StatusBar } from "../../ui/statusBar";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
-import { getMyRides, cancelRide, getNotifications, confirmRidePayment, createRating, rebookRide, rescheduleRide } from "../../services/api";
+import { getMyRides, cancelRide, getNotifications, createRating, rebookRide, rescheduleRide } from "../../services/api";
+import { PayRideSheet } from "../../components/payments/PaymentUI";
+import { PAYMENT_STATUS_LABEL, methodLabel, rwf } from "../../constants/payments";
 import { MapPanel } from "../../components/MapPanel";
 import { useLanguage } from "../../components/LanguageContext";
 
@@ -55,6 +57,7 @@ export function ClientMyRidesScreen() {
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("all");
   const [ratingModal, setRatingModal] = useState(null);
+  const [payRide, setPayRide] = useState(null);
   const [stars, setStars] = useState(5);
   const [comment, setComment] = useState("");
 
@@ -106,16 +109,7 @@ export function ClientMyRidesScreen() {
     ], "plain-text", defaultTime);
   };
 
-  const onPay = (item) => {
-    const amount = Number(item.fare || 0).toLocaleString();
-    Alert.alert("Confirm payment", `Pay ${amount} RWF for this ride?`, [
-      { text: "Not now", style: "cancel" },
-      { text: "Confirm payment", onPress: async () => {
-        try { await confirmRidePayment(item._id || item.id, item.paymentMethod || "mobile_money"); Alert.alert("Payment confirmed", "Payment confirmation recorded."); load(); }
-        catch (e) { Alert.alert("Payment failed", e.message || "Could not confirm payment"); }
-      } }
-    ]);
-  };
+  const onPay = (item) => setPayRide(item);
 
   const onRebook = async (item) => {
     try {
@@ -199,7 +193,7 @@ const onViewDetails = (item) => {
         </View>
 
         <View style={styles.rideMetaRow}>
-          <Text style={styles.rideMeta}>{km > 0 ? `${km} km` : "Distance pending"} | {item.paymentMethod ? String(item.paymentMethod).replace(/_/g, " ").toUpperCase() : "Cash"}</Text>
+          <Text style={styles.rideMeta}>{km > 0 ? `${km} km` : "Distance pending"} | {methodLabel(item.paymentMethod || "cash")}{item.voucherCode && item.paymentStatus !== "paid" ? ` · voucher ${item.voucherCode}` : ""}</Text>
           {item.requestedTime ? <Text style={styles.rideMeta}>Scheduled: {item.requestedTime}</Text> : null}
         </View>
 
@@ -225,8 +219,8 @@ const onViewDetails = (item) => {
               <Text style={styles.driverMeta}>{item.driver.rating ? `${Math.round(Number(item.driver.rating))} reviews` : "Not yet rated"}</Text>
             </View>
             <View style={styles.driverMetaRight}>
-              <Text style={styles.driverMeta}>{item.driver.vehicleType || "Car"}</Text>
-              {item.driver.plateNumber ? <Text style={styles.driverPlate}>{item.driver.plateNumber}</Text> : null}
+              <Text style={styles.driverMeta}>{item.categorySnapshot?.name || item.driver.vehicleType || "Car"}</Text>
+              {item.assignedPlateNumber || item.driver.plateNumber ? <Text style={styles.driverPlate}>{item.assignedPlateNumber || item.driver.plateNumber}</Text> : null}
             </View>
           </View>
         )}
@@ -281,8 +275,9 @@ const onViewDetails = (item) => {
               <Text style={styles.linkBtnText}>Book Again</Text>
             </TouchableOpacity>
           )}
-          {canPay ? <TouchableOpacity style={styles.payBtn} onPress={() => onPay(item)}><Text style={styles.payText}>Pay {fare.toLocaleString()} RWF</Text></TouchableOpacity> : null}
-          {item.paymentStatus === "paid" ? <View style={styles.paidBadge}><Text style={styles.paidText}>Payment confirmed</Text></View> : null}
+          {item.paymentError && item.paymentStatus !== "paid" ? <Text style={styles.payError}>Last payment: {item.paymentError}</Text> : null}
+          {canPay ? <TouchableOpacity style={styles.payBtn} onPress={() => onPay(item)}><Text style={styles.payText}>{item.paymentStatus === "processing" ? PAYMENT_STATUS_LABEL.processing : `Pay ${fare.toLocaleString()} RWF`}</Text></TouchableOpacity> : null}
+          {item.paymentStatus === "paid" ? <View style={styles.paidBadge}><Text style={styles.paidText}>Paid {rwf(item.amountPaid ?? fare)} · {methodLabel(item.paymentMethod)}{item.discount ? ` · saved ${rwf(item.discount)}` : ""}</Text></View> : null}
           {canRate ? (
             <TouchableOpacity style={styles.rateBtn} onPress={() => { setRatingModal({ rideId: id, driverId }); setStars("5"); setComment(""); }}>
               <Text style={styles.rateText}>Rate driver</Text>
@@ -328,7 +323,7 @@ const onViewDetails = (item) => {
       ) : filteredRides.length === 0 ? (
         <View style={styles.emptyCenter}>
           <MaterialCommunityIcons name="calendar-remove-outline" size={48} color={Colors.textLight} />
-          <Text style={styles.emptyTitle}>No {filter === "all" ? "bookings" : filter} bookings</Text>
+          <Text style={styles.emptyTitle}>{filter === "all" ? "No bookings yet" : `No ${filter} bookings`}</Text>
           <Text style={styles.emptySub}>Start your first journey with DIRECT RIDE</Text>
           <TouchableOpacity style={styles.bookBtn} onPress={() => navigation.navigate("BookRide")}>
             <Text style={styles.bookBtnText}>Book a Ride</Text>
@@ -357,7 +352,7 @@ const onViewDetails = (item) => {
               ))}
             </View>
             <Text style={styles.modalLabel}>Comment (optional)</Text>
-            <TextInput style={[styles.modalInput, { height: 80 }]} value={comment} onChangeText={setComment} multiline />
+            <TextInput style={[styles.modalInput, { height: 80 }]} value={comment} onChangeText={setComment} placeholder="How was your trip? (optional)" placeholderTextColor={Colors.textLight} multiline />
             <View style={styles.modalActions}>
               <TouchableOpacity onPress={() => setRatingModal(null)}><Text style={styles.cancel}>Close</Text></TouchableOpacity>
               <TouchableOpacity style={styles.payBtn} onPress={submitRating}><Text style={styles.payText}>Submit</Text></TouchableOpacity>
@@ -365,6 +360,7 @@ const onViewDetails = (item) => {
           </View>
         </View>
       </Modal>
+      <PayRideSheet ride={payRide} visible={!!payRide} onClose={() => { setPayRide(null); load(); }} onPaid={load} />
     </View>
   );
 }
@@ -418,6 +414,7 @@ const styles = StyleSheet.create({
   linkBtnText: { color: "#0369a1", fontWeight: "700", fontSize: 11 },
   payBtn: { backgroundColor: Colors.primary, paddingVertical: 9, paddingHorizontal: 12, borderRadius: 10 },
   payText: { color: "#fff", fontWeight: "700", fontSize: 11 },
+  payError: { color: Colors.danger, fontSize: 11, marginTop: 6 },
   paidBadge: { backgroundColor: "#dcfce7", paddingVertical: 7, paddingHorizontal: 10, borderRadius: 10 },
   paidText: { color: "#166534", fontWeight: "700", fontSize: 11 },
   rateBtn: { backgroundColor: "#fef3c7", paddingVertical: 7, paddingHorizontal: 10, borderRadius: 10 },

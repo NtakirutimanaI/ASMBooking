@@ -47,7 +47,7 @@ export default function Passengers() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><h1 className="text-2xl font-extrabold text-slate-900">Passenger Management</h1><p className="text-sm text-slate-500">{users.length} passengers</p></div>
-        <Input placeholder="Search name, phone, email, ID" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-xs" />
+        <Input icon="search" placeholder="Search name, phone, email, ID" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-xs" />
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -60,13 +60,13 @@ export default function Passengers() {
                   <tr key={String(u._id)} className="border-b border-slate-100">
                     <td className="py-2 font-semibold">{u.name}</td>
                     <td className="py-2 text-slate-600">{u.phone}</td>
-                    <td className="py-2 text-slate-600">{u.email}</td>
+                    <td className="break-all py-2 text-slate-600">{u.email}</td>
                     <td className="py-2">{rides.filter((r) => String(r.passenger?._id || r.passenger) === String(u._id)).length}</td>
                     <td className="py-2">
-                      <div className="flex gap-1">
-                        <Button variant="secondary" className="px-2 py-1" onClick={() => setSelected(u)}>View</Button>
-                        <Button variant="ghost" className="px-2 py-1" onClick={() => changeRole(u, "driver")} disabled={action === "role"}>Make driver</Button>
-                        <Button variant="danger" className="px-2 py-1" onClick={() => remove(u)} disabled={action === "delete"}>Block</Button>
+                      <div className="flex flex-nowrap gap-1">
+                        <Button icon="eye" variant="secondary" size="sm" onClick={() => setSelected(u)}>View</Button>
+                        <Button icon="steering" variant="ghost" size="sm" onClick={() => changeRole(u, "driver")} disabled={action === "role"}>Make driver</Button>
+                        <Button icon="ban" variant="danger" size="sm" onClick={() => remove(u)} disabled={action === "delete"}>Block</Button>
                       </div>
                     </td>
                   </tr>
@@ -92,8 +92,8 @@ export default function Passengers() {
                 </ul>
               </div>
               <div className="flex gap-2">
-                <Button variant="secondary" onClick={() => setSelected(null)}>Close</Button>
-                <Button variant="danger" onClick={() => remove(selected)} disabled={action === "delete"}>Block account</Button>
+                <Button icon="x" variant="secondary" onClick={() => setSelected(null)}>Close</Button>
+                <Button icon="ban" variant="danger" onClick={() => remove(selected)} disabled={action === "delete"}>Block account</Button>
               </div>
             </div>
           ) : <Empty>Select a passenger to view details.</Empty>}

@@ -4,6 +4,7 @@ const Ride = require("../models/Ride");
 const User = require("../models/User");
 const Driver = require("../models/Driver");
 const { state, makeId } = require("../utils/fallbackStore");
+const { storeImage, requestBaseUrl } = require("../utils/uploads");
 const { finalizeRide, reassignOrCancel, enrichFallbackRide, isRideDriver, sanitizeRide, sanitizeRides } = require("../utils/rideOps");
 
 // Drivers never receive the trip code (OTP); sanitizeRide strips it for them.
@@ -198,117 +199,122 @@ exports.startTrip = asyncHandler(async (req, res) => {
   res.json({ success: true, data: out(req, ride) });
 });
 
-const uploadImage = async (file, folder) => {
-  if (!file) return undefined;
-  const cloudinary = require("../config/cloudinary");
-  const dataUri = `data:${file.mimetype};base64,${file.buffer.toString("base64")}`;
-  const uploaded = await cloudinary.uploader.upload(dataUri, {
-    folder: folder || "asmbooking/drivers",
-    resource_type: "image",
-  });
-  return uploaded.secure_url;
+const DOCUMENTS = [
+  { key: "profileImage", label: "profile photo" },
+  { key: "licenseImage", label: "driving licence" },
+  { key: "nationalIdImage", label: "national ID" },
+  { key: "vehicleRegistration", label: "vehicle registration document" },
+  { key: "insurance", label: "vehicle insurance" },
+  { key: "inspectionCertificate", label: "vehicle inspection certificate" },
+];
+const VEHICLE_TYPES = ["bike", "car", "auto", "van"];
+
+// Driver codes look like DR-4K7Q2M and are unique.
+const generateDriverCode = () => `DR-${require("crypto").randomBytes(4).toString("hex").toUpperCase().slice(0, 6)}`;
+const uniqueDriverCode = async () => {
+  for (let i = 0; i < 10; i++) {
+    const code = generateDriverCode();
+    const taken = dbReady()
+      ? await Driver.exists({ driverCode: code }) || await User.exists({ driverCode: code })
+      : state.users.some((u) => u.driverCode === code);
+    if (!taken) return code;
+  }
+  throw new Error("Could not create a driver code. Please try again.");
 };
 
-const generateDriverCode = () => `DRV${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+const parseCategories = (raw, vehicleType) => {
+  let cats = raw;
+  if (typeof cats === "string") {
+    try { cats = JSON.parse(cats); } catch { cats = cats.split(",").map((c) => c.trim()); }
+  }
+  cats = (Array.isArray(cats) ? cats : []).map(String).filter((c) => VEHICLE_TYPES.includes(c));
+  if (!cats.length) cats = [vehicleType];
+  return [...new Set(cats)];
+};
+
+const notifyAdmins = async (title, message) => {
+  const admins = dbReady()
+    ? await User.find({ role: "admin" }).select("_id")
+    : state.users.filter((u) => u.role === "admin");
+  admins.forEach((a) => pushNotification(a._id, title, message, null));
+};
 
 // Driver application for the logged-in account only (passenger or driver).
 // The account is identified by the token, never by an email in the request,
 // so nobody can take over or change the role of another account.
+// Documents arrive as multipart files; the first application needs all of them.
 exports.registerDriver = asyncHandler(async (req, res) => {
-  const {
-    name, phone, driverCode, licenseNumber, nationalId,
-    vehicleType, vehicleModel, vehicleNumber, vehicleColor,
-    serviceCategories, profileImage, licenseImage, nationalIdImage,
-    vehicleRegistration, insurance, inspectionCertificate,
-  } = req.body || {};
+  const body = req.body || {};
+  const clean = (v, max = 60) => String(v || "").trim().slice(0, max);
+  const licenseNumber = clean(body.licenseNumber, 40);
+  const nationalId = clean(body.nationalId, 30);
+  const vehicleType = clean(body.vehicleType, 10).toLowerCase();
+  const vehicleModel = clean(body.vehicleModel);
+  const vehicleNumber = clean(body.vehicleNumber, 20).toUpperCase();
+  const vehicleColor = clean(body.vehicleColor, 30);
+  const name = clean(body.name, 50);
 
-  if (!licenseNumber || !vehicleModel || !vehicleNumber) {
-    res.status(400); throw new Error("License number, vehicle model and vehicle number are required");
+  const missing = [];
+  if (!licenseNumber) missing.push("driving licence number");
+  if (!nationalId) missing.push("national ID number");
+  if (!VEHICLE_TYPES.includes(vehicleType)) missing.push("vehicle category");
+  if (!vehicleModel) missing.push("vehicle make and model");
+  if (!vehicleNumber) missing.push("plate number");
+  if (!vehicleColor) missing.push("vehicle colour");
+  if (missing.length) { res.status(400); throw new Error(`Please provide: ${missing.join(", ")}.`); }
+  const serviceCategories = parseCategories(body.serviceCategories, vehicleType);
+
+  const user = dbReady() ? await User.findById(req.user.id) : state.users.find((u) => String(u._id) === String(req.user.id));
+  if (!user) { res.status(401); throw new Error("Session invalid. Please login again."); }
+  if (user.role === "driver" && (user.isVerified || user.verificationStatus === "approved")) {
+    res.status(409); throw new Error("Your driver account is already approved.");
+  }
+  const existingDriver = dbReady() ? await Driver.findOne({ user: user._id }) : null;
+  const previousDocs = (dbReady() ? existingDriver?.documents?.toObject?.() : user.documents) || {};
+
+  // Every document must be present: newly uploaded now, or kept from an earlier application.
+  const files = req.files || {};
+  const absent = DOCUMENTS.filter((d) => !files[d.key]?.[0] && !previousDocs[d.key]).map((d) => d.label);
+  if (absent.length) { res.status(400); throw new Error(`Please upload: ${absent.join(", ")}.`); }
+
+  const baseUrl = requestBaseUrl(req);
+  const documents = { ...previousDocs };
+  for (const d of DOCUMENTS) {
+    const f = files[d.key]?.[0];
+    if (f) documents[d.key] = await storeImage(f, "drivers", baseUrl, d.label);
   }
 
   if (!dbReady()) {
-    let cats = serviceCategories;
-    if (typeof cats === "string") {
-      try { cats = JSON.parse(cats); } catch { cats = cats.split(",").map((s) => s.trim()).filter(Boolean); }
-    }
-    if (!Array.isArray(cats)) cats = ["car"];
-    const user = state.users.find((u) => String(u._id) === String(req.user.id));
-    if (!user) { res.status(401); throw new Error("Session invalid. Please login again."); }
     if (name) user.name = name;
-    if (phone) user.phone = phone;
     user.role = "driver";
     user.isVerified = false;
-    user.plateNumber = vehicleNumber;
-    user.vehicleModel = vehicleModel;
-    user.vehicleType = vehicleType || "car";
-    user.driverCode = user.driverCode || driverCode || generateDriverCode();
-    user.serviceCategories = cats;
-    user.documents = {
-      ...(user.documents || {}),
-      licenseImage: licenseImage || "",
-      nationalIdImage: nationalIdImage || "",
-      vehicleRegistration: vehicleRegistration || "",
-      insurance: insurance || "",
-      inspectionCertificate: inspectionCertificate || "",
-      profileImage: profileImage || "",
-    };
     user.verificationStatus = "pending";
     user.rejectionReason = undefined;
+    user.driverCode = user.driverCode || await uniqueDriverCode();
+    Object.assign(user, { licenseNumber, nationalId, vehicleType, vehicleModel, vehicleColor, plateNumber: vehicleNumber, serviceCategories, documents });
+    user.profileImage = documents.profileImage || user.profileImage;
+    user.applicationSubmittedAt = new Date().toISOString();
+    await notifyAdmins("New driver application", `${user.name} applied to drive (${vehicleModel}, ${vehicleNumber}). Review the documents in Driver Management.`);
     return res.status(201).json({ success: true, data: { driverId: user._id, driverCode: user.driverCode, verificationStatus: "pending" }, source: "fallback" });
   }
 
-  const files = { profileImage, licenseImage, nationalIdImage, vehicleRegistration, insurance, inspectionCertificate };
-  const uploadKeys = Object.keys(files).filter((k) => files[k] && files[k].buffer);
-  const urls = {};
-  for (const k of uploadKeys) {
-    try { urls[k] = await uploadImage(files[k], "asmbooking/drivers"); } catch (e) { urls[k] = ""; }
-  }
-
-  const user = await User.findById(req.user.id);
-  if (!user) { res.status(401); throw new Error("Session invalid. Please login again."); }
-
   // Save the driver profile first: if it fails validation, the account is left unchanged.
-  let driver = await Driver.findOne({ user: user._id });
-  if (!driver) {
-    driver = await Driver.create({
-      user: user._id,
-      driverCode: driverCode || generateDriverCode(),
-      licenseNumber, nationalId, vehicleType, vehicleModel, vehicleNumber, vehicleColor,
-      serviceCategories: serviceCategories || ["car"],
-      documents: {
-        licenseImage: urls.licenseImage || "",
-        nationalIdImage: urls.nationalIdImage || "",
-        vehicleRegistration: urls.vehicleRegistration || "",
-        insurance: urls.insurance || "",
-        inspectionCertificate: urls.inspectionCertificate || "",
-        profileImage: urls.profileImage || "",
-      },
-      isVerified: false,
-      verificationStatus: "pending",
-    });
-  } else {
-    driver.licenseNumber = licenseNumber; driver.nationalId = nationalId;
-    driver.vehicleType = vehicleType; driver.vehicleModel = vehicleModel;
-    driver.vehicleNumber = vehicleNumber; driver.vehicleColor = vehicleColor;
-    driver.serviceCategories = serviceCategories || driver.serviceCategories || ["car"];
-    if (urls.licenseImage) driver.documents.licenseImage = urls.licenseImage;
-    if (urls.nationalIdImage) driver.documents.nationalIdImage = urls.nationalIdImage;
-    if (urls.vehicleRegistration) driver.documents.vehicleRegistration = urls.vehicleRegistration;
-    if (urls.insurance) driver.documents.insurance = urls.insurance;
-    if (urls.inspectionCertificate) driver.documents.inspectionCertificate = urls.inspectionCertificate;
-    if (urls.profileImage) driver.documents.profileImage = urls.profileImage;
-    driver.isVerified = false;
-    driver.verificationStatus = "pending"; driver.rejectionReason = undefined;
-    await driver.save();
-  }
+  let driver = existingDriver;
+  const fields = { licenseNumber, nationalId, vehicleType, vehicleModel, vehicleNumber, vehicleColor, serviceCategories, documents, isVerified: false, verificationStatus: "pending", rejectionReason: undefined };
+  if (!driver) driver = await Driver.create({ user: user._id, driverCode: user.driverCode || await uniqueDriverCode(), ...fields });
+  else { Object.assign(driver, fields); await driver.save(); }
 
   if (name) user.name = name;
-  if (phone) user.phone = phone;
   user.role = "driver";
-  if (urls.profileImage) user.profileImage = urls.profileImage;
+  user.driverCode = driver.driverCode;
+  user.plateNumber = vehicleNumber;
+  user.vehicleModel = vehicleModel;
+  if (documents.profileImage) user.profileImage = documents.profileImage;
   user.verificationStatus = "pending";
   user.isVerified = false;
+  user.rejectionReason = undefined;
   await user.save();
+  await notifyAdmins("New driver application", `${user.name} applied to drive (${vehicleModel}, ${vehicleNumber}). Review the documents in Driver Management.`);
 
   return res.status(201).json({ success: true, data: { driverId: driver._id, driverCode: driver.driverCode, verificationStatus: driver.verificationStatus } });
 });
@@ -316,7 +322,7 @@ exports.registerDriver = asyncHandler(async (req, res) => {
 exports.getVerificationStatus = asyncHandler(async (req, res) => {
   if (!dbReady()) {
     const u = state.users.find((x) => String(x._id) === String(req.user.id) && x.role === "driver");
-    if (!u) return res.json({ success: true, data: { verificationStatus: "pending", driverCode: "", rejectionReason: "" } });
+    if (!u) return res.json({ success: true, data: { verificationStatus: "not_applied", driverCode: "", rejectionReason: "" } });
     return res.json({ success: true, data: {
       verificationStatus: u.verificationStatus || "pending",
       rejectionReason: u.rejectionReason || "",
@@ -324,10 +330,11 @@ exports.getVerificationStatus = asyncHandler(async (req, res) => {
       driverCode: u.driverCode || "",
       vehicle: { model: u.vehicleModel || "", number: u.plateNumber || "", type: u.vehicleType || "" },
       documents: u.documents || {},
+      submittedAt: u.applicationSubmittedAt || null,
     }});
   }
   const driver = await Driver.findOne({ user: req.user.id });
-  if (!driver) return res.json({ success: true, data: { verificationStatus: "pending", driverCode: "", rejectionReason: "" } });
+  if (!driver) return res.json({ success: true, data: { verificationStatus: "not_applied", driverCode: "", rejectionReason: "" } });
   res.json({ success: true, data: {
     verificationStatus: driver.verificationStatus,
     rejectionReason: driver.rejectionReason || "",
@@ -335,6 +342,7 @@ exports.getVerificationStatus = asyncHandler(async (req, res) => {
     driverCode: driver.driverCode,
     vehicle: { model: driver.vehicleModel, number: driver.vehicleNumber, type: driver.vehicleType },
     documents: driver.documents,
+    submittedAt: driver.updatedAt,
   }});
 });
 

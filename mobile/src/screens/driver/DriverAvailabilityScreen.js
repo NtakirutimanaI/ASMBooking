@@ -2,8 +2,8 @@
 import {
   View, Text, TouchableOpacity, Switch, StyleSheet, Alert, TextInput,
   ActivityIndicator, ScrollView, SafeAreaView, StatusBar,
-} from "react-native";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+} from "../../ui/native";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { getDriverAvailability, toggleAvailability, getVerificationStatus } from "../../services/api";
 

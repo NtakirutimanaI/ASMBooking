@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { getSettings, updateSettings } from "../api";
 import { Card, Button, Input, Loading } from "../components/ui";
 
@@ -43,13 +44,18 @@ export default function Pricing() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><h1 className="text-2xl font-extrabold text-slate-900">Pricing & Commission</h1><p className="text-sm text-slate-500">Configure per vehicle category and service area</p></div>
-        <Button onClick={save} disabled={saving}>{saving ? "Saving…" : "Save pricing"}</Button>
+        <Button icon="save" onClick={save} disabled={saving}>{saving ? "Saving…" : "Save pricing"}</Button>
+      </div>
+
+      <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+        Passenger fares are now set for each vehicle category (photo, seats, base fare, per km, per minute and minimum) in{" "}
+        <Link to="/vehicle-categories" className="font-semibold underline">Vehicle Categories</Link>. The car / van / bike values below were used to create the first categories and are kept for reference.
       </div>
 
       <Card>
         <h2 className="mb-3 text-base font-extrabold">Global</h2>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Input label="Commission rate (0.2 = 20%)" type="number" step="0.01" value={data.commissionRate} onChange={(e) => setData({ ...data, commissionRate: Number(e.target.value) })} />
+          <Input label="Commission rate (0.2 = 20%)" type="number" step="0.01" value={data.commissionRate} placeholder="e.g. 0.2" onChange={(e) => setData({ ...data, commissionRate: Number(e.target.value) })} />
         </div>
       </Card>
 
@@ -57,12 +63,12 @@ export default function Pricing() {
         <Card key={c.category}>
           <h2 className="mb-3 text-base font-extrabold capitalize">{c.category}</h2>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Input label="Base fare" type="number" value={c.baseFare} onChange={(e) => setCat(idx, "baseFare", e.target.value)} />
-            <Input label="Price per km" type="number" value={c.pricePerKm} onChange={(e) => setCat(idx, "pricePerKm", e.target.value)} />
-            <Input label="Price per minute" type="number" value={c.pricePerMinute} onChange={(e) => setCat(idx, "pricePerMinute", e.target.value)} />
-            <Input label="Minimum fare" type="number" value={c.minimumFare} onChange={(e) => setCat(idx, "minimumFare", e.target.value)} />
-            <Input label="Waiting fee / min" type="number" value={c.waitingFeePerMinute} onChange={(e) => setCat(idx, "waitingFeePerMinute", e.target.value)} />
-            <Input label="Airport surcharge" type="number" value={c.airportSurcharge} onChange={(e) => setCat(idx, "airportSurcharge", e.target.value)} />
+            <Input label="Base fare" type="number" value={c.baseFare} placeholder="e.g. 1000" onChange={(e) => setCat(idx, "baseFare", e.target.value)} />
+            <Input label="Price per km" type="number" value={c.pricePerKm} placeholder="e.g. 500" onChange={(e) => setCat(idx, "pricePerKm", e.target.value)} />
+            <Input label="Price per minute" type="number" value={c.pricePerMinute} placeholder="e.g. 50" onChange={(e) => setCat(idx, "pricePerMinute", e.target.value)} />
+            <Input label="Minimum fare" type="number" value={c.minimumFare} placeholder="e.g. 1500" onChange={(e) => setCat(idx, "minimumFare", e.target.value)} />
+            <Input label="Waiting fee / min" type="number" value={c.waitingFeePerMinute} placeholder="e.g. 30" onChange={(e) => setCat(idx, "waitingFeePerMinute", e.target.value)} />
+            <Input label="Airport surcharge" type="number" value={c.airportSurcharge} placeholder="e.g. 2000" onChange={(e) => setCat(idx, "airportSurcharge", e.target.value)} />
           </div>
         </Card>
       ))}

@@ -1,8 +1,10 @@
-﻿import { Platform } from "react-native";
+import { Platform } from "../ui/native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 const KEY = "asmbooking_token";
-const memory = { value: null };
+// sessionOnly: the user unticked "Remember me", so the token lives in memory only
+// and is gone when the app is closed.
+const memory = { value: null, sessionOnly: false };
 
 const canUseWebStorage = () => {
   try {
@@ -13,6 +15,7 @@ const canUseWebStorage = () => {
 };
 
 export const getToken = async () => {
+  if (memory.sessionOnly) return memory.value;
   try {
     if (Platform.OS === "web") {
       return canUseWebStorage() ? globalThis.localStorage.getItem(KEY) : memory.value;
@@ -23,8 +26,13 @@ export const getToken = async () => {
   }
 };
 
-export const setToken = async (token) => {
+export const setToken = async (token, { persist = true } = {}) => {
   memory.value = token;
+  memory.sessionOnly = !persist;
+  if (!persist) {
+    await removeStored();
+    return;
+  }
   try {
     if (Platform.OS === "web") {
       if (canUseWebStorage()) globalThis.localStorage.setItem(KEY, token);
@@ -38,6 +46,11 @@ export const setToken = async (token) => {
 
 export const clearToken = async () => {
   memory.value = null;
+  memory.sessionOnly = false;
+  await removeStored();
+};
+
+const removeStored = async () => {
   try {
     if (Platform.OS === "web") {
       if (canUseWebStorage()) globalThis.localStorage.removeItem(KEY);

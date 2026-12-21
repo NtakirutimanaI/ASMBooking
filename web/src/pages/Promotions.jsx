@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { getPromotions, createPromotion } from "../api";
-import { Card, Button, Input, Select, Empty, Loading } from "../components/ui";
+import { Card, Badge, Button, Input, Select, Empty, Loading } from "../components/ui";
 
 export default function Promotions() {
   const [promos, setPromos] = useState([]);
@@ -39,12 +39,12 @@ export default function Promotions() {
           <Select label="Type" value={form.discountType} onChange={(e) => setForm({ ...form, discountType: e.target.value })}>
             <option value="percent">Percent</option><option value="amount">Amount</option>
           </Select>
-          <Input label="Discount value" type="number" value={form.discountValue} onChange={(e) => setForm({ ...form, discountValue: e.target.value })} />
+          <Input label="Discount value" type="number" value={form.discountValue} placeholder="e.g. 20" onChange={(e) => setForm({ ...form, discountValue: e.target.value })} />
           <Input label="Expires at" type="datetime-local" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} />
-          <Input label="Max uses" type="number" value={form.maxUses} onChange={(e) => setForm({ ...form, maxUses: e.target.value })} />
-          <Input label="Campaign" value={form.campaign} onChange={(e) => setForm({ ...form, campaign: e.target.value })} />
+          <Input label="Max uses" type="number" value={form.maxUses} placeholder="e.g. 100 (blank = unlimited)" onChange={(e) => setForm({ ...form, maxUses: e.target.value })} />
+          <Input label="Campaign" value={form.campaign} placeholder="e.g. Welcome campaign" onChange={(e) => setForm({ ...form, campaign: e.target.value })} />
         </div>
-        <Button className="mt-3" onClick={create}>Create promotion</Button>
+        <Button icon="plus" className="mt-3" onClick={create}>Create promotion</Button>
       </Card>
 
       <Card>

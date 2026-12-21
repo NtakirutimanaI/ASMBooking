@@ -15,6 +15,9 @@ import Support from "./pages/Support";
 import Notifications from "./pages/Notifications";
 import Settings from "./pages/Settings";
 import Reports from "./pages/Reports";
+import Policies from "./pages/Policies";
+import Billing from "./pages/Billing";
+import VehicleCategories from "./pages/VehicleCategories";
 
 function RequireAuth({ children }) {
   const { user, loading } = useAuth();
@@ -42,6 +45,9 @@ export default function App() {
           <Route path="/notifications" element={<RequireAuth><Notifications /></RequireAuth>} />
           <Route path="/settings" element={<RequireAuth><Settings /></RequireAuth>} />
           <Route path="/reports" element={<RequireAuth><Reports /></RequireAuth>} />
+          <Route path="/policies" element={<RequireAuth><Policies /></RequireAuth>} />
+          <Route path="/billing" element={<RequireAuth><Billing /></RequireAuth>} />
+          <Route path="/vehicle-categories" element={<RequireAuth><VehicleCategories /></RequireAuth>} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
       </BrowserRouter>

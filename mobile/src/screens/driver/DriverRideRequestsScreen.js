@@ -2,11 +2,12 @@ import React, { useEffect, useState, useCallback } from "react";
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, TextInput, Alert,
   ActivityIndicator, RefreshControl, SafeAreaView, StatusBar,
-} from "react-native";
+} from "../../ui/native";
 import { useFocusEffect } from "@react-navigation/native";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { getDriverRides, acceptRide, rejectRide } from "../../services/api";
+import { methodLabel } from "../../constants/payments";
 
 const NAVY = "#101C32";
 const GREEN = "#16A34A";
@@ -126,6 +127,12 @@ export function DriverRideRequestsScreen({ navigation }) {
           </View>
           <Text style={styles.fare}>{formatMoney(ride.fare)}</Text>
         </View>
+        {ride.categorySnapshot?.name ? (
+          <View style={styles.categoryLine}>
+            <MaterialCommunityIcons name="car-info" size={15} color={GREEN} />
+            <Text style={styles.categoryLineText}>{ride.categorySnapshot.name}{ride.passengers ? ` · ${ride.passengers} passenger${ride.passengers === 1 ? "" : "s"}` : ""}{ride.assignedPlateNumber ? ` · ${ride.assignedPlateNumber}` : ""}</Text>
+          </View>
+        ) : null}
 
         <View style={styles.routeRow}>
           <MaterialCommunityIcons name="map-marker-radius" size={18} color={GREEN} />
@@ -154,7 +161,7 @@ export function DriverRideRequestsScreen({ navigation }) {
           </View>
           <View style={styles.metaItem}>
             <Text style={styles.metaLabel}>Payment</Text>
-            <Text style={styles.metaVal}>{ride.paymentMethod || "cash"}</Text>
+            <Text style={styles.metaVal}>{methodLabel(ride.paymentMethod || "cash")}</Text>
           </View>
         </View>
 
@@ -347,6 +354,8 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
   },
 
+  categoryLine: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 },
+  categoryLineText: { fontSize: 12, fontWeight: "700", color: "#334155", flexShrink: 1 },
   fare: {
     fontSize: 16,
     fontWeight: "900",

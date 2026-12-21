@@ -9,15 +9,17 @@ const dbReady = () => mongoose.connection.readyState === 1;
 // Loads the current account for a verified token. The role always comes from
 // the stored account, never from the token, so role changes and deletions
 // take effect immediately.
+// Deactivated and deleted accounts are treated as signed out.
+const isApproved = (u) => u.isVerified === true || u.verificationStatus === "approved";
+const toAccount = (u) => {
+  if (!u || (u.accountStatus && u.accountStatus !== "active")) return null;
+  return { id: String(u._id), role: u.role, name: u.name || "", approvedDriver: u.role === "driver" && isApproved(u) };
+};
 const loadAccount = async (id) => {
   if (!id) return null;
-  if (!dbReady()) {
-    const u = state.users.find((x) => String(x._id) === String(id));
-    return u ? { id: String(u._id), role: u.role, name: u.name || "" } : null;
-  }
+  if (!dbReady()) return toAccount(state.users.find((x) => String(x._id) === String(id)));
   if (!mongoose.isValidObjectId(id)) return null;
-  const u = await User.findById(id).select("role name");
-  return u ? { id: String(u._id), role: u.role, name: u.name || "" } : null;
+  return toAccount(await User.findById(id).select("role name accountStatus isVerified verificationStatus"));
 };
 
 const verifyToken = (token) => jwt.verify(token, process.env.JWT_SECRET, { algorithms: ["HS256"] });
@@ -52,4 +54,13 @@ const authorize = (...roles) => (req, res, next) => {
   next();
 };
 
-module.exports = { protect, authorize, verifyToken, loadAccount };
+// Drivers can only go online and handle rides after an administrator approved them.
+const requireApprovedDriver = (req, res, next) => {
+  if (req.user?.role === "driver" && !req.user.approvedDriver) {
+    res.status(403);
+    throw new Error("Your driver application is still waiting for approval.");
+  }
+  next();
+};
+
+module.exports = { protect, authorize, verifyToken, loadAccount, requireApprovedDriver };

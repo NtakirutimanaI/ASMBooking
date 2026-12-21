@@ -39,7 +39,7 @@ export default function Settings() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><h1 className="text-2xl font-extrabold text-slate-900">Settings & Security</h1><p className="text-sm text-slate-500">Admin accounts, security policies, audit logs</p></div>
-        <Button onClick={saveSecurity}>Save security settings</Button>
+        <Button icon="save" onClick={saveSecurity}>Save security settings</Button>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -52,13 +52,13 @@ export default function Settings() {
                 {users.filter((u) => u.role === "admin").map((u) => (
                   <tr key={String(u._id)} className="border-b border-slate-100">
                     <td className="py-2">{u.name}</td>
-                    <td className="py-2 text-slate-600">{u.email}</td>
+                    <td className="break-all py-2 text-slate-600">{u.email}</td>
                     <td className="py-2"><Badge tone="purple">{u.role}</Badge></td>
                     <td className="py-2">
-                      <div className="flex gap-1">
-                        <Button variant="secondary" className="px-2 py-1" onClick={() => changeRole(u._id, "admin")}>Admin</Button>
-                        <Button variant="secondary" className="px-2 py-1" onClick={() => changeRole(u._id, "driver")}>Driver</Button>
-                        <Button variant="danger" className="px-2 py-1" onClick={() => remove(u._id)}>Delete</Button>
+                      <div className="flex flex-nowrap gap-1">
+                        <Button icon="shield" variant="secondary" size="sm" onClick={() => changeRole(u._id, "admin")}>Admin</Button>
+                        <Button icon="steering" variant="secondary" size="sm" onClick={() => changeRole(u._id, "driver")}>Driver</Button>
+                        <Button icon="trash" variant="danger" size="sm" onClick={() => remove(u._id)}>Delete</Button>
                       </div>
                     </td>
                   </tr>

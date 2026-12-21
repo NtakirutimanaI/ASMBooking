@@ -1,7 +1,7 @@
 import React from "react";
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Image } from "react-native";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Image } from "../ui/native";
+import MaterialCommunityIcons from "../ui/icons";
+import { SafeAreaView } from "../ui/safeArea";
 import { Colors, spacing, radius } from "../theme/colors";
 import { useAuth } from "../context/AuthContext";
 
@@ -12,14 +12,21 @@ const items = [
   { key: "Notifications", label: "Notifications", screen: "Notifications", icon: "bell-outline" },
   { key: "Promotions", label: "Promotions", screen: "Promotions", icon: "gift-outline" },
   { key: "Profile", label: "Profile", screen: "ClientProfile", icon: "account-outline" },
+  { key: "Bills", label: "Bills & receipts", screen: "MyBills", icon: "receipt-text-outline", root: true },
+  { key: "Policies", label: "Privacy & terms", screen: "Policies", icon: "file-document-outline", root: true },
 ];
 
 export function ClientDrawerContent({ navigation, state }) {
   const { user, logout } = useAuth();
-  const active = state.routeNames[state.index];
+  // The passenger pages are tabs inside the sidebar's single "ClientHome" screen,
+  // so links go to that tab and the highlight follows the visible tab.
+  const panel = state.routes[state.index];
+  const tabs = panel?.state;
+  const active = tabs?.routes?.[tabs.index ?? 0]?.name || "ClientHome";
 
-  const open = (screen) => {
-    navigation.navigate(screen);
+  const open = (screen, root) => {
+    if (root) navigation.navigate(screen); // a full-page screen on the main stack
+    else navigation.navigate("ClientHome", { screen });
     navigation.closeDrawer();
   };
 
@@ -42,7 +49,7 @@ export function ClientDrawerContent({ navigation, state }) {
             <TouchableOpacity
               key={item.key}
               style={[styles.item, activeItem && styles.activeItem]}
-              onPress={() => open(item.screen)}
+              onPress={() => open(item.screen, item.root)}
               accessibilityRole="button"
             >
               <MaterialCommunityIcons name={item.icon} size={21} color={activeItem ? Colors.primary : Colors.textSecondary} />

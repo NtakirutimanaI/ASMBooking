@@ -1,8 +1,8 @@
 import React, { useState } from "react";
-import { View, Text, Image, TouchableOpacity, StyleSheet } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import { View, Text, Image, TouchableOpacity, StyleSheet } from "../../ui/native";
+import { SafeAreaView } from "../../ui/safeArea";
+import { StatusBar } from "../../ui/statusBar";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
 
 const slides = [

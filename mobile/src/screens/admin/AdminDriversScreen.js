@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, RefreshControl, ActivityIndicator, TextInput, Alert, ScrollView } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import { View, Text, FlatList, TouchableOpacity, StyleSheet, RefreshControl, ActivityIndicator, TextInput, Alert, ScrollView } from "../../ui/native";
+import { SafeAreaView } from "../../ui/safeArea";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
-import { AdminMenuButton } from "../../components/AdminMenuButton";
 import { getAdminDrivers, approveDriver, rejectDriver, updateAdminUser } from "../../services/api";
 
 export function AdminDriversScreen() {
@@ -97,12 +96,10 @@ export function AdminDriversScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={["top"]}>
+    <SafeAreaView style={styles.container} edges={[]}>
       <View style={styles.header}>
         <View style={styles.headerRow}>
-          <AdminMenuButton />
           <View style={styles.headerText}>
-            <Text style={styles.title}>Drivers & Vehicles</Text>
             <Text style={styles.subtitle}>Registered drivers and vehicle assignments</Text>
           </View>
         </View>
@@ -197,7 +194,7 @@ export function AdminDriversScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
-  header: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.sm, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  header: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
   headerRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   headerText: { flex: 1 },
   title: { fontSize: 24, fontWeight: "800", color: Colors.textPrimary },

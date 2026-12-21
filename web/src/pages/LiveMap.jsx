@@ -38,8 +38,8 @@ export default function LiveMap() {
           <p className="text-sm text-slate-500">Online drivers: {online.length} · Active trips: {activeRides.length}</p>
         </div>
         <div className="flex gap-2">
-          <Badge tone="green">🟢 {online.length} online</Badge>
-          <Badge tone="slate">⚪ {drivers.length - online.length} offline</Badge>
+          <Badge tone="green" dot>{online.length} online</Badge>
+          <Badge tone="slate" dot>{drivers.length - online.length} offline</Badge>
         </div>
       </div>
 
@@ -55,6 +55,7 @@ export default function LiveMap() {
                     <div className="p-1">
                       <p className="text-sm font-bold">{d.name}</p>
                       <p className="text-xs text-slate-500">{d.plateNumber} · {d.vehicleModel}</p>
+                    {d.categories?.length ? <p className="text-[11px] font-semibold text-[#00566C]">{d.categories.join(" · ")}</p> : null}
                       <Badge tone={d.isOnline ? "green" : "slate"}>{d.isOnline ? "Online" : "Offline"}</Badge>
                       <p className="mt-1 text-xs">{d.isVerified ? "Verified" : "Pending verification"}</p>
                     </div>
@@ -100,6 +101,7 @@ export default function LiveMap() {
                   <div>
                     <p className="text-sm font-semibold">{d.name}</p>
                     <p className="text-xs text-slate-500">{d.plateNumber} · {d.vehicleModel}</p>
+                    {d.categories?.length ? <p className="text-[11px] font-semibold text-[#00566C]">{d.categories.join(" · ")}</p> : null}
                   </div>
                   <Badge tone={d.isOnline ? "green" : d.isVerified ? "slate" : "amber"}>
                     {d.isOnline ? "Online" : d.isVerified ? "Offline" : "Pending"}

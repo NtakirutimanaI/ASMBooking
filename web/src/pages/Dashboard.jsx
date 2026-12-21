@@ -28,20 +28,20 @@ export default function Dashboard() {
 
   const d = data;
   const stats = [
-    { label: "Passengers", value: d.totalPassengers ?? 0, icon: "🧑‍🤝‍🧑", tone: "primary" },
-    { label: "Drivers", value: d.totalDrivers ?? 0, icon: "🛠️", tone: "blue", hint: `${d.verifiedDrivers ?? 0} verified` },
-    { label: "Pending applications", value: d.pendingApplications ?? 0, icon: "⏳", tone: "amber" },
-    { label: "Active drivers", value: d.activeDrivers ?? d.onlineDrivers ?? 0, icon: "🟢", tone: "green" },
-    { label: "Total bookings", value: d.totalBookings ?? d.totalRides ?? 0, icon: "🚗", tone: "primary" },
-    { label: "Active rides", value: d.activeRides ?? 0, icon: "🚦", tone: "amber" },
-    { label: "Completed rides", value: d.completedRides ?? 0, icon: "✅", tone: "green" },
-    { label: "Cancelled rides", value: d.cancelledRides ?? 0, icon: "❌", tone: "red" },
-    { label: "Platform revenue", value: `${(d.totalRevenue ?? 0).toLocaleString()} RWF`, icon: "💰", tone: "green" },
-    { label: "Driver earnings", value: `${(d.driverEarnings ?? 0).toLocaleString()} RWF`, icon: "💵", tone: "blue" },
-    { label: "Platform commissions", value: `${(d.platformCommissions ?? 0).toLocaleString()} RWF`, icon: "🤝", tone: "amber" },
-    { label: "Pending withdrawals", value: `${(d.pendingWithdrawals ?? 0).toLocaleString()} RWF`, icon: "🏦", tone: "red" },
-    { label: "Complaints", value: d.complaints ?? 0, icon: "⚠️", tone: "red" },
-    { label: "Online / offline drivers", value: `${d.onlineDrivers ?? 0} / ${d.offlineDrivers ?? 0}`, icon: "📡", tone: "primary" },
+    { label: "Passengers", value: d.totalPassengers ?? 0, icon: "users", tone: "primary" },
+    { label: "Drivers", value: d.totalDrivers ?? 0, icon: "steering", tone: "blue", hint: `${d.verifiedDrivers ?? 0} verified` },
+    { label: "Pending applications", value: d.pendingApplications ?? 0, icon: "clock", tone: "amber" },
+    { label: "Active drivers", value: d.activeDrivers ?? d.onlineDrivers ?? 0, icon: "car", tone: "green" },
+    { label: "Total bookings", value: d.totalBookings ?? d.totalRides ?? 0, icon: "route", tone: "primary" },
+    { label: "Active rides", value: d.activeRides ?? 0, icon: "activity", tone: "amber" },
+    { label: "Completed rides", value: d.completedRides ?? 0, icon: "checkCircle", tone: "green" },
+    { label: "Cancelled rides", value: d.cancelledRides ?? 0, icon: "xCircle", tone: "red" },
+    { label: "Platform revenue", value: `${(d.totalRevenue ?? 0).toLocaleString()} RWF`, icon: "coins", tone: "green" },
+    { label: "Driver earnings", value: `${(d.driverEarnings ?? 0).toLocaleString()} RWF`, icon: "banknote", tone: "blue" },
+    { label: "Platform commissions", value: `${(d.platformCommissions ?? 0).toLocaleString()} RWF`, icon: "percent", tone: "amber" },
+    { label: "Pending withdrawals", value: `${(d.pendingWithdrawals ?? 0).toLocaleString()} RWF`, icon: "landmark", tone: "red" },
+    { label: "Complaints", value: d.complaints ?? 0, icon: "alert", tone: "red" },
+    { label: "Online / offline drivers", value: `${d.onlineDrivers ?? 0} / ${d.offlineDrivers ?? 0}`, icon: "signal", tone: "primary" },
   ];
 
   return (
@@ -51,7 +51,7 @@ export default function Dashboard() {
           <h1 className="text-2xl font-extrabold text-slate-900">Dashboard</h1>
           <p className="text-sm text-slate-500">Real-time overview · last refreshed automatically</p>
         </div>
-        <Badge tone="green">● Live</Badge>
+        <Badge tone="green" dot>Live</Badge>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -94,9 +94,9 @@ export default function Dashboard() {
       <Card>
         <h2 className="mb-2 text-base font-extrabold">Financial summary</h2>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="rounded-lg bg-emerald-50 p-3"><p className="text-xs text-emerald-700">Total revenue</p><p className="text-lg font-extrabold text-emerald-900">${(d.totalRevenue ?? 0).toLocaleString()} RWF</p></div>
-          <div className="rounded-lg bg-sky-50 p-3"><p className="text-xs text-sky-700">Driver earnings</p><p className="text-lg font-extrabold text-sky-900">${(d.driverEarnings ?? 0).toLocaleString()} RWF</p></div>
-          <div className="rounded-lg bg-amber-50 p-3"><p className="text-xs text-amber-700">Commissions</p><p className="text-lg font-extrabold text-amber-900">${(d.platformCommissions ?? 0).toLocaleString()} RWF</p></div>
+          <div className="rounded-lg bg-emerald-50 p-3"><p className="text-xs text-emerald-700">Total revenue</p><p className="text-lg font-extrabold text-emerald-900">{(d.totalRevenue ?? 0).toLocaleString()} RWF</p></div>
+          <div className="rounded-lg bg-sky-50 p-3"><p className="text-xs text-sky-700">Driver earnings</p><p className="text-lg font-extrabold text-sky-900">{(d.driverEarnings ?? 0).toLocaleString()} RWF</p></div>
+          <div className="rounded-lg bg-amber-50 p-3"><p className="text-xs text-amber-700">Commissions</p><p className="text-lg font-extrabold text-amber-900">{(d.platformCommissions ?? 0).toLocaleString()} RWF</p></div>
         </div>
       </Card>
     </div>

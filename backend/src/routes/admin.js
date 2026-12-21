@@ -82,4 +82,20 @@ router.put("/complaints/:id", updateComplaint);
 router.post("/notifications", sendNotification);
 router.get("/audit-logs", getAuditLogs);
 
+// Policies (privacy, terms, rules)
+const policies = require("../controllers/policyController");
+router.get("/policies", policies.adminList);
+router.post("/policies", policies.adminCreate);
+router.put("/policies/:id", policies.adminUpdate);
+router.post("/policies/:id/publish", policies.adminPublish);
+router.post("/policies/:id/duplicate", policies.adminDuplicate);
+router.delete("/policies/:id", policies.adminDeleteDraft);
+router.get("/policies/:id/acceptances", policies.adminAcceptances);
+
+// Admin action log (who changed what)
+const { listAudit } = require("../utils/audit");
+router.get("/audit", require("express-async-handler")(async (req, res) => {
+  res.json({ success: true, data: await listAudit({ limit: req.query.limit, targetType: req.query.targetType, action: req.query.action }) });
+}));
+
 module.exports = router;

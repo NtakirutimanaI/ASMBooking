@@ -1,5 +1,5 @@
 import React from "react";
-import { TouchableOpacity, Text, ActivityIndicator, StyleSheet } from "react-native";
+import { TouchableOpacity, Text, ActivityIndicator, StyleSheet } from "../ui/native";
 import { Colors } from "../theme/colors";
 
 export function AppButton({ title, onPress, loading = false, outline = false, style }) {

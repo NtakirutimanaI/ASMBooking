@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   View, Text, StyleSheet, TouchableOpacity, FlatList, TextInput,
   ActivityIndicator, KeyboardAvoidingView, Platform, SafeAreaView, StatusBar,
-} from "react-native";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+} from "../../ui/native";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing } from "../../theme/colors";
 import { getRideChatMessages, sendRideChatMessage } from "../../services/api";
 

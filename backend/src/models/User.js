@@ -1,4 +1,4 @@
-﻿const mongoose = require("mongoose");
+const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
 const validator = require("validator");
 
@@ -24,10 +24,12 @@ const userSchema = new mongoose.Schema(
     },
     phone: {
       type: String,
-      required: [true, "Phone number is required"],
+      // Google accounts add their phone number after signing in.
+      required: [function () { return this.authProvider !== "google"; }, "Phone number is required"],
       trim: true,
       validate: {
         validator: function (v) {
+          if (!v && this.authProvider === "google") return true;
           return /^\+?[\d\s\-\(\)]{7,20}$/.test(v);
         },
         message: "Please provide a valid phone number",
@@ -35,7 +37,7 @@ const userSchema = new mongoose.Schema(
     },
     password: {
       type: String,
-      required: [true, "Password is required"],
+      required: [function () { return this.authProvider !== "google"; }, "Password is required"],
       minlength: [6, "Password must be at least 6 characters"],
       select: false,
     },
@@ -45,6 +47,21 @@ const userSchema = new mongoose.Schema(
       default: "passenger",
     },
     profileImage: { type: String },
+    phoneVerified: { type: Boolean, default: false },
+    authProvider: { type: String, enum: ["password", "google"], default: "password" },
+    googleId: { type: String, index: true, sparse: true },
+    language: { type: String, enum: ["en", "rw", "fr"], default: "en" },
+    notificationPrefs: {
+      rideUpdates: { type: Boolean, default: true },
+      promotions: { type: Boolean, default: true },
+      sms: { type: Boolean, default: true },
+      email: { type: Boolean, default: true },
+    },
+    accountStatus: { type: String, enum: ["active", "deactivated", "deleted"], default: "active" },
+    // In-app wallet (RWF). Changed only through the wallet helpers, which keep a transaction log.
+    walletBalance: { type: Number, default: 0, min: 0 },
+    deactivatedAt: { type: Date },
+    deletedAt: { type: Date },
     plateNumber: { type: String, trim: true, maxlength: 30 },
     vehicleModel: { type: String, trim: true, maxlength: 60 },
     driverCode: { type: String, trim: true, uppercase: true, unique: true, sparse: true },

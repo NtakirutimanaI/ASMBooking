@@ -1,6 +1,6 @@
 import React from "react";
-import { View, Text, Image, ActivityIndicator, StyleSheet } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { View, Text, Image, ActivityIndicator, StyleSheet } from "../ui/native";
+import { SafeAreaView } from "../ui/safeArea";
 import { Colors, spacing, radius } from "../theme/colors";
 
 export function SplashScreen({ loading = true }) {

@@ -4,6 +4,12 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const { baseTestEnv, makeClient } = require("./helpers");
 const { registerSecurityTests } = require("./securityCases");
+const { registerAccountTests } = require("./accountCases");
+const { registerPaymentTests } = require("./paymentCases");
+const { registerAdminTests } = require("./adminCases");
+const { registerPolicyTests } = require("./policyCases");
+const { registerDocumentTests } = require("./documentCases");
+const { registerVehicleCategoryTests } = require("./vehicleCategoryCases");
 
 const { creds } = baseTestEnv();
 Object.assign(process.env, {
@@ -43,6 +49,12 @@ test("offline store: no plaintext passwords are kept, legacy accounts still log 
 });
 
 registerSecurityTests(ctx);
+registerAccountTests(ctx);
+registerPaymentTests(ctx);
+registerAdminTests(ctx);
+registerPolicyTests(ctx);
+registerDocumentTests(ctx);
+registerVehicleCategoryTests(ctx);
 
 test("offline store: new registrations are written hashed", async () => {
   const onDisk = JSON.parse(fs.readFileSync(process.env.FALLBACK_STATE_FILE, "utf8"));

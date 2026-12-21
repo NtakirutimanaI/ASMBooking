@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { getComplaints, updateComplaint } from "../api";
-import { Card, Badge, Button, Textarea, Empty, Loading } from "../components/ui";
+import { Card, Badge, Button, Select, Textarea, Empty, Loading } from "../components/ui";
 
 export default function Support() {
   const [items, setItems] = useState([]);
@@ -45,7 +45,7 @@ export default function Support() {
                     <td className="py-2">{c.against}</td>
                     <td className="py-2 max-w-xs truncate">{c.description}</td>
                     <td className="py-2"><Badge tone={c.status === "resolved" ? "green" : c.escalated ? "red" : "amber"}>{c.status}</Badge></td>
-                    <td className="py-2"><Button variant="secondary" className="px-2 py-1" onClick={() => { setSelected(c); setStatus(c.status); setResolution(c.resolution || ""); }}>Handle</Button></td>
+                    <td className="py-2"><Button icon="arrowRight" variant="secondary" size="sm" onClick={() => { setSelected(c); setStatus(c.status); setResolution(c.resolution || ""); }}>Handle</Button></td>
                   </tr>
                 ))}
                 {open.length === 0 ? <tr><td colSpan={5} className="py-6"><Empty>No open complaints.</Empty></td></tr> : null}
@@ -66,8 +66,8 @@ export default function Support() {
               </Select>
               <Textarea label="Resolution" value={resolution} onChange={(e) => setResolution(e.target.value)} placeholder="Resolution notes" rows={3} />
               <div className="flex gap-2">
-                <Button variant="secondary" onClick={() => setSelected(null)}>Close</Button>
-                <Button onClick={save}>Save</Button>
+                <Button icon="x" variant="secondary" onClick={() => setSelected(null)}>Close</Button>
+                <Button icon="save" onClick={save}>Save</Button>
               </div>
             </div>
           ) : <Empty>Select a complaint.</Empty>}

@@ -2,9 +2,9 @@ import React, { useCallback, useState } from "react";
 import {
   View, Text, FlatList, StyleSheet, ActivityIndicator, SafeAreaView, StatusBar,
   RefreshControl,
-} from "react-native";
+} from "../../ui/native";
 import { useFocusEffect } from "@react-navigation/native";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { getDriverRides, getMyEarnings } from "../../services/api";
 
@@ -64,7 +64,7 @@ export function DriverPerformanceScreen() {
     completed.reduce((sum, ride) => sum + Number(ride.fare || 0), 0)
   );
 
-  const statCard = ({ icon, iconColor, value, label }) => (
+  const StatCard = ({ icon, iconColor, value, label }) => (
     <View style={styles.statCard}>
       <MaterialCommunityIcons name={icon} size={22} color={iconColor} />
       <Text style={styles.statValue}>{value}</Text>
@@ -91,10 +91,10 @@ export function DriverPerformanceScreen() {
           <>
             {loading ? <ActivityIndicator color={Colors.primary} style={styles.loader} /> : null}
             <View style={styles.grid}>
-              <statCard icon="car-outline" iconColor={Colors.primary} value={allRides.length} label="Assigned trips" />
-              <statCard icon="check-circle-outline" iconColor={GREEN} value={completed.length} label="Completed" />
-              <statCard icon="trending-up" iconColor={ORANGE} value={`${completionRate}%`} label="Completion rate" />
-              <statCard icon="cash-multiple" iconColor={BLUE} value={averageFare.toLocaleString()} label="Average fare RWF" />
+              <StatCard icon="car-outline" iconColor={Colors.primary} value={allRides.length} label="Assigned trips" />
+              <StatCard icon="check-circle-outline" iconColor={GREEN} value={completed.length} label="Completed" />
+              <StatCard icon="trending-up" iconColor={ORANGE} value={`${completionRate}%`} label="Completion rate" />
+              <StatCard icon="cash-multiple" iconColor={BLUE} value={averageFare.toLocaleString()} label="Average fare RWF" />
             </View>
 
             <View style={styles.summaryCard}>
@@ -111,7 +111,7 @@ export function DriverPerformanceScreen() {
         ListEmptyComponent={!loading ? (
           <View style={styles.emptyState}>
             <View style={styles.emptyIcon}>
-              <MaterialCommunityIcons name="map-marker-path-outline" size={48} color="#94A3B8" />
+              <MaterialCommunityIcons name="map-marker-path" size={48} color="#94A3B8" />
             </View>
             <Text style={styles.emptyTitle}>No trips yet</Text>
             <Text style={styles.emptyDescription}>Your accepted and completed rides will appear here.</Text>

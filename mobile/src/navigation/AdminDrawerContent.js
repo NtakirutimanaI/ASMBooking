@@ -1,7 +1,7 @@
 import React from "react";
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Image } from "react-native";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Image } from "../ui/native";
+import MaterialCommunityIcons from "../ui/icons";
+import { SafeAreaView } from "../ui/safeArea";
 import { Colors, spacing, radius } from "../theme/colors";
 import { useAuth } from "../context/AuthContext";
 
@@ -10,13 +10,16 @@ const items = [
   { key: "Live Map & Tracking", label: "Live Map & Tracking", screen: "AdminLiveMap", icon: "map-marker-radius-outline" },
   { key: "Passengers", label: "Passengers", screen: "AdminUsers", icon: "account-group-outline" },
   { key: "Drivers & Vehicles", label: "Drivers & Vehicles", screen: "AdminDrivers", icon: "truck-outline" },
+  { key: "Vehicle Categories", label: "Vehicle Categories", screen: "AdminVehicleCategories", icon: "car-multiple" },
   { key: "Bookings & Trips", label: "Bookings & Trips", screen: "AdminRides", icon: "calendar-outline" },
   { key: "Payments & Finance", label: "Payments & Finance", screen: "AdminPayments", icon: "credit-card-outline" },
+  { key: "Billing & Reports", label: "Billing & Reports", screen: "AdminBilling", icon: "receipt-text-outline" },
   { key: "Pricing & Promotions", label: "Pricing & Promotions", screen: "AdminPricing", icon: "tag-outline" },
   { key: "Customer Support", label: "Customer Support", screen: "AdminSupport", icon: "headset" },
   { key: "Notifications", label: "Notifications", screen: "AdminNotifications", icon: "bell-outline" },
-  { key: "Reports & Analytics", label: "Reports & Analytics", screen: "AdminReports", icon: "chart-line-outline" },
+  { key: "Reports & Analytics", label: "Reports & Analytics", screen: "AdminReports", icon: "chart-line" },
   { key: "Security & Permissions", label: "Security & Permissions", screen: "AdminSecurity", icon: "shield-lock-outline" },
+  { key: "Policies & Rules", label: "Policies & Rules", screen: "AdminPolicies", icon: "file-document-edit-outline" },
   { key: "System Settings", label: "System Settings", screen: "AdminSettings", icon: "cog-outline" },
 ];
 

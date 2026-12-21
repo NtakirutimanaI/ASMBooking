@@ -47,7 +47,7 @@ export default function Drivers() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><h1 className="text-2xl font-extrabold text-slate-900">Driver Management</h1><p className="text-sm text-slate-500">{drivers.length} drivers</p></div>
-        <Input placeholder="Search name, email, plate, ID" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-xs" />
+        <Input icon="search" placeholder="Search name, email, plate, ID" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-xs" />
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -69,11 +69,11 @@ export default function Drivers() {
                     </td>
                     <td className="py-2 text-xs text-slate-600">License: {d.licenseNumber || "—"}<br />National ID: {d.nationalId || "—"}</td>
                     <td className="py-2">
-                      <div className="flex flex-wrap gap-1">
-                        {!d.isVerified ? <Button className="px-2 py-1" onClick={() => approve(d)} disabled={action === "busy"}>Approve</Button> : null}
-                        {!d.isVerified ? <Button variant="danger" className="px-2 py-1" onClick={() => reject(d)} disabled={action === "busy"}>Reject</Button> : null}
-                        {d.isVerified ? <Button variant="secondary" className="px-2 py-1" onClick={() => suspend(d)} disabled={action === "busy"}>Deactivate</Button> : <Button variant="secondary" className="px-2 py-1" onClick={() => reactivate(d)} disabled={action === "busy"}>Reactivate</Button>}
-                        <Button variant="ghost" className="px-2 py-1" onClick={() => setSelected(d)}>View</Button>
+                      <div className="flex flex-nowrap gap-1">
+                        {!d.isVerified ? <Button icon="check" size="sm" onClick={() => approve(d)} disabled={action === "busy"}>Approve</Button> : null}
+                        {!d.isVerified ? <Button icon="x" variant="danger" size="sm" onClick={() => reject(d)} disabled={action === "busy"}>Reject</Button> : null}
+                        {d.isVerified ? <Button icon="pause" variant="secondary" size="sm" onClick={() => suspend(d)} disabled={action === "busy"}>Deactivate</Button> : <Button icon="play" variant="secondary" size="sm" onClick={() => reactivate(d)} disabled={action === "busy"}>Reactivate</Button>}
+                        <Button icon="eye" variant="ghost" size="sm" onClick={() => setSelected(d)}>View</Button>
                       </div>
                     </td>
                   </tr>
@@ -96,12 +96,12 @@ export default function Drivers() {
               {rejectReason !== undefined && !selected.isVerified ? (
                 <div className="space-y-2">
                   <Input placeholder="Rejection reason" value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} />
-                  <Button variant="danger" onClick={() => reject(selected)} disabled={action === "busy"}>Confirm reject</Button>
+                  <Button icon="x" variant="danger" onClick={() => reject(selected)} disabled={action === "busy"}>Confirm reject</Button>
                 </div>
               ) : null}
               <div className="flex gap-2">
-                <Button variant="secondary" onClick={() => setSelected(null)}>Close</Button>
-                {!selected.isVerified ? <Button onClick={() => approve(selected)} disabled={action === "busy"}>Approve</Button> : null}
+                <Button icon="x" variant="secondary" onClick={() => setSelected(null)}>Close</Button>
+                {!selected.isVerified ? <Button icon="check" onClick={() => approve(selected)} disabled={action === "busy"}>Approve</Button> : null}
               </div>
             </div>
           ) : <Empty>Select a driver to view details.</Empty>}

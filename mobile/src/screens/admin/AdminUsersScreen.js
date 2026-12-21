@@ -1,9 +1,8 @@
-﻿import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, TextInput, Alert, ScrollView, Platform } from "react-native";
-import { StatusBar } from "expo-status-bar";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, TextInput, Alert, ScrollView, Platform } from "../../ui/native";
+import { StatusBar } from "../../ui/statusBar";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
-import { AdminMenuButton } from "../../components/AdminMenuButton";
 import { getAdminUsers, updateAdminUser, deleteAdminUser } from "../../services/api";
 
 const ROLES = ["passenger", "driver"];
@@ -93,9 +92,7 @@ export function AdminUsersScreen() {
       <StatusBar style="auto" backgroundColor={Colors.white} />
 <View style={styles.header}>
         <View style={styles.headerRow}>
-          <AdminMenuButton />
           <View style={styles.headerText}>
-            <Text style={styles.title}>Manage Users</Text>
             <Text style={styles.subtitle}>{users.length} users</Text>
           </View>
         </View>
@@ -193,7 +190,7 @@ export function AdminUsersScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
-header: { padding: spacing.lg, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
+header: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
   headerRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   headerText: { flex: 1 },
   title: { fontSize: 20, fontWeight: "700", color: Colors.textPrimary },

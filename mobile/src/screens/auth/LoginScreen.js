@@ -1,177 +1,134 @@
-﻿import React, { useState } from "react";
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  Platform,
-  ScrollView,
-  Alert,
-} from "react-native";
-import { StatusBar } from "expo-status-bar";
-import { SafeAreaView } from "react-native-safe-area-context";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
-import { Colors, spacing, radius } from "../../theme/colors";
+﻿import React, { useEffect, useRef, useState } from "react";
+import { StyleSheet, Text, View } from "../../ui/native";
 import { useAuth } from "../../context/AuthContext";
-import { BrandLogo } from "../../components/BrandLogo";
-import { AppInput } from "../../components/AppInput";
-import { AppButton } from "../../components/AppButton";
+import { showAlert } from "../../utils/dialog";
+import { getAuthConfig } from "../../services/api";
+import { Colors } from "../../theme/colors";
+import { AuthScreen, Button, Check, Divider, Field, LinkText, Notice } from "../../components/auth/AuthUI";
 
-export function LoginScreen({ navigation }) {
-  const [email, setEmail] = useState("");
+// One sign-in for passengers, drivers and administrators: the account's role
+// decides which part of the app opens afterwards.
+export function LoginScreen({ navigation, route }) {
+  const { login } = useAuth();
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
-  const [rememberMe, setRememberMe] = useState(true);
+  const [remember, setRemember] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const { login } = useAuth();
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [deactivated, setDeactivated] = useState(false);
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+  const passwordRef = useRef(null);
+  const notice = route?.params?.notice;
 
-  const handleLogin = async () => {
+  useEffect(() => {
+    getAuthConfig().then((r) => setGoogleEnabled(!!r.data?.googleEnabled)).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (route?.params?.identifier) setIdentifier(route.params.identifier);
+  }, [route?.params?.identifier]);
+
+  const submit = async (reactivate = false) => {
     setError("");
-    if (!email.trim() || !password) {
-      setError("Enter your email and password to continue.");
-      return;
-    }
+    const errs = {};
+    if (!identifier.trim()) errs.identifier = "Enter your email or phone number.";
+    if (!password) errs.password = "Enter your password.";
+    setFieldErrors(errs);
+    if (Object.keys(errs).length) return;
     setLoading(true);
     try {
-      await login(email.trim(), password);
+      await login(identifier.trim(), password, { remember, reactivate });
     } catch (e) {
-      setError(e.message || "Login failed");
+      if (e.code === "ACCOUNT_DEACTIVATED") setDeactivated(true);
+      else { setDeactivated(false); setError(e.message || "Sign-in failed. Please try again."); }
     } finally {
       setLoading(false);
     }
   };
 
-  const handleGoogle = () => {
-    Alert.alert("Google sign-in", "Google sign-in is not configured yet.");
+  const google = () => {
+    showAlert(
+      "Google sign-in",
+      googleEnabled
+        ? "Google sign-in needs the installed DIRECT RIDE app (it is not available in Expo Go). Use your email or phone for now."
+        : "Google sign-in is not set up yet. Use your email or phone number to sign in."
+    );
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
-      <StatusBar style="light" backgroundColor={Colors.primary} />
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.header}>
-          <BrandLogo light />
-        </View>
+    <AuthScreen
+      title="Welcome back"
+      subtitle="Sign in with your email address or phone number."
+      footer={
+        <Text style={s.footer}>
+          Want to earn with us? <LinkText style={s.footerLink} onPress={() => navigation.navigate("DriverSignup")}>Become a driver</LinkText>
+        </Text>
+      }
+    >
+      <Notice tone="success">{notice}</Notice>
+      <Notice tone="error">{error}</Notice>
+      {deactivated ? (
+        <Notice
+          tone="warning"
+          action={<Button title="Reactivate and sign in" variant="outline" onPress={() => submit(true)} loading={loading} style={s.reactivate} />}
+        >
+          This account is deactivated. Reactivate it to continue using DIRECT RIDE.
+        </Notice>
+      ) : null}
 
-        <View style={styles.card}>
-          <Text style={styles.title}>Welcome back</Text>
-          <Text style={styles.subtitle}>Sign in to continue your ride and bookings.</Text>
+      <Field
+        label="Email or phone number"
+        icon="account-outline"
+        placeholder="you@example.com or 0788 123 456"
+        value={identifier}
+        onChangeText={(v) => { setIdentifier(v); setFieldErrors((p) => ({ ...p, identifier: "" })); setDeactivated(false); }}
+        error={fieldErrors.identifier}
+        autoCapitalize="none"
+        keyboardType="email-address"
+        textContentType="username"
+        autoComplete="username"
+        returnKeyType="next"
+        onSubmitEditing={() => passwordRef.current?.focus()}
+      />
+      <Field
+        label="Password"
+        icon="lock-outline"
+        placeholder="Enter your password"
+        value={password}
+        onChangeText={(v) => { setPassword(v); setFieldErrors((p) => ({ ...p, password: "" })); }}
+        error={fieldErrors.password}
+        secureTextEntry
+        togglePassword
+        textContentType="password"
+        autoComplete="current-password"
+        returnKeyType="go"
+        inputRef={passwordRef}
+        onSubmitEditing={() => submit()}
+      />
 
-          {error ? <Text style={styles.error}>{error}</Text> : null}
+      <View style={s.row}>
+        <Check checked={remember} onToggle={() => setRemember((v) => !v)}>Remember me</Check>
+        <LinkText style={s.small} onPress={() => navigation.navigate("ForgotPassword", { identifier: identifier.trim() })}>Forgot password?</LinkText>
+      </View>
 
-          <View style={styles.fieldSpace}>
-            <Text style={styles.label}>Email</Text>
-            <AppInput
-              hint="you@example.com"
-              icon="mail-outline"
-              value={email}
-              onChangeText={setEmail}
-              autoCapitalize="none"
-              keyboardType="email-address"
-              textContentType="emailAddress"
-            />
-          </View>
+      <Button title="Sign in" onPress={() => submit()} loading={loading && !deactivated} />
 
-          <View style={styles.fieldSpace}>
-            <Text style={styles.label}>Password</Text>
-            <AppInput
-              hint="Enter your password"
-              icon="lock-outline"
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-              togglePassword
-              textContentType="password"
-            />
-          </View>
+      <Divider text="OR" />
+      <Button title="Continue with Google" icon="google" variant="outline" onPress={google} />
 
-          <View style={styles.row}>
-            <TouchableOpacity
-              style={styles.checkRow}
-              onPress={() => setRememberMe((current) => !current)}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: rememberMe }}
-            >
-              <MaterialCommunityIcons
-                name={rememberMe ? "checkbox-marked-circle" : "checkbox-blank-circle-outline"}
-                size={20}
-                color={Colors.primary}
-              />
-              <Text style={styles.checkText}>Remember me</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.forgotWrap} onPress={() => navigation.navigate("ForgotPassword")}>
-              <Text style={styles.forgotText}>Forgot password?</Text>
-            </TouchableOpacity>
-          </View>
-
-          <AppButton title="Sign In" onPress={handleLogin} loading={loading} style={styles.button} />
-
-          <View style={styles.dividerRow}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>OR</Text>
-            <View style={styles.dividerLine} />
-          </View>
-
-          <TouchableOpacity style={styles.googleButton} onPress={handleGoogle} activeOpacity={0.85}>
-            <MaterialCommunityIcons name="google" size={22} color={Colors.primaryDark} />
-            <Text style={styles.googleText}>Continue with Google</Text>
-          </TouchableOpacity>
-
-          <View style={styles.footerRow}>
-            <Text style={styles.footerText}>New to DIRECT RIDE?</Text>
-            <TouchableOpacity onPress={() => navigation.navigate("Register")}>
-              <Text style={styles.footerLink}>Create an account</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+      <Text style={s.switch}>
+        New to DIRECT RIDE? <LinkText onPress={() => navigation.navigate("Register")}>Create an account</LinkText>
+      </Text>
+    </AuthScreen>
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
-  scrollContent: { flexGrow: 1, paddingHorizontal: spacing.lg, paddingTop: Platform.OS === "ios" ? 36 : 22, paddingBottom: spacing.xl },
-  header: { alignItems: "center", marginBottom: spacing.xl },
-  card: {
-    backgroundColor: Colors.surface,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    padding: spacing.lg,
-    flex: 1,
-  },
-  title: { fontSize: 24, fontWeight: "700", color: Colors.textPrimary, marginBottom: 6 },
-  subtitle: { fontSize: 14, color: Colors.textSecondary, marginBottom: 18, lineHeight: 20 },
-  error: { color: Colors.danger, marginBottom: 12, fontSize: 13, lineHeight: 18 },
-  fieldSpace: { marginBottom: 14 },
-  label: { fontSize: 13, fontWeight: "600", color: Colors.textSecondary, marginBottom: 7 },
-  row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginVertical: 14 },
-  checkRow: { flexDirection: "row", alignItems: "center" },
-  checkText: { fontSize: 13, color: Colors.textSecondary, marginLeft: 7 },
-  forgotWrap: { paddingVertical: 4 },
-  forgotText: { color: Colors.primary, fontSize: 13, fontWeight: "600" },
-  button: { marginTop: 4 },
-  dividerRow: { flexDirection: "row", alignItems: "center", marginVertical: 20 },
-  dividerLine: { flex: 1, height: 1, backgroundColor: Colors.borderGrey },
-  dividerText: { color: Colors.textLight, fontSize: 12, marginHorizontal: 12, fontWeight: "600" },
-  googleButton: {
-    height: 48,
-    borderRadius: 24,
-    borderWidth: 1.5,
-    borderColor: Colors.borderGrey,
-    backgroundColor: Colors.surface,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  googleText: { color: Colors.textPrimary, fontSize: 14, fontWeight: "600", marginLeft: 9 },
-  footerRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", marginTop: 20, flexWrap: "wrap" },
-  footerText: { color: Colors.textSecondary, fontSize: 13 },
-  footerLink: { color: Colors.primary, fontSize: 13, fontWeight: "700", marginLeft: 4 },
+const s = StyleSheet.create({
+  row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 2, marginBottom: 12 },
+  small: { fontSize: 12.5 },
+  reactivate: { marginTop: 8, height: 38 },
+  switch: { textAlign: "center", marginTop: 14, fontSize: 13, color: Colors.textSecondary },
+  footer: { color: "rgba(255,255,255,0.85)", fontSize: 13 },
+  footerLink: { color: Colors.accent },
 });

@@ -1,8 +1,8 @@
 import React from "react";
-import { View, Text, Image, TouchableOpacity } from "react-native";
+import { View, Text, Image, TouchableOpacity } from "../ui/native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createDrawerNavigator } from "@react-navigation/drawer";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import MaterialCommunityIcons from "../ui/icons";
 import { DriverHomeScreen } from "../screens/driver/DriverHomeScreen";
 import { DriverAvailabilityScreen } from "../screens/driver/DriverAvailabilityScreen";
 import { DriverMyRidesScreen } from "../screens/driver/DriverMyRidesScreen";
@@ -14,13 +14,23 @@ import { radius } from "../theme/colors";
 import { TabIcon } from "../components/TabIcon";
 import { DriverDrawerContent } from "./DriverDrawerContent";
 import { HamburgerButton } from "../components/HamburgerButton";
+import { themedNavigator } from "../ui/navigation";
+import { getFocusedRouteNameFromRoute } from "@react-navigation/native";
+import { HomePreferences } from "../components/HomePreferences";
 
 const NAVY = "#101C32";
 
-const Tab = createBottomTabNavigator();
-const Drawer = createDrawerNavigator();
+const Tab = themedNavigator(createBottomTabNavigator());
+const Drawer = themedNavigator(createDrawerNavigator());
 
-function DriverBottomTabs() {
+// Opens the sidebar when the menu button on a screen outside the panel
+// (Safety, Chat, Trip, ...) brings the user back here.
+function DriverBottomTabs({ navigation, route }) {
+  const openMenu = route?.params?.openMenu;
+  React.useEffect(() => {
+    if (openMenu) navigation.openDrawer();
+  }, [openMenu, navigation]);
+
   return (
     <Tab.Navigator
       screenOptions={{
@@ -44,12 +54,12 @@ function DriverBottomTabs() {
       <Tab.Screen
         name="DriverEarnings"
         component={DriverEarningsScreen}
-        options={{ tabBarLabel: "Earnings", tabBarIcon: ({ color, focused }) => <TabIcon name={focused ? "cash" : "cash-outline"} color={color} size={24} /> }}
+        options={{ tabBarLabel: "Earnings", tabBarIcon: ({ color, focused }) => <TabIcon name={focused ? "cash" : "cash"} color={color} size={24} /> }}
       />
       <Tab.Screen
         name="DriverPerformance"
         component={DriverPerformanceScreen}
-        options={{ tabBarLabel: "Performance", tabBarIcon: ({ color, focused }) => <TabIcon name={focused ? "chart-bar" : "chart-bar-outline"} color={color} size={24} /> }}
+        options={{ tabBarLabel: "Performance", tabBarIcon: ({ color, focused }) => <TabIcon name={focused ? "chart-bar" : "chart-bar"} color={color} size={24} /> }}
       />
       <Tab.Screen
         name="DriverProfile"
@@ -84,7 +94,7 @@ const headerOptions = {
       </View>
     </View>
   ),
-  headerLeft: ({ navigation }) => <HamburgerButton navigation={navigation} />,
+  headerLeft: () => <HamburgerButton />,
   headerRight: () => (
     <TouchableOpacity
       style={{ paddingHorizontal: 8, paddingVertical: 10 }}
@@ -94,7 +104,8 @@ const headerOptions = {
     </TouchableOpacity>
   ),
   headerStyle: { backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border, elevation: 0, shadowOpacity: 0 },
-  headerTitleStyle: { fontSize: 18, fontWeight: "800", color: Colors.textPrimary, flex: 1 },
+  headerTitleAlign: "left",
+  headerTitleStyle: { fontSize: 18, fontWeight: "800", color: Colors.textPrimary },
   headerLeftContainerStyle: { paddingLeft: 8 },
   drawerStyle: { width: 210, backgroundColor: Colors.white },
   drawerActiveBackgroundColor: Colors.lightGrey,
@@ -112,10 +123,12 @@ export function DriverTabs() {
       <Drawer.Screen
         name="DriverHome"
         component={DriverBottomTabs}
-        options={{
+        options={({ route }) => ({
           drawerLabel: "Home",
+          // Language and light/dark buttons: top-right of the driver home screen only.
+          headerRight: (getFocusedRouteNameFromRoute(route) ?? "DriverHome") === "DriverHome" ? () => <HomePreferences style={{ marginRight: 12 }} /> : undefined,
           drawerIcon: ({ color, size }) => <MaterialCommunityIcons name="home-outline" size={size || 22} color={color} />,
-        }}
+        })}
       />
       <Drawer.Screen
         name="DriverMyRides"
@@ -138,7 +151,7 @@ export function DriverTabs() {
         component={DriverEarningsScreen}
         options={{
           drawerLabel: "Earnings",
-          drawerIcon: ({ color, size }) => <MaterialCommunityIcons name="cash-outline" size={size || 22} color={color} />,
+          drawerIcon: ({ color, size }) => <MaterialCommunityIcons name="cash" size={size || 22} color={color} />,
         }}
       />
       <Drawer.Screen
@@ -146,7 +159,7 @@ export function DriverTabs() {
         component={DriverPerformanceScreen}
         options={{
           drawerLabel: "Performance",
-          drawerIcon: ({ color, size }) => <MaterialCommunityIcons name="chart-bar-outline" size={size || 22} color={color} />,
+          drawerIcon: ({ color, size }) => <MaterialCommunityIcons name="chart-bar" size={size || 22} color={color} />,
         }}
       />
       <Drawer.Screen

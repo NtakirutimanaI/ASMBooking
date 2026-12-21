@@ -4,7 +4,7 @@ const Ride = require("../models/Ride");
 const { state, makeId } = require("../utils/fallbackStore");
 
 const dbReady = () => mongoose.connection.readyState === 1;
-const COMMISSION_RATE = 0.2;
+const { COMMISSION_RATE } = require("../utils/money");
 const MIN_WITHDRAWAL = 1000;
 
 const buildSummary = (rides) => {

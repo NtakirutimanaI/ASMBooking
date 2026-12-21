@@ -49,3 +49,9 @@ tmp_patch/
 
 # Office lock/temp files
 ~$*
+
+# Locally stored uploads (development)
+backend/uploads/
+
+# Generated bills and reports stored in offline mode (personal and financial data)
+backend/documents/

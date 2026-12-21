@@ -1,127 +1,127 @@
 import React, { useState } from "react";
+import { StyleSheet, Text } from "../../ui/native";
+import { forgotPassword, resetPassword } from "../../services/api";
+import { Colors } from "../../theme/colors";
 import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  Platform,
-  ScrollView,
-} from "react-native";
-import { StatusBar } from "expo-status-bar";
-import { SafeAreaView } from "react-native-safe-area-context";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
-import { Colors, spacing, radius } from "../../theme/colors";
-import { BrandLogo } from "../../components/BrandLogo";
-import { AppInput } from "../../components/AppInput";
-import { AppButton } from "../../components/AppButton";
+  AuthScreen, Button, Field, LinkText, Notice, OtpInput, PasswordStrength,
+  deliveryNote, passwordProblem, useCountdown,
+} from "../../components/auth/AuthUI";
 
-export function ForgotPasswordScreen({ navigation }) {
-  const [email, setEmail] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [sent, setSent] = useState(false);
+// Password reset by SMS code: 1) email or phone  2) code + new password.
+// The server gives the same answer whether or not the account exists.
+export function ForgotPasswordScreen({ navigation, route }) {
+  const [identifier, setIdentifier] = useState(route?.params?.identifier || "");
+  const [step, setStep] = useState(0);
+  const [delivery, setDelivery] = useState("");
+  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [errors, setErrors] = useState({});
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [left, setLeft] = useCountdown();
 
-  const handleSend = async () => {
-    setError("");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setError("Enter a valid email address.");
-      return;
-    }
+  const request = async (isResend = false) => {
+    setError(""); setInfo("");
+    if (!identifier.trim()) { setErrors({ identifier: "Enter your email or phone number." }); return; }
     setLoading(true);
     try {
-      await new Promise((resolve) => setTimeout(resolve, 700));
-      setSent(true);
+      const res = await forgotPassword(identifier.trim());
+      setDelivery(res.data?.delivery || "");
+      setInfo(isResend ? "If the account exists, a new code was sent." : res.message);
+      setLeft(60);
+      setStep(1);
+    } catch (e) {
+      if (e.retryAfter) setLeft(e.retryAfter);
+      setError(e.message);
     } finally {
       setLoading(false);
     }
   };
 
-  return (
-    <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
-      <StatusBar style="light" backgroundColor={Colors.primary} />
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        showsVerticalScrollIndicator={false}
+  const reset = async () => {
+    setError("");
+    const e = {};
+    if (code.length !== 6) e.code = "Enter the 6-digit code.";
+    e.password = passwordProblem(password);
+    if (!e.password && password !== confirm) e.confirm = "Passwords do not match.";
+    Object.keys(e).forEach((k) => !e[k] && delete e[k]);
+    setErrors(e);
+    if (Object.keys(e).length) return;
+    setLoading(true);
+    try {
+      const res = await resetPassword(identifier.trim(), code, password);
+      navigation.navigate("Login", { notice: res.message || "Your password was changed. You can now sign in.", identifier: identifier.trim() });
+    } catch (err) {
+      setError(err.message);
+      setCode("");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (step === 1) {
+    return (
+      <AuthScreen
+        title="Set a new password"
+        subtitle="Enter the code we sent by SMS to the phone number on your account."
+        steps={{ index: 1, total: 2, label: "New password" }}
+        onBack={() => { setStep(0); setInfo(""); setError(""); }}
       >
-        <View style={styles.header}>
-          <BrandLogo light size="compact" />
-        </View>
+        <Notice tone="success">{info}</Notice>
+        <Notice tone="info">{deliveryNote(delivery)}</Notice>
+        <Notice tone="error">{error}</Notice>
+        <Text style={s.label}>Verification code</Text>
+        <OtpInput value={code} error={!!errors.code} onChange={(v) => { setCode(v); setErrors((p) => ({ ...p, code: "" })); }} />
+        {errors.code ? <Text style={s.err}>{errors.code}</Text> : null}
+        <Field style={s.gap} label="New password" icon="lock-outline" placeholder="8+ characters, letters and numbers" value={password}
+          onChangeText={(v) => { setPassword(v); setErrors((p) => ({ ...p, password: "" })); }} error={errors.password}
+          secureTextEntry togglePassword textContentType="newPassword" autoComplete="new-password" />
+        <PasswordStrength password={password} />
+        <Field label="Confirm new password" icon="lock-check-outline" placeholder="Repeat the new password" value={confirm}
+          onChangeText={(v) => { setConfirm(v); setErrors((p) => ({ ...p, confirm: "" })); }} error={errors.confirm}
+          secureTextEntry togglePassword textContentType="newPassword" autoComplete="new-password" />
+        <Button title="Reset password" onPress={reset} loading={loading} style={s.cta} />
+        <Text style={s.resend}>
+          {left > 0 ? `Didn't get a code? Resend in ${left}s` : <>Didn't get a code? <LinkText onPress={() => request(true)}>Resend</LinkText></>}
+        </Text>
+      </AuthScreen>
+    );
+  }
 
-        <View style={styles.card}>
-          <View style={styles.iconWrap}>
-            <MaterialCommunityIcons name="email-outline" size={34} color={Colors.primary} />
-          </View>
-          <Text style={styles.title}>Reset password</Text>
-          <Text style={styles.subtitle}>Enter the email linked to your account and we will send you a reset link.</Text>
-
-          {error ? <Text style={styles.error}>{error}</Text> : null}
-          {sent ? (
-            <View style={styles.successBox}>
-              <MaterialCommunityIcons name="check-circle-outline" size={22} color={Colors.success} />
-              <Text style={styles.successText}>If that account exists, a reset link is on its way.</Text>
-            </View>
-          ) : null}
-
-          <View style={styles.fieldSpace}>
-            <Text style={styles.label}>Email</Text>
-            <AppInput
-              hint="you@example.com"
-              icon="mail-outline"
-              value={email}
-              onChangeText={setEmail}
-              autoCapitalize="none"
-              keyboardType="email-address"
-            />
-          </View>
-
-          <AppButton title={loading ? "Sending..." : "Send reset link"} onPress={handleSend} loading={loading} />
-
-          <TouchableOpacity style={styles.backWrap} onPress={() => navigation.navigate("Login")}>
-            <Text style={styles.backText}>Back to sign in</Text>
-          </TouchableOpacity>
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+  return (
+    <AuthScreen
+      title="Forgot your password?"
+      subtitle="Enter your email or phone number. We'll text a reset code to the phone number on your account."
+      steps={{ index: 0, total: 2, label: "Find your account" }}
+      onBack={() => navigation.goBack()}
+    >
+      <Notice tone="error">{error}</Notice>
+      <Field
+        label="Email or phone number"
+        icon="account-search-outline"
+        placeholder="you@example.com or 0788 123 456"
+        value={identifier}
+        onChangeText={(v) => { setIdentifier(v); setErrors({}); }}
+        error={errors.identifier}
+        autoCapitalize="none"
+        keyboardType="email-address"
+        returnKeyType="send"
+        onSubmitEditing={() => request()}
+      />
+      <Button title="Send reset code" onPress={() => request()} loading={loading} style={s.cta} />
+      <Text style={s.resend}>
+        Remembered it? <LinkText onPress={() => navigation.navigate("Login")}>Back to sign in</LinkText>
+      </Text>
+    </AuthScreen>
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
-  scrollContent: { flexGrow: 1, paddingHorizontal: spacing.lg, paddingTop: Platform.OS === "ios" ? 36 : 22, paddingBottom: spacing.xl },
-  header: { alignItems: "center", marginBottom: spacing.lg },
-  card: {
-    backgroundColor: Colors.surface,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    padding: spacing.lg,
-    flex: 1,
-  },
-  iconWrap: {
-    width: 64,
-    height: 64,
-    borderRadius: 20,
-    backgroundColor: Colors.lightGrey,
-    alignItems: "center",
-    justifyContent: "center",
-    alignSelf: "center",
-    marginBottom: spacing.lg,
-  },
-  title: { fontSize: 24, fontWeight: "700", color: Colors.textPrimary, marginBottom: 6, textAlign: "center" },
-  subtitle: { fontSize: 14, color: Colors.textSecondary, marginBottom: 18, lineHeight: 20, textAlign: "center" },
-  error: { color: Colors.danger, marginBottom: 12, fontSize: 13, lineHeight: 18 },
-  successBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: Colors.lightGrey,
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 14,
-  },
-  successText: { flex: 1, color: Colors.textPrimary, fontSize: 13, lineHeight: 18, marginLeft: 9 },
-  fieldSpace: { marginBottom: 14 },
-  label: { fontSize: 13, fontWeight: "600", color: Colors.textSecondary, marginBottom: 7 },
-  backWrap: { alignItems: "center", marginTop: 18, paddingVertical: 6 },
-  backText: { color: Colors.primary, fontSize: 14, fontWeight: "700" },
+const s = StyleSheet.create({
+  label: { fontSize: 12, fontWeight: "700", color: Colors.textPrimary, marginBottom: 2 },
+  err: { fontSize: 11.5, color: Colors.danger, marginBottom: 4 },
+  gap: { marginTop: 8 },
+  cta: { marginTop: 8 },
+  resend: { textAlign: "center", fontSize: 12.5, color: Colors.textSecondary, marginTop: 14 },
 });

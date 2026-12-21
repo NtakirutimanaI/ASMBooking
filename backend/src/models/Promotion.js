@@ -11,6 +11,8 @@ const promotionSchema = new mongoose.Schema(
     uses: { type: Number, default: 0 },
     active: { type: Boolean, default: true },
     campaign: { type: String, trim: true },
+    // Passengers who already used this voucher (each passenger can use a voucher once).
+    redeemedBy: [{ type: String }],
   },
   { timestamps: true }
 );

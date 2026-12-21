@@ -1,7 +1,7 @@
 import React from "react";
-import { TouchableOpacity, StyleSheet } from "react-native";
+import { TouchableOpacity, StyleSheet } from "../ui/native";
 import { useNavigation } from "@react-navigation/native";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import MaterialCommunityIcons from "../ui/icons";
 import { Colors } from "../theme/colors";
 
 export function AdminMenuButton() {

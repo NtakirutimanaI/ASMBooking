@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from "react";
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl } from "react-native";
-import { StatusBar } from "expo-status-bar";
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl } from "../../ui/native";
+import { StatusBar } from "../../ui/statusBar";
 import { useFocusEffect } from "@react-navigation/native";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { getMyRides } from "../../services/api";

@@ -2,11 +2,12 @@ import React, { useCallback, useState, useMemo } from "react";
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator,
   FlatList, RefreshControl, TextInput, Alert, SafeAreaView, StatusBar,
-} from "react-native";
+} from "../../ui/native";
 import { useFocusEffect } from "@react-navigation/native";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { getMyEarnings, requestWithdrawal, getWithdrawals } from "../../services/api";
+import { methodLabel } from "../../constants/payments";
 
 const NAVY = "#101C32";
 const GREEN = "#16A34A";
@@ -203,7 +204,7 @@ export function DriverEarningsScreen({ navigation }) {
                   <View style={styles.statIconWrapOrange}>
                     <MaterialCommunityIcons name="wallet-outline" size={20} color={ORANGE} />
                   </View>
-                  <Text style={styles.statLabel}>ASMBooking Commission</Text>
+                  <Text style={styles.statLabel}>DIRECT RIDE Commission</Text>
                   <Text style={styles.statValueBig}>{formatMoney(data.commission ?? 0)}</Text>
                   <Text style={styles.statSubtitle}>20% platform fee</Text>
                 </View>
@@ -364,7 +365,7 @@ export function DriverEarningsScreen({ navigation }) {
                           <View style={styles.transactionRefWrap}>
                             <Text style={styles.transactionRef}>#{item.bookingReference}</Text>
                             <Text style={styles.transactionDate}>
-                              {formatDate(item.rideEndTime || item.createdAt)} • {formatTime(item.rideEndTime || item.createdAt)}
+                              {formatDate(item.rideEndTime || item.createdAt)} ï¿½ {formatTime(item.rideEndTime || item.createdAt)}
                             </Text>
                           </View>
                           <View style={styles.transactionRoute}>
@@ -379,7 +380,7 @@ export function DriverEarningsScreen({ navigation }) {
                               <Text style={[styles.paymentBadgeText, { color: paymentCfg.color }]}>{paymentCfg.label}</Text>
                             </View>
                             <Text style={styles.paymentMethod}>
-                              {item.paymentMethod || "Cash"}
+                              {methodLabel(item.paymentMethod || "cash")}
                             </Text>
                           </View>
                         </View>
@@ -638,13 +639,12 @@ const styles = StyleSheet.create({
   },
 
   withdrawForm: {
-    flexDirection: "row",
-    gap: 8,
+    flexDirection: "column",
+    gap: 10,
     marginBottom: 16,
   },
 
   input: {
-    flex: 1,
     borderWidth: 1,
     borderColor: BORDER,
     borderRadius: radius.md,
@@ -659,9 +659,10 @@ const styles = StyleSheet.create({
     backgroundColor: GREEN,
     paddingHorizontal: 16,
     borderRadius: radius.md,
+    paddingVertical: 13,
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    minWidth: 120,
   },
 
   withdrawText: {

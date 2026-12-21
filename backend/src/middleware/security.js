@@ -27,7 +27,7 @@ const LOGIN_MAX_PER_ACCOUNT = parseInt(process.env.LOGIN_MAX_ATTEMPTS, 10) || 10
 const loginAccountLimiter = new RateLimiterMemory({ points: LOGIN_MAX_PER_ACCOUNT, duration: 15 * 60, blockDuration: 15 * 60 });
 const loginIpLimiter = new RateLimiterMemory({ points: LOGIN_MAX_PER_ACCOUNT * 5, duration: 15 * 60, blockDuration: 15 * 60 });
 
-const loginKey = (req) => `${req.ip}_${String(req.body?.email || "").toLowerCase()}`;
+const loginKey = (req) => `${req.ip}_${String(req.body?.identifier || req.body?.email || "").trim().toLowerCase()}`;
 const limiterOff = () => process.env.DISABLE_RATE_LIMIT === "1";
 
 const loginGuard = async (req, res, next) => {
@@ -54,8 +54,23 @@ const recordLoginSuccess = async (req) => {
   await loginAccountLimiter.delete(loginKey(req)).catch(() => {});
 };
 
-// Passwords and tokens are never HTML-escaped (that would change them).
-const SKIP_XSS_KEYS = new Set(["password", "currentPassword", "newPassword", "token", "otp"]);
+// SMS code requests and code checks per IP address per hour (default 30).
+const codeIpLimiter = new RateLimiterMemory({ points: parseInt(process.env.CODE_REQUESTS_PER_HOUR, 10) || 30, duration: 60 * 60 });
+const codeRequestGuard = async (req, res, next) => {
+  if (limiterOff()) return next();
+  try {
+    await codeIpLimiter.consume(req.ip);
+    return next();
+  } catch (e) {
+    if (e && typeof e.msBeforeNext === "number") {
+      return res.status(429).json({ success: false, error: "Too many attempts from this device. Please try again later." });
+    }
+    return next();
+  }
+};
+
+// Passwords, codes and tokens are never HTML-escaped (that would change them).
+const SKIP_XSS_KEYS = new Set(["password", "currentPassword", "newPassword", "token", "otp", "code", "idToken", "phoneToken"]);
 
 const sanitizeValue = (value, key, depth = 0) => {
   if (depth > 8) return value;
@@ -93,4 +108,4 @@ const corsOptions = () => {
   };
 };
 
-module.exports = { helmet, cors, corsOptions, rateLimitMiddleware, xssSanitize, loginGuard, recordLoginFailure, recordLoginSuccess };
+module.exports = { helmet, cors, corsOptions, rateLimitMiddleware, xssSanitize, loginGuard, recordLoginFailure, recordLoginSuccess, codeRequestGuard };

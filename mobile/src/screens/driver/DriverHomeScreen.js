@@ -2,10 +2,10 @@ import React, { useEffect, useState, useCallback } from "react";
 import {
   View, Text, TouchableOpacity, StyleSheet, Image, ScrollView, Alert, Switch,
   ActivityIndicator, RefreshControl, StatusBar,
-} from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+} from "../../ui/native";
+import { SafeAreaView } from "../../ui/safeArea";
 import * as Location from "expo-location";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import MaterialCommunityIcons from "../../ui/icons";
 
 import { Colors, spacing, radius } from "../../theme/colors";
 import { useAuth } from "../../context/AuthContext";
@@ -1023,7 +1023,7 @@ export function DriverHomeScreen({ navigation }) {
           <ToolItem
             title="Earnings & withdrawals"
             description="Manage your income and payments"
-            icon="cash-outline"
+            icon="cash"
             onPress={() => navigateTo("DriverEarnings")}
           />
 

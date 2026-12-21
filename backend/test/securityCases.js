@@ -3,7 +3,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const jwt = require("jsonwebtoken");
-const { randomPassword } = require("./helpers");
+const { randomPassword, registerVerified, applyDriver } = require("./helpers");
 
 const registerSecurityTests = (ctx) => {
   const S = {}; // shared state between sequential tests
@@ -19,14 +19,14 @@ const registerSecurityTests = (ctx) => {
   });
 
   test("self-registration always creates a passenger (role cannot be chosen)", async () => {
-    const r = await ctx.api.post("/auth/register", { name: "Second Passenger", email: "p2@test.local", phone: "+250700000099", password: randomPassword(), role: "admin" });
+    const r = await registerVerified(ctx.api, { name: "Second Passenger", email: "p2@test.local", phone: "+250700000099", password: randomPassword(), role: "admin" });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.body.data.role, "passenger");
     S.p2 = { token: r.body.data.token, id: String(r.body.data._id) };
   });
 
   test("XSS in text fields is escaped", async () => {
-    const r = await ctx.api.post("/auth/register", { name: "<script>alert(1)</script>Eve", email: "eve@test.local", phone: "+250700000098", password: randomPassword() });
+    const r = await registerVerified(ctx.api, { name: "<script>alert(1)</script>Eve", email: "eve@test.local", phone: "+250700000098", password: randomPassword() });
     assert.equal(r.status, 201);
     assert.ok(!r.body.data.name.includes("<script>"), r.body.data.name);
   });
@@ -61,12 +61,12 @@ const registerSecurityTests = (ctx) => {
   });
 
   test("driver registration requires login and cannot take over another account", async () => {
-    const payload = { name: "Hijack", email: ctx.creds.admin.email, phone: "+250700000097", licenseNumber: "L1", vehicleType: "car", vehicleModel: "M", vehicleNumber: "RAA 001A", vehicleColor: "Blue" };
-    assert.equal((await ctx.api.post("/drivers/register", payload)).status, 401, "unauthenticated");
-    assert.equal((await ctx.api.post("/drivers/register", payload, { token: S.admin.token })).status, 403, "admins cannot apply");
+    const payload = { name: "Hijack", email: ctx.creds.admin.email, phone: "+250700000097", licenseNumber: "L1", nationalId: "1199080012345678", vehicleType: "car", vehicleModel: "M", vehicleNumber: "RAA 001A", vehicleColor: "Blue" };
+    assert.equal((await applyDriver(ctx.baseUrl, null, payload)).status, 401, "unauthenticated");
+    assert.equal((await applyDriver(ctx.baseUrl, S.admin.token, payload)).status, 403, "admins cannot apply");
     // An invalid application must not change the applicant's role.
     if (ctx.mode === "mongo") {
-      const bad = await ctx.api.post("/drivers/register", { licenseNumber: "L1", vehicleModel: "M", vehicleNumber: "X" }, { token: S.p2.token });
+      const bad = await applyDriver(ctx.baseUrl, S.p2.token, { licenseNumber: "L1", vehicleModel: "M", vehicleNumber: "X" });
       assert.equal(bad.status, 400);
       assert.equal((await ctx.api.get("/auth/profile", { token: S.p2.token })).body.data.role, "passenger");
     }
@@ -75,7 +75,7 @@ const registerSecurityTests = (ctx) => {
     assert.equal(adminLogin.status, 200);
     assert.equal(adminLogin.body.data.role, "admin");
     // A passenger applying (even naming the admin's email) only changes their own account.
-    const r = await ctx.api.post("/drivers/register", payload, { token: S.p2.token });
+    const r = await applyDriver(ctx.baseUrl, S.p2.token, payload);
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(String(r.body.data.verificationStatus), "pending");
     const me = await ctx.api.get("/auth/profile", { token: S.p2.token });
@@ -110,11 +110,11 @@ const registerSecurityTests = (ctx) => {
   });
 
   test("other users cannot read, cancel or pay for someone else's ride", async () => {
-    const eve = await ctx.api.post("/auth/register", { name: "Other Passenger", email: "p3@test.local", phone: "+250700000096", password: randomPassword() });
+    const eve = await registerVerified(ctx.api, { name: "Other Passenger", email: "p3@test.local", phone: "+250700000096", password: randomPassword() });
     S.p3 = { token: eve.body.data.token, id: String(eve.body.data._id) };
     assert.equal((await ctx.api.get(`/rides/${S.rideId}`, { token: S.p3.token })).status, 404);
     assert.equal((await ctx.api.put(`/rides/${S.rideId}/cancel`, {}, { token: S.p3.token })).status, 404);
-    assert.equal((await ctx.api.put(`/rides/${S.rideId}/pay`, {}, { token: S.p3.token })).status, 403);
+    assert.equal((await ctx.api.put(`/rides/${S.rideId}/pay`, { paymentMethod: "cash" }, { token: S.p3.token })).status, 403);
     assert.equal((await ctx.api.put(`/rides/${S.rideId}/cancel`, {}, { token: S.driver2.token })).status, 403, "drivers cannot use passenger cancel");
     assert.equal((await ctx.api.get(`/rides/${S.rideId}`, { token: S.passenger.token })).status, 200);
     assert.equal((await ctx.api.get(`/rides/${S.rideId}`, { token: S.admin.token })).status, 200);
@@ -164,6 +164,8 @@ const registerSecurityTests = (ctx) => {
     assert.equal(ok.body.data.otp, undefined);
     const done = await ctx.api.put(`/drivers/rides/${S.rideId}/complete`, {}, { token: S.driver.token });
     assert.equal(done.status, 200, JSON.stringify(done.body));
+    // Later suites (bills and reports) reuse this real completed trip.
+    ctx.completedTrip = { rideId: S.rideId, passenger: S.passenger, driver: S.driver };
     const p = await ctx.api.get(`/rides/${S.rideId}`, { token: S.passenger.token });
     assert.equal(p.body.data.otp, undefined, "trip code hidden once the trip has started");
   });
@@ -180,7 +182,7 @@ const registerSecurityTests = (ctx) => {
     assert.equal((await ctx.api.put("/auth/profile", { password: newPw, currentPassword: "wrong-password" }, { token: S.p3.token })).status, 401);
     // p3 registered with a random password we did not keep, so check with a fresh account.
     const pw = randomPassword();
-    const reg = await ctx.api.post("/auth/register", { name: "Pw User", email: "pw@test.local", phone: "+250700000095", password: pw });
+    const reg = await registerVerified(ctx.api, { name: "Pw User", email: "pw@test.local", phone: "+250700000095", password: pw });
     const tok = reg.body.data.token;
     assert.equal((await ctx.api.put("/auth/profile", { password: newPw, currentPassword: pw }, { token: tok })).status, 200);
     assert.equal((await ctx.api.post("/auth/login", { email: "pw@test.local", password: pw })).status, 401);
@@ -199,7 +201,7 @@ const registerSecurityTests = (ctx) => {
     const r = await ctx.api.post("/rides", { pickup: { address: "A", coordinates: [30.06, -1.94] }, dropoff: { address: "B", coordinates: [30.1, -1.95] }, distance: 3 }, { token: S.passenger.token });
     const rideId = String(r.body.data._id);
     await ctx.api.put(`/admin/rides/${rideId}/assign`, { driverId: S.driver.id, scheduledTime: "now" }, { token: S.admin.token });
-    const outsider = await ctx.api.post("/auth/register", { name: "Outsider", email: "out@test.local", phone: "+250700000094", password: randomPassword() });
+    const outsider = await registerVerified(ctx.api, { name: "Outsider", email: "out@test.local", phone: "+250700000094", password: randomPassword() });
 
     const connect = (token) => new Promise((resolve, reject) => {
       const s = io(ctx.baseUrl, { auth: { token }, transports: ["websocket"], forceNew: true });

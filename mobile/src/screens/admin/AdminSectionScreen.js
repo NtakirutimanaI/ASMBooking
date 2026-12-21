@@ -1,10 +1,10 @@
 import React from "react";
-import { View, Text, SafeAreaView, StyleSheet } from "react-native";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import { View, Text, SafeAreaView, StyleSheet } from "../../ui/native";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { AdminMenuButton } from "../../components/AdminMenuButton";
 
-export function AdminSectionScreen({ title, icon = "settings-outline", description = "This admin module is ready for additional tools and workflows." }) {
+export function AdminSectionScreen({ title, icon = "cog-outline", description = "This admin module is ready for additional tools and workflows." }) {
   return (
     <SafeAreaView style={styles.container} edges={["top"]}>
       <View style={styles.header}>

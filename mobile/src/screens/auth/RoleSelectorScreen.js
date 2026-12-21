@@ -1,6 +1,6 @@
 ﻿import React from "react";
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from "react-native";
-import { StatusBar } from "expo-status-bar";
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from "../../ui/native";
+import { StatusBar } from "../../ui/statusBar";
 import { Colors, spacing, radius } from "../../theme/colors";
 
 // Each role card opens the normal login screen. No credentials are stored in the app.

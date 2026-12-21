@@ -29,6 +29,18 @@ const baseTestEnv = (extra = {}) => {
     SEED_PASSENGER_EMAIL: "", SEED_PASSENGER_PASSWORD: "",
     SEED_DRIVER_EMAIL: "", SEED_DRIVER_PASSWORD: "",
     DISABLE_RATE_LIMIT: "",
+    // Never use real external services from tests: uploads go to a temp folder,
+    // SMS messages stay in memory, Google sign-in is off unless a test enables it.
+    UPLOAD_STORAGE: "local",
+    UPLOAD_DIR: path.join(tmpDir, "uploads"),
+    CLOUDINARY_CLOUD_NAME: "", CLOUDINARY_API_KEY: "", CLOUDINARY_API_SECRET: "",
+    SMS_PROVIDER: "", AT_USERNAME: "", AT_API_KEY: "", TWILIO_ACCOUNT_SID: "", TWILIO_AUTH_TOKEN: "", TWILIO_FROM: "",
+    GOOGLE_CLIENT_IDS: "",
+    // Mobile money stays off unless a test points it at the local stand-in.
+    MTN_MOMO_SUBSCRIPTION_KEY: "", MTN_MOMO_API_USER: "", MTN_MOMO_API_KEY: "", MTN_MOMO_BASE_URL: "",
+    AIRTEL_CLIENT_ID: "", AIRTEL_CLIENT_SECRET: "", AIRTEL_BASE_URL: "",
+    REQUIRE_PHONE_VERIFICATION: "1",
+    CODE_REQUESTS_PER_HOUR: "1000",
     ...extra,
   });
   return { tmpDir, creds };
@@ -50,4 +62,35 @@ const makeClient = (baseUrl) => {
   };
 };
 
-module.exports = { baseTestEnv, makeClient, randomPassword };
+// The SMS code most recently "sent" to a phone (tests keep messages in memory).
+const lastCodeFor = (phone) => {
+  const { outbox } = require("../src/utils/sms");
+  const msg = [...outbox].reverse().find((m) => m.to === phone);
+  return msg ? (/(\d{6})/.exec(msg.message) || [])[1] : undefined;
+};
+
+// Registers through the real flow: request SMS code, verify it, then sign up.
+const registerVerified = async (api, payload) => {
+  const sent = await api.post("/auth/phone/send-code", { phone: payload.phone });
+  if (sent.status !== 200) return sent;
+  const phone = sent.body.data.phone;
+  const verified = await api.post("/auth/phone/verify", { phone, code: lastCodeFor(phone) });
+  if (verified.status !== 200) return verified;
+  return api.post("/auth/register", { ...payload, phoneToken: verified.body.data.phoneToken });
+};
+
+// A real 1x1 PNG image.
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
+const DOC_KEYS = ["profileImage", "licenseImage", "nationalIdImage", "vehicleRegistration", "insurance", "inspectionCertificate"];
+
+// Driver application as the app sends it: multipart form with document photos.
+const applyDriver = async (baseUrl, token, fields, { files = DOC_KEYS, fileContent = PNG } = {}) => {
+  const form = new FormData();
+  Object.entries(fields).forEach(([k, v]) => form.append(k, typeof v === "string" ? v : JSON.stringify(v)));
+  files.forEach((k) => form.append(k, new Blob([fileContent], { type: "image/png" }), `${k}.png`));
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const res = await fetch(`${baseUrl}/api/drivers/register`, { method: "POST", headers, body: form });
+  return { status: res.status, body: await res.json().catch(() => ({})) };
+};
+
+module.exports = { baseTestEnv, makeClient, randomPassword, registerVerified, applyDriver, lastCodeFor, DOC_KEYS, PNG };

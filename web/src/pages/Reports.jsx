@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { getRides, getUsers } from "../api";
-import { Card, Empty, Loading } from "../components/ui";
+import { Card, Empty, Loading, StatCard } from "../components/ui";
 
 const startOf = (d, dayOffset) => { const x = new Date(d); x.setDate(x.getDate() - dayOffset); x.setHours(0, 0, 0, 0); return x; };
 
@@ -89,10 +89,10 @@ export default function Reports() {
       </div>
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Card><p className="text-xs text-slate-500">Revenue</p><p className="text-lg font-extrabold">{analytics.revenue.toLocaleString()} RWF</p></Card>
-        <Card><p className="text-xs text-slate-500">Completed trips</p><p className="text-lg font-extrabold">{rides.filter((r) => r.status === "completed").length}</p></Card>
-        <Card><p className="text-xs text-slate-500">Cancellation rate</p><p className="text-lg font-extrabold">{rides.length ? Math.round((analytics.cancelled / rides.length) * 100) : 0}%</p></Card>
-        <Card><p className="text-xs text-slate-500">Avg fare</p><p className="text-lg font-extrabold">{analytics.avgFare.toLocaleString()} RWF</p></Card>
+        <StatCard label="Revenue" value={`${analytics.revenue.toLocaleString()} RWF`} icon="coins" tone="green" />
+        <StatCard label="Completed trips" value={rides.filter((r) => r.status === "completed").length} icon="checkCircle" tone="green" />
+        <StatCard label="Cancellation rate" value={`${rides.length ? Math.round((analytics.cancelled / rides.length) * 100) : 0}%`} icon="xCircle" tone="red" />
+        <StatCard label="Avg fare" value={`${analytics.avgFare.toLocaleString()} RWF`} icon="tag" tone="primary" />
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, TextInput, ActivityIndicator } from "react-native";
-import { StatusBar } from "expo-status-bar";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, TextInput, ActivityIndicator } from "../../ui/native";
+import { StatusBar } from "../../ui/statusBar";
+import MaterialCommunityIcons from "../../ui/icons";
 import * as Location from "expo-location";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { sendSos, shareTripSafety, getTrustedContacts, addTrustedContact, deleteTrustedContact } from "../../services/api";
@@ -111,7 +111,7 @@ export function ClientSafetyScreen({ navigation }) {
           <View key={c._id || c.id} style={styles.contactRow}>
             <View style={{ flex: 1 }}>
               <Text style={styles.contactName}>{c.name}</Text>
-              <Text style={styles.contactMeta}>{c.phone}{c.relation ? ` • ${c.relation}` : ""}</Text>
+              <Text style={styles.contactMeta}>{c.phone}{c.relation ? ` â€¢ ${c.relation}` : ""}</Text>
             </View>
             <TouchableOpacity onPress={() => removeContact(c._id || c.id)}><Text style={styles.remove}>Remove</Text></TouchableOpacity>
           </View>

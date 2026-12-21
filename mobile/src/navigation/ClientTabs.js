@@ -1,7 +1,8 @@
 import React from "react";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createDrawerNavigator } from "@react-navigation/drawer";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import { getFocusedRouteNameFromRoute } from "@react-navigation/native";
+import MaterialCommunityIcons from "../ui/icons";
 import { ClientHomeScreen } from "../screens/client/ClientHomeScreen";
 import { ClientBookRideScreen } from "../screens/client/ClientBookRideScreen";
 import { ClientMyRidesScreen } from "../screens/client/ClientMyRidesScreen";
@@ -14,11 +15,19 @@ import { radius } from "../theme/colors";
 import { TabIcon } from "../components/TabIcon";
 import { ClientDrawerContent } from "./ClientDrawerContent";
 import { HamburgerButton } from "../components/HamburgerButton";
+import { themedNavigator } from "../ui/navigation";
 
-const Tab = createBottomTabNavigator();
-const Drawer = createDrawerNavigator();
+const Tab = themedNavigator(createBottomTabNavigator());
+const Drawer = themedNavigator(createDrawerNavigator());
 
-function ClientBottomTabs() {
+// Opens the sidebar when the menu button on a screen outside the panel
+// (Safety, Chat, Trip, ...) brings the user back here.
+function ClientBottomTabs({ navigation, route }) {
+  const openMenu = route?.params?.openMenu;
+  React.useEffect(() => {
+    if (openMenu) navigation.openDrawer();
+  }, [openMenu, navigation]);
+
   return (
     <Tab.Navigator
       screenOptions={{
@@ -78,9 +87,10 @@ export function ClientTabs() {
       drawerContent={(props) => <ClientDrawerContent {...props} />}
       screenOptions={{
         headerShown: true,
-        headerLeft: ({ navigation }) => <HamburgerButton navigation={navigation} />,
+        headerLeft: () => <HamburgerButton />,
         headerStyle: { backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border, elevation: 0, shadowOpacity: 0 },
-        headerTitleStyle: { fontSize: 18, fontWeight: "800", color: Colors.textPrimary, flex: 1 },
+        headerTitleAlign: "left",
+        headerTitleStyle: { fontSize: 18, fontWeight: "800", color: Colors.textPrimary },
         headerLeftContainerStyle: { paddingLeft: 8 },
         drawerStyle: { width: 210, backgroundColor: Colors.white },
         drawerActiveBackgroundColor: Colors.lightGrey,
@@ -89,7 +99,15 @@ export function ClientTabs() {
         labelStyle: { fontSize: 14, fontWeight: "600", color: Colors.textSecondary },
       }}
     >
-      <Drawer.Screen name="ClientHome" component={ClientBottomTabs} />
+      <Drawer.Screen
+        name="ClientHome"
+        component={ClientBottomTabs}
+        options={({ route }) => ({
+          title: "DIRECT RIDE",
+          // The Home map has its own top bar (menu, logo, language): don't add a second one.
+          headerShown: (getFocusedRouteNameFromRoute(route) ?? "ClientHome") !== "ClientHome",
+        })}
+      />
     </Drawer.Navigator>
   );
 }

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { getWithdrawals, approveWithdrawal, getRides } from "../api";
-import { Card, Badge, Button, Empty, Loading } from "../components/ui";
+import { Card, Badge, Button, Empty, Loading, StatCard } from "../components/ui";
 
 export default function Payments() {
   const [withdrawals, setWithdrawals] = useState([]);
@@ -37,10 +37,10 @@ export default function Payments() {
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card><p className="text-xs text-slate-500">Platform revenue</p><p className="text-xl font-extrabold">{revenue.toLocaleString()} RWF</p></Card>
-        <Card><p className="text-xs text-slate-500">Cash rides</p><p className="text-xl font-extrabold">{cash.toLocaleString()} RWF</p></Card>
-        <Card><p className="text-xs text-slate-500">Digital / mobile money</p><p className="text-xl font-extrabold">{digital.toLocaleString()} RWF</p></Card>
-        <Card><p className="text-xs text-slate-500">Completed trips</p><p className="text-xl font-extrabold">{completed.length}</p></Card>
+        <StatCard label="Platform revenue" value={`${revenue.toLocaleString()} RWF`} icon="coins" tone="green" />
+        <StatCard label="Cash rides" value={`${cash.toLocaleString()} RWF`} icon="banknote" tone="primary" />
+        <StatCard label="Digital / mobile money" value={`${digital.toLocaleString()} RWF`} icon="wallet" tone="blue" />
+        <StatCard label="Completed trips" value={completed.length} icon="checkCircle" tone="green" />
       </div>
 
       <Card>
@@ -57,8 +57,8 @@ export default function Payments() {
                     <td className="py-2">{w.method || "mobile_money"}</td>
                     <td className="py-2"><Badge tone={w.status === "approved" ? "green" : w.status === "rejected" ? "red" : "amber"}>{w.status}</Badge></td>
                     <td className="py-2">
-                      {w.status !== "approved" ? <Button className="px-2 py-1" onClick={() => approve(w._id, "approved")}>Approve</Button> : null}
-                      {w.status !== "rejected" ? <Button variant="danger" className="px-2 py-1" onClick={() => approve(w._id, "rejected")}>Reject</Button> : null}
+                      {w.status !== "approved" ? <Button icon="check" size="sm" onClick={() => approve(w._id, "approved")}>Approve</Button> : null}
+                      {w.status !== "rejected" ? <Button icon="x" variant="danger" size="sm" onClick={() => approve(w._id, "rejected")}>Reject</Button> : null}
                     </td>
                   </tr>
                 ))}

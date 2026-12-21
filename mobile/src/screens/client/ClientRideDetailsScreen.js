@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Alert, ScrollView, Image } from "react-native";
-import { StatusBar } from "expo-status-bar";
+import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Alert, ScrollView, Image } from "../../ui/native";
+import { StatusBar } from "../../ui/statusBar";
 import { useRoute, useNavigation } from "@react-navigation/native";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
-import { getRideById, cancelRide, rebookRide, rescheduleRide, confirmRidePayment } from "../../services/api";
+import { getRideById, cancelRide, rebookRide, rescheduleRide } from "../../services/api";
+import { PayRideSheet } from "../../components/payments/PaymentUI";
+import { PAYMENT_STATUS_LABEL, methodLabel, rwf } from "../../constants/payments";
 import { MapPanel } from "../../components/MapPanel";
 import { useLanguage } from "../../components/LanguageContext";
 
@@ -64,17 +66,8 @@ export function ClientRideDetailsScreen() {
     }
   };
 
-  const onPay = async () => {
-    try {
-      setRefreshing(true);
-      await confirmRidePayment(rideId, ride.paymentMethod || "mobile_money");
-      setRefreshing(false);
-      Alert.alert("Payment confirmed", "Payment has been recorded.", [{ text: "OK", onPress: load }]);
-    } catch (e) {
-      setRefreshing(false);
-      Alert.alert("Payment failed", e.message || "Could not confirm payment");
-    }
-  };
+  const [payOpen, setPayOpen] = useState(false);
+  const onPay = () => setPayOpen(true);
 
   const onCallDriver = () => {
     const phone = ride?.driver?.phone;
@@ -228,12 +221,12 @@ export function ClientRideDetailsScreen() {
           </View>
           <View style={styles.driverCard}>
             <View style={styles.fieldRow}>
-              <Text style={styles.fieldLabel}>Vehicle Type</Text>
-              <Text style={styles.fieldValue}>{driver?.vehicleType || "-"}</Text>
+              <Text style={styles.fieldLabel}>{ride.categorySnapshot?.name ? "Vehicle category" : "Vehicle Type"}</Text>
+              <Text style={styles.fieldValue}>{ride.categorySnapshot?.name ? `${ride.categorySnapshot.name}${ride.passengers ? ` · ${ride.passengers} pax` : ""}` : driver?.vehicleType || "-"}</Text>
             </View>
             <View style={styles.fieldRow}>
               <Text style={styles.fieldLabel}>Registration</Text>
-              <Text style={styles.fieldValue}>{driver?.plateNumber || ride.assignedPlateNumber || "-"}</Text>
+              <Text style={styles.fieldValue}>{ride.assignedPlateNumber || driver?.plateNumber || "-"}</Text>
             </View>
           </View>
         </View>
@@ -257,17 +250,30 @@ export function ClientRideDetailsScreen() {
             )}
             <View style={styles.fareRow}>
               <Text style={styles.fareLabel}>Payment Method</Text>
-              <Text style={styles.fareValue}>{String(ride.paymentMethod || "cash").replace(/_/g, " ").toUpperCase()}</Text>
+              <Text style={styles.fareValue}>{methodLabel(ride.paymentMethod || "cash")}</Text>
             </View>
             <View style={styles.fareRow}>
               <Text style={styles.fareLabel}>Payment Status</Text>
               <Text style={[styles.fareValue, { color: ride.paymentStatus === "paid" ? Colors.success : Colors.textSecondary, fontWeight: "700" }]}>
-                {String(ride.paymentStatus || "pending").toUpperCase()}
+                {PAYMENT_STATUS_LABEL[ride.paymentStatus || "pending"] || ride.paymentStatus}
               </Text>
             </View>
+            {ride.voucherCode ? (
+              <View style={styles.fareRow}>
+                <Text style={styles.fareLabel}>Voucher</Text>
+                <Text style={styles.fareValue}>{ride.voucherCode}{ride.discount ? ` (−${rwf(ride.discount)})` : ""}</Text>
+              </View>
+            ) : null}
+            {ride.paymentStatus === "paid" ? (
+              <View style={styles.fareRow}>
+                <Text style={styles.fareLabel}>Amount paid</Text>
+                <Text style={styles.fareValue}>{rwf(ride.amountPaid ?? fare)}</Text>
+              </View>
+            ) : null}
+            {ride.paymentError && ride.paymentStatus !== "paid" ? <Text style={styles.payErrorText}>Last payment: {ride.paymentError}</Text> : null}
             {canPay && (
               <TouchableOpacity style={styles.payBtn} onPress={onPay}>
-                <Text style={styles.payText}>Confirm / Pay {fare.toLocaleString()} RWF</Text>
+                <Text style={styles.payText}>{ride.paymentStatus === "processing" ? PAYMENT_STATUS_LABEL.processing : `Pay ${fare.toLocaleString()} RWF`}</Text>
               </TouchableOpacity>
             )}
             {ride.paymentStatus === "paid" && (
@@ -331,6 +337,7 @@ export function ClientRideDetailsScreen() {
 
         <View style={{ paddingBottom: spacing.xl }} />
       </ScrollView>
+      <PayRideSheet ride={ride} visible={payOpen} onClose={() => { setPayOpen(false); load(); }} onPaid={load} />
     </View>
   );
 }
@@ -379,6 +386,7 @@ const styles = StyleSheet.create({
   fareValue: { fontSize: 13, fontWeight: "700", color: Colors.textPrimary },
   payBtn: { backgroundColor: Colors.primary, paddingVertical: 12, borderRadius: radius.md, alignItems: "center", marginTop: spacing.md },
   payText: { color: "#fff", fontWeight: "800", fontSize: 14 },
+  payErrorText: { color: Colors.danger, fontSize: 12, marginTop: 6 },
   paidBadge: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#dcfce7", paddingVertical: 10, paddingHorizontal: 12, borderRadius: radius.md, marginTop: spacing.sm },
   paidText: { color: "#166534", fontWeight: "800", fontSize: 13 },
   timeline: { backgroundColor: Colors.white, borderRadius: radius.lg, padding: spacing.md, elevation: 1, borderWidth: 1, borderColor: Colors.border },

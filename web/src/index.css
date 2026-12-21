@@ -10,3 +10,7 @@
   background: #fff;
   padding: 1rem;
 }
+
+/* Space between table columns so neighbouring values never run together. */
+table th, table td { padding-right: 0.5rem; }
+table th:last-child, table td:last-child { padding-right: 0; }

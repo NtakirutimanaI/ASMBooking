@@ -1,4 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from "react";
+import { tr, setLanguage as setEngineLanguage, LANGUAGES, LANGUAGE_CODES } from "../i18n";
+import { setMode as setEngineMode } from "../theme/engine";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 const LanguageContext = createContext(null);
@@ -94,6 +96,17 @@ const translations = {
     from: "From",
     to: "To",
     distanceLabel: "Distance",
+    seats: "seats",
+    selected: "SELECTED",
+    tapToRetry: "Tap to retry",
+    noDriversNearby: "No drivers nearby",
+    temporarilyUnavailable: "Temporarily unavailable",
+    tooManyPassengers: "Too many passengers",
+    noCategoriesAvailable: "No vehicle categories are available right now.",
+    finalPriceOnRoute: "final price after you choose the destination",
+    chooseVehicleCategory: "Choose a vehicle category",
+    vehicleCategory: "Vehicle category",
+    upTo: "up to",
     priceLabel: "Price",
     adminAssignment: "Request sent to admin for driver assignment.",
     refresh: "Refresh",
@@ -144,9 +157,9 @@ const translations = {
     tracking: "Tracking",
     driverInfo: "Driver Info",
     journeyActions: "Journey Actions",
-    addPromo: "Add Promo",
+    addPromo: "Add voucher",
     enterPromoCode: "Enter your promo code below.",
-    promoCode: "Promo code",
+    promoCode: "Voucher code",
     apply: "Apply",
   },
   rw: {
@@ -417,42 +430,65 @@ const translations = {
   },
 };
 
+// Language + light/dark preferences for the whole app (saved on this device).
+// Changing either one re-renders every screen: RootNavigator keys the navigation tree on
+// `version` and restores the current screen.
+const LANGUAGE_KEY = "asmbooking-language";
+const THEME_KEY = "directride-theme";
+
 export function LanguageProvider({ children }) {
-  const [language, setLanguage] = useState(() => "en");
+  const [language, setLanguage] = useState("en");
+  const [theme, setTheme] = useState("light");
+  const [version, setVersion] = useState(0);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    const loadLanguage = async () => {
+    (async () => {
       try {
-        const stored = await AsyncStorage.getItem("asmbooking-language");
-        if (stored) setLanguage(stored);
-      } catch {}
+        const [lang, mode] = await Promise.all([AsyncStorage.getItem(LANGUAGE_KEY), AsyncStorage.getItem(THEME_KEY)]);
+        const code = LANGUAGE_CODES.includes(lang) ? lang : "en";
+        const m = mode === "dark" ? "dark" : "light";
+        setEngineLanguage(code); setEngineMode(m);
+        setLanguage(code); setTheme(m);
+      } catch {
+        // first start or storage unavailable: English, light
+      }
       setLoaded(true);
-    };
-    loadLanguage();
+    })();
   }, []);
 
+  // Old screens call t("someKey"); new code may pass English text. Both end up in tr().
   const t = useCallback((key, params = {}) => {
-    if (!loaded) return key;
-    let text = translations[language]?.[key] || translations.en[key] || key;
-    Object.entries(params).forEach(([k, v]) => {
-      text = text.replace(new RegExp(`\\{${k}\\}`, "g"), v);
-    });
+    let text = translations.en[key] || key;
+    text = tr(text);
+    Object.entries(params).forEach(([k, v]) => { text = text.replace(new RegExp(`\\{${k}\\}`, "g"), v); });
     return text;
-  }, [language, loaded]);
+  }, [language]);
 
-  const changeLanguage = useCallback(async (lang) => {
-    setLanguage(lang);
-    try {
-      await AsyncStorage.setItem("asmbooking-language", lang);
-    } catch {}
+  const changeLanguage = useCallback(async (code) => {
+    const next = LANGUAGE_CODES.includes(code) ? code : "en";
+    setEngineLanguage(next);
+    setLanguage(next);
+    setVersion((v) => v + 1);
+    try { await AsyncStorage.setItem(LANGUAGE_KEY, next); } catch { /* kept for this session */ }
   }, []);
 
-  return (
-    <LanguageContext.Provider value={{ language, t, changeLanguage, availableLanguages: ["en", "rw", "fr"] }}>
-      {children}
-    </LanguageContext.Provider>
-  );
+  const changeTheme = useCallback(async (mode) => {
+    const next = mode === "dark" ? "dark" : "light";
+    setEngineMode(next);
+    setTheme(next);
+    setVersion((v) => v + 1);
+    try { await AsyncStorage.setItem(THEME_KEY, next); } catch { /* kept for this session */ }
+  }, []);
+
+  const value = useMemo(() => ({
+    language, t, changeLanguage, availableLanguages: LANGUAGE_CODES, languages: LANGUAGES,
+    theme, isDark: theme === "dark", changeTheme, toggleTheme: () => changeTheme(theme === "dark" ? "light" : "dark"),
+    version,
+  }), [language, t, changeLanguage, theme, changeTheme, version]);
+
+  if (!loaded) return null;
+  return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 }
 
 export function useLanguage() {
@@ -460,5 +496,6 @@ export function useLanguage() {
   if (!context) throw new Error("useLanguage must be used within LanguageProvider");
   return context;
 }
+export const usePreferences = useLanguage;
 
 export { LanguageContext };

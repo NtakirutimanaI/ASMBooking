@@ -37,7 +37,8 @@
           "locationAlwaysAndWhenInUsePermission": "Allow DIRECT RIDE to use your location for ride matching."
         }
       ],
-      "expo-font"
+      "expo-font",
+      "expo-sharing"
     ]
   }
 }

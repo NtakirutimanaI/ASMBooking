@@ -1,8 +1,20 @@
-﻿import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { Platform } from "../ui/native";
 import { getProfile, login as apiLogin, register as apiRegister } from "../services/api";
 import { clearToken, getToken, setToken } from "../services/storage";
 
 const AuthContext = createContext(null);
+
+// When a passenger or driver signs in on the DIRECT RIDE web page, the web
+// sends them here with "#auth=<token>". Take the token once and remove it
+// from the address bar straight away. It is still checked with the server below.
+function takeWebSignInToken() {
+  if (Platform.OS !== "web" || typeof window === "undefined") return null;
+  const match = /[#&]auth=([^&]+)/.exec(window.location.hash || "");
+  if (!match) return null;
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  return decodeURIComponent(match[1]);
+}
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
@@ -11,6 +23,8 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     (async () => {
       try {
+        const handedOver = takeWebSignInToken();
+        if (handedOver) await setToken(handedOver);
         const token = await getToken();
         if (token) {
           const res = await getProfile();
@@ -25,19 +39,31 @@ export const AuthProvider = ({ children }) => {
     })();
   }, []);
 
-  const login = async (email, password) => {
-    const res = await apiLogin(email, password);
-    await setToken(res.data.token);
+  // identifier: email address or phone number.
+  // remember: false keeps the session for this app run only.
+  // reactivate: true signs in to a deactivated account and turns it back on.
+  const login = async (identifier, password, { remember = true, reactivate = false } = {}) => {
+    const res = await apiLogin(identifier, password, reactivate);
+    await setToken(res.data.token, { persist: remember });
     setUser(res.data);
     return res.data;
   };
 
-  const register = async (payload) => {
+  // deferUser: keep the new account signed in on the server side but stay on the
+  // current screen (used by the driver sign-up, which continues with the application).
+  const register = async (payload, { deferUser = false } = {}) => {
     const res = await apiRegister(payload);
     await setToken(res.data.token);
-    setUser(res.data);
+    if (!deferUser) setUser(res.data);
     return res.data;
   };
+
+  // Reloads the signed-in account from the server (role, verification status, ...).
+  const refreshUser = useCallback(async () => {
+    const res = await getProfile();
+    setUser(res.data);
+    return res.data;
+  }, []);
 
   const logout = async () => {
     await clearToken();
@@ -45,7 +71,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, setUser, loading, login, register, logout }}>
+    <AuthContext.Provider value={{ user, setUser, loading, login, register, refreshUser, logout }}>
       {children}
     </AuthContext.Provider>
   );

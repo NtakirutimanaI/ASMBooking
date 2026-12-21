@@ -1,5 +1,5 @@
 import React from "react";
-import { Modal, View, Text, TouchableOpacity, StyleSheet } from "react-native";
+import { Modal, View, Text, TouchableOpacity, StyleSheet } from "../ui/native";
 import { Colors, spacing, radius } from "../theme/colors";
 
 export function AppMenuModal({ visible, onClose, title, items }) {

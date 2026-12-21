@@ -2,9 +2,9 @@ import React, { useEffect, useState, useCallback } from "react";
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, TextInput, Alert,
   ActivityIndicator, Linking, Platform, SafeAreaView, StatusBar,
-} from "react-native";
+} from "../../ui/native";
 import { useFocusEffect } from "@react-navigation/native";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { MapPanel } from "../../components/MapPanel";
 import {
@@ -14,6 +14,7 @@ import {
   startTrip,
   completeRide,
 } from "../../services/api";
+import { methodLabel } from "../../constants/payments";
 
 const NAVY = "#101C32";
 const GREEN = "#16A34A";
@@ -133,7 +134,7 @@ export function DriverTripScreen({ route, navigation }) {
 
   const fare = Number(ride.fare || 0);
   const distance = ride.distance ? `${ride.distance} km` : "-";
-  const payment = `${ride.paymentMethod || "cash"} • ${ride.paymentStatus || "pending"}`;
+  const payment = `${methodLabel(ride.paymentMethod || "cash")} • ${ride.paymentStatus || "pending"}`;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -208,6 +209,12 @@ export function DriverTripScreen({ route, navigation }) {
               <Text style={styles.metaLabel}>Estimated fare</Text>
               <Text style={styles.metaVal}>{formatMoney(fare)}</Text>
             </View>
+            {ride.categorySnapshot?.name ? (
+              <View style={styles.metaItem}>
+                <Text style={styles.metaLabel}>Category</Text>
+                <Text style={styles.metaVal}>{ride.categorySnapshot.name}{ride.passengers ? ` · ${ride.passengers} pax` : ""}</Text>
+              </View>
+            ) : null}
             <View style={styles.metaItem}>
               <Text style={styles.metaLabel}>Payment</Text>
               <Text style={styles.metaVal}>{payment}</Text>

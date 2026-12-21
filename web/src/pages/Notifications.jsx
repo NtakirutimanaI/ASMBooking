@@ -38,14 +38,14 @@ export default function Notifications() {
       <Card>
         <h2 className="mb-3 text-base font-extrabold">Send notification</h2>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Input label="User ID (leave blank for all users)" value={form.userId} onChange={(e) => setForm({ ...form, userId: e.target.value })} />
+          <Input label="User ID (leave blank for all users)" value={form.userId} placeholder="Blank = all users" onChange={(e) => setForm({ ...form, userId: e.target.value })} />
           <Select label="Type" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
             {TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
           </Select>
           <Input label="Title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Notification title" />
           <Textarea label="Message" value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} placeholder="Message body" rows={3} />
         </div>
-        <Button className="mt-3" onClick={send} disabled={sending}>{sending ? "Sending…" : "Send notification"}</Button>
+        <Button icon="send" className="mt-3" onClick={send} disabled={sending}>{sending ? "Sending…" : "Send notification"}</Button>
       </Card>
 
       <Card>
@@ -53,7 +53,7 @@ export default function Notifications() {
         <ul className="space-y-2 text-sm text-slate-600">
           <li>• Booking confirmation: "Your ride is confirmed. Please wait for the driver."</li>
           <li>• Driver approval: "Your driver application has been approved. You can now go online."</li>
-          <li>• Payment: "Payment received. Thank you for riding with ASMBooking."</li>
+          <li>• Payment: "Payment received. Thank you for riding with DIRECT RIDE."</li>
           <li>• Promotional: "Get 20% off your first ride with code WELCOME20."</li>
           <li>• Emergency: "Emergency maintenance in progress. Some rides may be delayed."</li>
         </ul>

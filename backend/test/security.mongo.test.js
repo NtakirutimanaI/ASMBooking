@@ -6,6 +6,12 @@ const { execFileSync } = require("child_process");
 const { MongoMemoryServer } = require("mongodb-memory-server");
 const { baseTestEnv, makeClient, randomPassword } = require("./helpers");
 const { registerSecurityTests } = require("./securityCases");
+const { registerAccountTests } = require("./accountCases");
+const { registerPaymentTests } = require("./paymentCases");
+const { registerAdminTests } = require("./adminCases");
+const { registerPolicyTests } = require("./policyCases");
+const { registerDocumentTests } = require("./documentCases");
+const { registerVehicleCategoryTests } = require("./vehicleCategoryCases");
 
 const { creds } = baseTestEnv();
 const ctx = { creds, mode: "mongo" };
@@ -40,6 +46,12 @@ after(async () => {
 });
 
 registerSecurityTests(ctx);
+registerAccountTests(ctx);
+registerPaymentTests(ctx);
+registerAdminTests(ctx);
+registerPolicyTests(ctx);
+registerDocumentTests(ctx);
+registerVehicleCategoryTests(ctx);
 
 test("MongoDB: passwords are stored as bcrypt hashes and never selected by default", async () => {
   const User = require("../src/models/User");
