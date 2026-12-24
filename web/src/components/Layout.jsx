@@ -71,7 +71,7 @@ export default function Layout({ children }) {
       <aside className={`fixed inset-y-0 left-0 z-40 flex w-64 transform flex-col bg-white shadow-lg transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 lg:shadow-none lg:border-r lg:border-[#ECEEEF] ${open ? "translate-x-0" : "-translate-x-full"}`}>
         {/* Logo on top, then the account band (opens My account), as in the app menu */}
         <div className="flex items-center gap-2.5 border-b border-[#ECEEEF] px-4 py-3">
-          <img src="/direct_ride.png" alt="DIRECT RIDE" className="h-10 w-10 shrink-0 object-contain" />
+          <img src="/direct_ride.png" alt="" className="h-10 w-10 shrink-0 object-contain" />
           <span className="text-base font-black tracking-wide text-[#00566C]">DIRECT RIDE</span>
           <button className="ml-auto rounded p-1 text-slate-500 hover:bg-slate-100 lg:hidden" onClick={() => setOpen(false)} aria-label="Close menu"><Icon name="x" size={18} /></button>
         </div>
