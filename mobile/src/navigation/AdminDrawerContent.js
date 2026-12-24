@@ -43,7 +43,6 @@ const groups = [
   ] },
 ];
 
-const initials = (name) => String(name || "A").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 
 export function AdminDrawerContent({ navigation, state }) {
   const { user, logout } = useAuth();
@@ -60,16 +59,15 @@ export function AdminDrawerContent({ navigation, state }) {
     <View style={styles.container}>
       <SafeAreaView edges={["top"]} style={styles.header}>
         <MapLines opacity={0.08} />
-        {/* App logo at the very top of the menu */}
+        {/* App name on top; the logo sits in the account circle below */}
         <View style={styles.brandRow}>
-          <HeaderLogo size={30} />
           <Text style={styles.brandText} keepColor>DIRECT RIDE</Text>
         </View>
         <TouchableOpacity onPress={() => open("AdminProfile")} activeOpacity={0.85} style={styles.who} accessibilityRole="button" accessibilityLabel={t("My account")} testID="admin-drawer-account">
           <View style={styles.avatar}>
             {user?.profileImage
               ? <Image source={{ uri: user.profileImage }} style={styles.avatarImg} />
-              : <Text style={styles.initials} keepColor>{initials(user?.name)}</Text>}
+              : <HeaderLogo size={44} style={styles.avatarLogo} />}
           </View>
           <View style={styles.flex}>
             <Text style={styles.name} numberOfLines={1} keepColor>{user?.name || t("Admin")}</Text>
@@ -114,9 +112,9 @@ const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   header: { backgroundColor: Colors.primaryDark, overflow: "hidden" },
   who: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 16, paddingHorizontal: 16 },
-  avatar: { width: 56, height: 56, borderRadius: 28, backgroundColor: Colors.accent, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  avatar: { width: 56, height: 56, borderRadius: 28, backgroundColor: "#FFFFFF", borderWidth: 2, borderColor: Colors.accent, alignItems: "center", justifyContent: "center", overflow: "hidden" },
   avatarImg: { width: 56, height: 56 },
-  initials: { color: Colors.primaryDark, fontSize: 20, fontWeight: "900" },
+  avatarLogo: { borderRadius: 0 },
   name: { color: Colors.accent, fontSize: 16, fontWeight: "800" },
   email: { color: "rgba(255,255,255,0.75)", fontSize: 12, marginTop: 2 },
   roleText: { color: Colors.accent, fontSize: 10, fontWeight: "800", letterSpacing: 1.4, marginTop: 4 },
