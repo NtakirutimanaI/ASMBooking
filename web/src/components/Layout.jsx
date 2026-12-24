@@ -69,11 +69,8 @@ export default function Layout({ children }) {
       {open ? <div className="fixed inset-0 z-30 bg-black/40 lg:hidden" onClick={() => setOpen(false)} /> : null}
 
       <aside className={`fixed inset-y-0 left-0 z-40 flex w-64 transform flex-col bg-white shadow-lg transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 lg:shadow-none lg:border-r lg:border-[#ECEEEF] ${open ? "translate-x-0" : "-translate-x-full"}`}>
-        {/* App name on top, then the account band with the logo (opens My account), as in the app menu */}
-        <div className="flex items-center gap-2.5 border-b border-[#ECEEEF] px-4 py-3">
-          <span className="text-base font-black tracking-wide text-[#00566C]">DIRECT RIDE</span>
-          <button className="ml-auto rounded p-1 text-slate-500 hover:bg-slate-100 lg:hidden" onClick={() => setOpen(false)} aria-label="Close menu"><Icon name="x" size={18} /></button>
-        </div>
+        {/* Account band with the logo at the top (opens My account), as in the app menu */}
+        <button className="absolute right-2 top-2 z-10 rounded p-1 text-white/70 hover:bg-white/10 lg:hidden" onClick={() => setOpen(false)} aria-label="Close menu"><Icon name="x" size={18} /></button>
         <NavLink to="/account" onClick={() => setOpen(false)} title="My account" className="flex items-center gap-3 bg-[#003D50] px-4 py-4 text-white hover:bg-[#00475D]">
           <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 border-[#F5A800] bg-white p-1.5"><img src="/direct_ride.png" alt="DIRECT RIDE" className="h-full w-full object-contain" /></span>
           <div className="min-w-0 flex-1">
