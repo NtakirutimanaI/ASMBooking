@@ -1,20 +1,22 @@
 import React from "react";
+import { View, Text } from "../ui/native";
+import { HeaderLogo } from "../components/BrandLogo";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createDrawerNavigator } from "@react-navigation/drawer";
 import { getFocusedRouteNameFromRoute } from "@react-navigation/native";
-import MaterialCommunityIcons from "../ui/icons";
 import { ClientHomeScreen } from "../screens/client/ClientHomeScreen";
 import { ClientBookRideScreen } from "../screens/client/ClientBookRideScreen";
+import { ClientPlanTripScreen } from "../screens/client/ClientPlanTripScreen";
+import { ClientTripMapScreen } from "../screens/client/ClientTripMapScreen";
 import { ClientMyRidesScreen } from "../screens/client/ClientMyRidesScreen";
-import { ClientProfileScreen } from "../screens/client/ClientProfileScreen";
 import { ClientWalletScreen } from "../screens/client/ClientWalletScreen";
-import { ClientNotificationsScreen } from "../screens/client/ClientNotificationsScreen";
 import { ClientPromotionsScreen } from "../screens/client/ClientPromotionsScreen";
 import { Colors } from "../theme/colors";
 import { radius } from "../theme/colors";
 import { TabIcon } from "../components/TabIcon";
 import { ClientDrawerContent } from "./ClientDrawerContent";
 import { HamburgerButton } from "../components/HamburgerButton";
+import { NotificationBell } from "../components/NotificationBell";
 import { themedNavigator } from "../ui/navigation";
 
 const Tab = themedNavigator(createBottomTabNavigator());
@@ -34,14 +36,16 @@ function ClientBottomTabs({ navigation, route }) {
         headerShown: false,
         tabBarActiveTintColor: Colors.primary,
         tabBarInactiveTintColor: Colors.textLight,
-        tabBarStyle: { backgroundColor: "#fff", borderTopWidth: 1, borderTopColor: Colors.border, paddingTop: 4, height: 64 },
+        // No bottom bar: every page is opened from the sidebar.
+        tabBarStyle: { display: "none" },
         tabBarLabelStyle: { fontSize: 9, fontWeight: "600", marginBottom: 2 },
       }}
     >
       <Tab.Screen
         name="ClientHome"
         component={ClientHomeScreen}
-        options={{ tabBarLabel: "Home", tabBarIcon: ({ color, focused }) => <TabIcon name={focused ? "home" : "home-outline"} color={color} size={22} /> }}
+        // Home is only the map; the other pages are in the sidebar.
+        options={{ tabBarStyle: { display: "none" }, tabBarLabel: "Home", tabBarIcon: ({ color, focused }) => <TabIcon name={focused ? "home" : "home-outline"} color={color} size={22} /> }}
       />
       <Tab.Screen
         name="MyRides"
@@ -54,19 +58,20 @@ function ClientBottomTabs({ navigation, route }) {
         options={{ tabBarLabel: "Wallet", tabBarIcon: ({ color, focused }) => <TabIcon name={focused ? "wallet" : "wallet-outline"} color={color} size={22} /> }}
       />
       <Tab.Screen
-        name="Notifications"
-        component={ClientNotificationsScreen}
-        options={{ tabBarLabel: "Notifications", tabBarIcon: ({ color, focused }) => <TabIcon name={focused ? "bell" : "bell-outline"} color={color} size={22} /> }}
-      />
-      <Tab.Screen
         name="Promotions"
         component={ClientPromotionsScreen}
         options={{ tabBarLabel: "Promotions", tabBarIcon: ({ color, focused }) => <TabIcon name={focused ? "gift" : "gift-outline"} color={color} size={22} /> }}
       />
       <Tab.Screen
-        name="ClientProfile"
-        component={ClientProfileScreen}
-        options={{ tabBarLabel: "Profile", tabBarIcon: ({ color, focused }) => <TabIcon name={focused ? "account" : "account-outline"} color={color} size={22} /> }}
+        name="PlanTrip"
+        component={ClientPlanTripScreen}
+        // The From / To page has its own back arrow and fills the screen.
+        options={{ tabBarStyle: { display: "none" }, tabBarItemStyle: { display: "none" }, tabBarLabel: "", tabBarIcon: () => null }}
+      />
+      <Tab.Screen
+        name="TripMap"
+        component={ClientTripMapScreen}
+        options={{ tabBarStyle: { display: "none" }, tabBarItemStyle: { display: "none" }, tabBarLabel: "", tabBarIcon: () => null }}
       />
       <Tab.Screen
         name="BookRide"
@@ -88,11 +93,18 @@ export function ClientTabs() {
       screenOptions={{
         headerShown: true,
         headerLeft: () => <HamburgerButton />,
+        headerRight: () => <NotificationBell style={{ marginRight: 8 }} />,
         headerStyle: { backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border, elevation: 0, shadowOpacity: 0 },
         headerTitleAlign: "left",
+        headerTitle: ({ children }) => (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <HeaderLogo size={30} />
+            <Text style={{ fontSize: 18, fontWeight: "800", color: Colors.textPrimary }} numberOfLines={1}>{children}</Text>
+          </View>
+        ),
         headerTitleStyle: { fontSize: 18, fontWeight: "800", color: Colors.textPrimary },
         headerLeftContainerStyle: { paddingLeft: 8 },
-        drawerStyle: { width: 210, backgroundColor: Colors.white },
+        drawerStyle: { width: "78%", maxWidth: 340, backgroundColor: Colors.white },
         drawerActiveBackgroundColor: Colors.lightGrey,
         drawerActiveTintColor: Colors.primary,
         drawerItemStyle: { borderRadius: radius.md, marginVertical: 2 },
@@ -105,7 +117,7 @@ export function ClientTabs() {
         options={({ route }) => ({
           title: "DIRECT RIDE",
           // The Home map has its own top bar (menu, logo, language): don't add a second one.
-          headerShown: (getFocusedRouteNameFromRoute(route) ?? "ClientHome") !== "ClientHome",
+          headerShown: !["ClientHome", "PlanTrip", "TripMap"].includes(getFocusedRouteNameFromRoute(route) ?? "ClientHome"),
         })}
       />
     </Drawer.Navigator>

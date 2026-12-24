@@ -5,7 +5,7 @@ import {
   setVehicleCategoryStatus, deleteVehicleCategory, uploadVehicleCategoryImage, removeVehicleCategoryImage,
   createFleetVehicle, updateFleetVehicle, removeFleetVehicle,
 } from "../api";
-import { Card, StatCard, Badge, Button, Input, Select, Textarea, Empty, Loading } from "../components/ui";
+import { Card, StatCard, Badge, Button, Input, Select, Textarea, Empty, Loading, Modal, Pager, usePaged } from "../components/ui";
 import Icon from "../components/Icon";
 
 const STATUS = {
@@ -22,8 +22,14 @@ const APP_ICONS = [
   ["human-female", "Woman"], ["camera", "Camera (tourism)"], ["taxi", "Taxi"], ["star-outline", "Star"],
 ];
 const EXAMPLE = { km: 5, min: 15 };
+// The passenger's trip map: first the service, then its level (Ride or VIP), then the categories.
+const SERVICES = [["request", "REQUEST"], ["outside_kigali", "OUTSIDE KIGALI"], ["rent", "RENT"]];
+const TIERS = [["ride", "RIDE"], ["vip", "VIP"]];
+const TIER_HINT = { ride: "RIDE: affordable cars at lower prices.", vip: "VIP: premium cars and service at higher prices." };
+const serviceLabel = (c) => `${(SERVICES.find(([v]) => v === c.service) || SERVICES[0])[1]} · ${(TIERS.find(([v]) => v === c.tier) || TIERS[0])[1]}`;
+
 const EMPTY = {
-  name: "", key: "", description: "", vehicleType: "car", icon: "car", capacity: 4, currency: "RWF",
+  name: "", key: "", description: "", vehicleType: "car", service: "request", tier: "ride", icon: "car", capacity: 4, currency: "RWF",
   baseFare: "", pricePerKm: "", pricePerMinute: 0, minimumFare: 0, averageSpeedKmh: 25, displayOrder: "",
   eligibleVehicleTypes: [], isAvailable: true,
 };
@@ -36,36 +42,14 @@ const fareFor = (c, km, min) => {
 const when = (v) => (v ? new Date(v).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 const titleCase = (s) => String(s || "").replace(/(^|[\s-])\w/g, (m) => m.toUpperCase());
 
-function Modal({ title, subtitle, onClose, children, wide, footer }) {
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={title} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={`flex max-h-[94vh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-xl sm:rounded-2xl ${wide ? "sm:max-w-5xl" : "sm:max-w-2xl"}`}>
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
-          <div className="min-w-0">
-            <h2 className="truncate text-lg font-extrabold text-slate-900">{title}</h2>
-            {subtitle ? <p className="text-xs text-slate-500">{subtitle}</p> : null}
-          </div>
-          <button className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" onClick={onClose} aria-label="Close"><Icon name="x" size={18} /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
-        {footer ? <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">{footer}</div> : null}
-      </div>
-    </div>
-  );
-}
-
-function Thumb({ cat, className = "h-28" }) {
+function Thumb({ cat, className = "h-28 w-full", compact = false }) {
   const [broken, setBroken] = useState(false);
-  if (cat.image && !broken) return <img src={cat.image} alt={cat.name} onError={() => setBroken(true)} className={`w-full rounded-xl bg-slate-100 object-cover ${className}`} />;
+  const round = compact ? "rounded-lg" : "rounded-xl";
+  if (cat.image && !broken) return <img src={cat.image} alt={cat.name} onError={() => setBroken(true)} className={`${round} bg-slate-100 object-cover ${className}`} />;
   return (
-    <div className={`flex w-full flex-col items-center justify-center gap-1 rounded-xl bg-gradient-to-br from-[#00566C]/10 to-emerald-50 text-[#00566C] ${className}`}>
-      <Icon name="car" size={34} strokeWidth={1.4} />
-      <span className="text-[10px] font-semibold uppercase tracking-wide text-[#00566C]/60">No photo</span>
+    <div className={`flex flex-col items-center justify-center gap-1 ${round} bg-gradient-to-br from-[#00566C]/10 to-emerald-50 text-[#00566C] ${className}`} title={compact ? "No photo" : undefined}>
+      <Icon name="car" size={compact ? 22 : 34} strokeWidth={1.4} />
+      {compact ? null : <span className="text-[10px] font-semibold uppercase tracking-wide text-[#00566C]/60">No photo</span>}
     </div>
   );
 }
@@ -151,7 +135,7 @@ export default function VehicleCategories() {
     const problem = validate(form);
     if (problem) { setFormError(problem); return; }
     const body = {
-      name: form.name, description: form.description, vehicleType: form.vehicleType, icon: form.icon, capacity: Number(form.capacity),
+      name: form.name, description: form.description, vehicleType: form.vehicleType, service: form.service || "request", tier: form.tier || "ride", icon: form.icon, capacity: Number(form.capacity),
       currency: form.currency, baseFare: Number(form.baseFare), pricePerKm: Number(form.pricePerKm), pricePerMinute: Number(form.pricePerMinute || 0),
       minimumFare: Number(form.minimumFare || 0), averageSpeedKmh: Number(form.averageSpeedKmh || 25), eligibleVehicleTypes: form.eligibleVehicleTypes,
       isAvailable: !!form.isAvailable, ...(form.displayOrder !== "" ? { displayOrder: Number(form.displayOrder) } : {}),
@@ -202,6 +186,24 @@ export default function VehicleCategories() {
     },
   });
 
+  // 15 per page by default: whole rows of 3 cards
+  // VIP should cost more than RIDE in the same service: compare the example trip with the
+  // published categories of the other level (a warning only; the admin decides).
+  const priceClash = useMemo(() => {
+    if (!form || form.baseFare === "" || form.pricePerKm === "") return "";
+    const svc = form.service || "request"; const tr = form.tier || "ride";
+    const mine = fareFor({ ...form, baseFare: Number(form.baseFare), pricePerKm: Number(form.pricePerKm), pricePerMinute: Number(form.pricePerMinute || 0), minimumFare: Number(form.minimumFare || 0) }, EXAMPLE.km, EXAMPLE.min);
+    const others = list.filter((c) => c._id !== form._id && c.status === "published" && (c.service || "request") === svc && (c.tier || "ride") !== tr).map((c) => ({ c, fare: fareFor(c, EXAMPLE.km, EXAMPLE.min) }));
+    if (!others.length || !Number.isFinite(mine)) return "";
+    const svcName = (SERVICES.find(([v]) => v === svc) || SERVICES[0])[1];
+    if (tr === "vip") {
+      const top = others.reduce((a, b) => (b.fare > a.fare ? b : a));
+      return mine <= top.fare ? `This VIP price (${money(mine, form.currency)} for ${EXAMPLE.km} km) is not above ${top.c.name}, a ${svcName} RIDE category (${money(top.fare, top.c.currency)}). VIP is meant to cost more.` : "";
+    }
+    const low = others.reduce((a, b) => (b.fare < a.fare ? b : a));
+    return mine >= low.fare ? `This RIDE price (${money(mine, form.currency)} for ${EXAMPLE.km} km) is not below ${low.c.name}, a ${svcName} VIP category (${money(low.fare, low.c.currency)}). RIDE is meant to be cheaper.` : "";
+  }, [form, list]);
+  const pagedCats = usePaged(shown, { size: 15, resetKey: `${q}|${status}|${sort}` });
   if (loading) return <Loading />;
 
   const statusFilters = [["", "Active"], ["published", "Published"], ["draft", "Drafts"], ["unpublished", "Unpublished"], ["archived", "Archived"], ["all", "All"]];
@@ -219,11 +221,11 @@ export default function VehicleCategories() {
       {error ? <div className="flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert"><span>{error}</span><button className="font-semibold" onClick={() => setError("")}>Dismiss</button></div> : null}
       {msg ? <div className="flex items-start justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status"><span>{msg}</span><button className="font-semibold" onClick={() => setMsg("")}>Dismiss</button></div> : null}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label="Published categories" value={counts.published || 0} hint={`${counts.draft || 0} draft · ${counts.unpublished || 0} unpublished`} icon="checkCircle" tone="green" />
-        <StatCard label="Registered vehicles" value={totals.vehicles} hint="Active vehicles in shown categories" icon="car" tone="primary" />
-        <StatCard label="Available now" value={totals.available} hint="Online, approved and free drivers" icon="signal" tone="blue" />
-        <StatCard label="Bookings (30 days)" value={totals.bookings30} hint="In the categories shown" icon="route" tone="amber" />
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <StatCard label="Published categories" value={counts.published || 0} hint={`${counts.draft || 0} draft · ${counts.unpublished || 0} unpublished`} icon="checkCircle" tone="green" compact />
+        <StatCard label="Registered vehicles" value={totals.vehicles} hint="Active vehicles in shown categories" icon="car" tone="primary" compact />
+        <StatCard label="Available now" value={totals.available} hint="Online, approved and free drivers" icon="signal" tone="blue" compact />
+        <StatCard label="Bookings (30 days)" value={totals.bookings30} hint="In the categories shown" icon="route" tone="amber" compact />
       </div>
 
       <Card>
@@ -252,48 +254,49 @@ export default function VehicleCategories() {
       {!shown.length ? (
         <Card><Empty icon="car">{q ? "No category matches your search." : status === "archived" ? "No archived categories." : "No vehicle categories yet. Add the first one."}</Empty></Card>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 2xl:grid-cols-3">
-          {shown.map((c) => {
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+          {pagedCats.rows.map((c) => {
             const s = STATUS[c.status] || STATUS.draft;
             const st = c.stats || {};
+            const arrivalTitle = st.avgArrivalMin != null ? `Average time from request to driver arrival over ${st.arrivalSamples} trip(s), last 90 days` : "Shown to passengers from the nearest available driver";
             return (
-              <div key={c._id} className="card flex flex-col gap-3" data-testid={`vc-card-${c.key}`}>
-                <div className="relative">
-                  <Thumb cat={c} />
-                  <div className="absolute left-2 top-2 flex flex-wrap gap-1">
-                    <Badge tone={s.tone} dot>{s.label}</Badge>
-                    {c.isAvailable === false && c.status !== "archived" ? <Badge tone="red">Unavailable</Badge> : null}
+              <div key={c._id} className="card flex flex-col gap-2 !p-3" data-testid={`vc-card-${c.key}`}>
+                <div className="flex items-start gap-3">
+                  <Thumb cat={c} compact className="h-14 w-20 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h3 className="truncate text-sm font-extrabold text-slate-900" title={c.name}>{c.name}</h3>
+                      <span className="shrink-0 text-[11px] text-slate-400">#{c.displayOrder || 0}</span>
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap gap-1">
+                      <Badge tone={s.tone} dot>{s.label}</Badge>
+                      <Badge tone={c.tier === "vip" ? "amber" : "blue"}>{serviceLabel(c)}</Badge>
+                      {c.isAvailable === false && c.status !== "archived" ? <Badge tone="red">Unavailable</Badge> : null}
+                    </div>
+                    <p className="mt-0.5 truncate text-[11px] text-slate-500" title={c.description || ""}>{c.description || "No description."}</p>
                   </div>
                 </div>
-                <div className="min-w-0">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <h3 className="truncate text-base font-extrabold text-slate-900" title={c.name}>{c.name}</h3>
-                    <span className="shrink-0 text-xs text-slate-400">#{c.displayOrder || 0}</span>
-                  </div>
-                  <p className="line-clamp-2 min-h-[2.5rem] text-xs text-slate-500">{c.description || "No description."}</p>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-slate-50 px-2 py-1.5 text-xs text-slate-600">
+                  <span><b className="text-slate-800">{c.capacity}</b> seats</span>
+                  <span className="text-slate-300">·</span>
+                  <span title={`Example trip: ${EXAMPLE.km} km, ${EXAMPLE.min} min`}><b className="text-slate-800">{money(fareFor(c, EXAMPLE.km, EXAMPLE.min), c.currency)}</b> / {EXAMPLE.km} km</span>
+                  <span className="text-slate-300">·</span>
+                  <span title={arrivalTitle}>Arrival <b className="text-slate-800">{st.avgArrivalMin != null ? `~${st.avgArrivalMin} min` : "Live"}</b></span>
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="rounded-lg bg-slate-50 px-1 py-2"><p className="text-[10px] font-semibold uppercase text-slate-400">Seats</p><p className="text-sm font-extrabold text-slate-800">{c.capacity}</p></div>
-                  <div className="rounded-lg bg-slate-50 px-1 py-2" title={`Example trip: ${EXAMPLE.km} km, ${EXAMPLE.min} min`}><p className="text-[10px] font-semibold uppercase text-slate-400">Est. {EXAMPLE.km} km</p><p className="truncate text-sm font-extrabold text-slate-800">{money(fareFor(c, EXAMPLE.km, EXAMPLE.min), c.currency)}</p></div>
-                  <div className="rounded-lg bg-slate-50 px-1 py-2" title={st.avgArrivalMin != null ? `Average time from request to driver arrival over ${st.arrivalSamples} trip(s), last 90 days` : "Shown to passengers from the nearest available driver"}>
-                    <p className="text-[10px] font-semibold uppercase text-slate-400">Arrival</p>
-                    <p className="text-sm font-extrabold text-slate-800">{st.avgArrivalMin != null ? `~${st.avgArrivalMin} min` : "Live"}</p>
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
+                <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] text-slate-600">
                   <span>Base {money(c.baseFare, c.currency)}</span>
                   <span>{money(c.pricePerKm, c.currency)}/km</span>
                   {c.pricePerMinute ? <span>{money(c.pricePerMinute, c.currency)}/min</span> : null}
                   {c.minimumFare ? <span>Min {money(c.minimumFare, c.currency)}</span> : null}
                 </div>
-                <div className="flex flex-wrap gap-x-3 gap-y-1 border-t border-slate-100 pt-2 text-xs text-slate-500">
+                <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 border-t border-slate-100 pt-1.5 text-[11px] text-slate-500">
                   <span><b className="text-slate-700">{st.activeVehicles || 0}</b> vehicles</span>
                   <span><b className="text-slate-700">{st.availableNow || 0}</b> available now</span>
                   <span><b className="text-slate-700">{st.bookings || 0}</b> bookings</span>
                   <span><b className="text-slate-700">{money(st.revenue)}</b> revenue</span>
                 </div>
-                <div className="mt-auto flex flex-wrap gap-1.5">
-                  <Button size="sm" variant="secondary" icon="eye" onClick={() => openDetail(c)}>Details & vehicles</Button>
+                <div className="mt-auto flex flex-wrap gap-1">
+                  <Button size="sm" variant="secondary" icon="eye" title="Details & vehicles" onClick={() => openDetail(c)}>Details</Button>
                   {c.status !== "archived" ? <Button size="sm" variant="secondary" icon="pencil" onClick={() => startEdit(c)}>Edit</Button> : null}
                   {["draft", "unpublished"].includes(c.status) ? <Button size="sm" icon="send" disabled={busy === `st-${c._id}`} onClick={() => changeStatus(c, "published")}>Publish</Button> : null}
                   {c.status === "published" ? <Button size="sm" variant="secondary" icon="eyeOff" disabled={busy === `st-${c._id}`} onClick={() => changeStatus(c, "unpublished")}>Unpublish</Button> : null}
@@ -305,6 +308,7 @@ export default function VehicleCategories() {
           })}
         </div>
       )}
+      <Pager paged={pagedCats} label="categories" />
 
       {form ? (
         <Modal title={form._id ? `Edit ${form.name || "category"}` : "Add New Category"} subtitle={form._id ? `Code ${form.key} · ${STATUS[form.status]?.label || ""}` : "Save as a draft to prepare it, or publish it to make it bookable."}
@@ -349,7 +353,7 @@ function CategoryForm({ form, setF, toggleType, options, file, setFile, error })
       {error ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{error}</p> : null}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-[180px_1fr]">
         <div className="space-y-2">
-          <Thumb cat={{ ...form, image: preview || form.image }} className="h-32" />
+          <Thumb cat={{ ...form, image: preview || form.image }} className="h-32 w-full" />
           <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid="vc-form-file" />
           <Button size="sm" variant="secondary" icon="upload" className="w-full" onClick={() => fileRef.current?.click()}>{form.image || file ? "Change photo" : "Upload photo"}</Button>
           {file ? <p className="truncate text-[11px] text-slate-500" title={file.name}>{file.name} · {(file.size / 1024).toFixed(0)} KB</p> : <p className="text-[11px] text-slate-400">JPG, PNG or WebP, up to 5 MB. Wide photos (4:3) look best.</p>}
@@ -358,6 +362,16 @@ function CategoryForm({ form, setF, toggleType, options, file, setFile, error })
           <Input label="Vehicle / category name *" value={form.name} onChange={setF("name")} maxLength={60} placeholder="e.g. Ride – 4 Seats" />
           {form._id ? <Input label="Code" value={form.key} disabled /> : <Input label="Code (optional)" value={form.key} onChange={setF("key")} maxLength={40} placeholder="made from the name" />}
           <div className="sm:col-span-2"><Textarea label="Description" rows={2} value={form.description} onChange={setF("description")} maxLength={300} placeholder="What passengers get with this category" /></div>
+          <Select label="Service in the app (trip map button)" value={form.service || "request"} onChange={setF("service")}>
+            {SERVICES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </Select>
+          <div>
+            <Select label="Level (inside the service)" value={form.tier || "ride"} onChange={setF("tier")}>
+              {TIERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </Select>
+            <p className="mt-1 text-[11px] text-slate-500">{TIER_HINT[form.tier || "ride"]}</p>
+          </div>
+          {priceClash ? <p className="sm:col-span-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800" data-testid="vc-price-clash">{priceClash}</p> : null}
           <Select label="Vehicle type" value={form.vehicleType} onChange={setF("vehicleType")}>
             {(options?.vehicleKinds || ["car"]).map((k) => <option key={k} value={k}>{titleCase(k)}</option>)}
           </Select>
@@ -415,6 +429,7 @@ function CategoryDetail({ detail, options, onClose, onEdit, onRefresh, onStatus,
   const [busy, setBusy] = useState("");
   const [imgErr, setImgErr] = useState("");
   const fileRef = useRef(null);
+  const pagedVehicles = usePaged(detail.vehicles || [], { size: 5, resetKey: detail._id });
   if (detail.loading) return <Modal title={detail.name} onClose={onClose} wide><Loading /></Modal>;
   const st = detail.stats || {};
   const s = STATUS[detail.status] || STATUS.draft;
@@ -473,7 +488,7 @@ function CategoryDetail({ detail, options, onClose, onEdit, onRefresh, onStatus,
       </>}>
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_1fr]">
         <div className="space-y-2">
-          <Thumb cat={detail} className="h-40" />
+          <Thumb cat={detail} className="h-40 w-full" />
           {!archived ? (
             <div className="flex gap-2">
               <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => pickImage(e.target.files?.[0])} data-testid="vc-detail-file" />
@@ -486,6 +501,7 @@ function CategoryDetail({ detail, options, onClose, onEdit, onRefresh, onStatus,
           <p className="text-xs text-slate-500">{s.hint}</p>
           <dl className="grid grid-cols-2 gap-x-3 gap-y-1 rounded-xl bg-slate-50 p-3 text-xs">
             <dt className="text-slate-500">Seats</dt><dd className="text-right font-semibold">{detail.capacity}</dd>
+            <dt className="text-slate-500">Service</dt><dd className="text-right font-semibold">{serviceLabel(detail)}</dd>
             <dt className="text-slate-500">Vehicle type</dt><dd className="text-right font-semibold">{titleCase(detail.vehicleType)}</dd>
             <dt className="text-slate-500">Base fare</dt><dd className="text-right font-semibold">{money(detail.baseFare, detail.currency)}</dd>
             <dt className="text-slate-500">Per km</dt><dd className="text-right font-semibold">{money(detail.pricePerKm, detail.currency)}</dd>
@@ -545,7 +561,7 @@ function CategoryDetail({ detail, options, onClose, onEdit, onRefresh, onStatus,
                     <tr><th className="px-3 py-2">Plate</th><th className="px-3 py-2">Vehicle</th><th className="px-3 py-2">Seats</th><th className="px-3 py-2">Driver</th><th className="px-3 py-2">Status</th><th className="px-3 py-2 text-right">Actions</th></tr>
                   </thead>
                   <tbody>
-                    {detail.vehicles.map((v) => (
+                    {pagedVehicles.rows.map((v) => (
                       <tr key={v._id} className="border-t border-slate-100">
                         <td className="px-3 py-2 font-bold text-slate-800">{v.plateNumber}</td>
                         <td className="px-3 py-2 text-slate-600">{[v.make, v.model, v.color, v.year].filter(Boolean).join(" · ") || "—"}</td>
@@ -568,6 +584,7 @@ function CategoryDetail({ detail, options, onClose, onEdit, onRefresh, onStatus,
                 </table>
               </div>
             )}
+            <Pager paged={pagedVehicles} label="vehicles" />
           </div>
         </div>
       </div>

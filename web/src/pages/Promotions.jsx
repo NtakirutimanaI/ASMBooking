@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { getPromotions, createPromotion } from "../api";
-import { Card, Badge, Button, Input, Select, Empty, Loading } from "../components/ui";
+import { Card, Badge, Button, Input, Select, Empty, Loading, Pager, usePaged } from "../components/ui";
 
 export default function Promotions() {
   const [promos, setPromos] = useState([]);
@@ -24,6 +24,7 @@ export default function Promotions() {
     } catch (e) { alert(e.message); }
   };
 
+  const pagedPromos = usePaged(promos);
   if (loading && !promos.length) return <Loading />;
 
   return (
@@ -54,7 +55,7 @@ export default function Promotions() {
             <table className="w-full text-sm">
               <thead><tr className="border-b text-left text-xs uppercase text-slate-500"><th className="py-2">Code</th><th className="py-2">Discount</th><th className="py-2">Uses</th><th className="py-2">Expires</th><th className="py-2">Status</th></tr></thead>
               <tbody>
-                {promos.map((p) => (
+                {pagedPromos.rows.map((p) => (
                   <tr key={String(p._id)} className="border-b border-slate-100">
                     <td className="py-2 font-mono font-semibold">{p.code}</td>
                     <td className="py-2">{p.discountType === "percent" ? `${p.discountValue}%` : `${p.discountValue} RWF`}</td>
@@ -67,6 +68,7 @@ export default function Promotions() {
             </table>
           </div>
         )}
+        <Pager paged={pagedPromos} label="promotions" />
       </Card>
     </div>
   );

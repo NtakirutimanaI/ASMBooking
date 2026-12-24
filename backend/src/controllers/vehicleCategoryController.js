@@ -48,8 +48,34 @@ exports.estimate = handle(async (req, res) => {
   const lat = Number(p.latitude ?? p.coordinates?.[1]);
   const lng = Number(p.longitude ?? p.coordinates?.[0]);
   const pickup = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { coordinates: [lng, lat] } : null;
-  const data = await VC.estimate({ pickup, distanceKm, durationMin, passengers });
-  res.json({ success: true, data, meta: { etaMethod: "straight-line distance from the nearest available driver, adjusted for roads", maxPickupKm: VC.MAX_PICKUP_KM } });
+  let data = await VC.estimate({ pickup, distanceKm, durationMin, passengers });
+  const meta = { etaMethod: "straight-line distance from the nearest available driver, adjusted for roads", maxPickupKm: VC.MAX_PICKUP_KM };
+  // With a destination, fares come from the pricing engine (real route and published prices).
+  if (b.dropoff && pickup) {
+    const PE = require("../utils/pricingEngine");
+    try {
+      const cats = (await VC.publishedCategories()).filter((c) => data.some((d) => d.key === c.key));
+      const result = await PE.calculate({ pickup: { ...(b.pickup || {}), coordinates: pickup.coordinates }, dropoff: b.dropoff, at: b.travelAt || null, categories: cats, passengers });
+      const quote = await PE.saveQuote(req.user.id, result);
+      data = data.map((d) => {
+        const f = quote.fares.find((x) => x.category.key === d.key);
+        return f ? { ...d, estimatedFare: f.total, fareBreakdown: f.breakdown, pricingPeriod: f.period } : d;
+      });
+      meta.quoteId = quote.quoteId;
+      meta.quoteExpiresAt = quote.expiresAt;
+      meta.route = quote.route;
+      meta.pickup = quote.pickup;
+      meta.dropoff = quote.dropoff;
+      meta.roads = quote.roads;
+      meta.zones = quote.zones;
+    } catch (e) {
+      if (!e.statusCode) throw e;
+      data = data.map((d) => ({ ...d, estimatedFare: null }));
+      meta.pricingError = e.message;
+      meta.pricingErrorCode = e.code || null;
+    }
+  }
+  res.json({ success: true, data, meta });
 });
 
 // The signed-in driver's registered vehicles and the published categories they can serve.
@@ -78,7 +104,7 @@ exports.adminList = handle(async (req, res) => {
   const stats = await VC.categoryStats(list);
   const counts = {};
   (await VC.listCategories({})).forEach((c) => { counts[c.status] = (counts[c.status] || 0) + 1; });
-  res.json({ success: true, data: list.map((c) => ({ ...c, stats: stats[String(c._id)] })), counts });
+  res.json({ success: true, data: list.map((c) => ({ ...c, service: VC.serviceOf(c), tier: VC.tierOf(c), stats: stats[String(c._id)] })), counts });
 });
 
 exports.adminGet = handle(async (req, res) => {
@@ -91,7 +117,7 @@ exports.adminGet = handle(async (req, res) => {
     const d = v.driver ? byId.get(String(v.driver)) : null;
     return { ...v, driverName: d?.name || "", driverPhone: d?.phone || "", driverOnline: !!d?.online, driverBusy: !!d?.busy, driverApproved: !!d?.approved, hasLocation: !!d?.location };
   });
-  res.json({ success: true, data: { ...c, stats: stats[String(c._id)], usage, vehicles: list } });
+  res.json({ success: true, data: { ...c, service: VC.serviceOf(c), tier: VC.tierOf(c), stats: stats[String(c._id)], usage, vehicles: list } });
 });
 
 exports.adminCreate = handle(async (req, res) => {

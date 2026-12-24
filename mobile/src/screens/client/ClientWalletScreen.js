@@ -1,167 +1,167 @@
-// Passenger wallet: balance, top-up with MTN MoMo / Airtel Money, the payment methods
-// DIRECT RIDE accepts, discount vouchers, wallet activity and paid rides.
+// Payments (sidebar): wallet balance and top-up, the payment methods with the default one
+// ticked (tap to make another the default, or add a mobile money number), wallet activity and
+// paid rides. Vouchers are entered when booking a ride, not here.
 import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "../../ui/native";
-import { SafeAreaView } from "../../ui/safeArea";
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "../../ui/native";
 import MaterialCommunityIcons from "../../ui/icons";
 import { useFocusEffect } from "@react-navigation/native";
 import { Colors } from "../../theme/colors";
 import { useAuth } from "../../context/AuthContext";
-import { getMyRides, getVouchers, getWallet, topUpWallet } from "../../services/api";
-import { PAYMENT_METHODS, methodInfo, methodLabel, networkProblem, rwf, voucherText } from "../../constants/payments";
-import { ApprovalWaiting, MethodPicker, VoucherField, usePaymentConfig, useTransactionWatch } from "../../components/payments/PaymentUI";
+import { getMyRides, getWallet, topUpWallet, updateProfile } from "../../services/api";
+import { PAYMENT_METHODS, methodInfo, methodLabel, networkProblem, rwf } from "../../constants/payments";
+import { ApprovalWaiting, MethodPicker, usePaymentConfig, useTransactionWatch } from "../../components/payments/PaymentUI";
+import { PaymentMethodsPage } from "../../components/payments/PaymentMethodsPage";
 import { Button, Field, Notice } from "../../components/auth/AuthUI";
+import { Pager, usePaged } from "../../components/Pager";
+import { MapLines } from "../../components/BrandBackdrop";
+import { useLanguage } from "../../components/LanguageContext";
 
+const GREY = "#7A868C";
 const PRESETS = [1000, 2000, 5000, 10000];
+// "+250788123456" -> "078 812 3456"
+const showNumber = (p) => {
+  const d = String(p || "").replace(/\D/g, "");
+  if (!d) return "";
+  const local = d.startsWith("250") ? `0${d.slice(3)}` : d;
+  return local.replace(/^(\d{3})(\d{3})(\d+)$/, "$1 $2 $3");
+};
 
 export function ClientWalletScreen() {
-  const { user } = useAuth();
+  const { user, setUser } = useAuth();
+  const { t } = useLanguage();
   const { available, topUp, reload: reloadConfig } = usePaymentConfig();
   const [wallet, setWallet] = useState(null);
   const [rides, setRides] = useState([]);
-  const [vouchers, setVouchers] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
   const [showTopUp, setShowTopUp] = useState(false);
-  const [visit, setVisit] = useState(0);
+  const [adding, setAdding] = useState(""); // network whose number is being added
+  const [saving, setSaving] = useState("");
 
   const load = useCallback(async () => {
-    const [w, r, v] = await Promise.allSettled([getWallet(), getMyRides(), getVouchers()]);
+    const [w, r] = await Promise.allSettled([getWallet(), getMyRides()]);
     if (w.status === "fulfilled") setWallet(w.value.data);
     if (r.status === "fulfilled") setRides(r.value.data || []);
-    if (v.status === "fulfilled") setVouchers(v.value.data || []);
   }, []);
 
-  // Each visit starts clean: fresh data, top-up closed, voucher checker empty.
-  useFocusEffect(useCallback(() => { load(); reloadConfig(); setVisit((n) => n + 1); return () => setShowTopUp(false); }, [load, reloadConfig]));
-
+  // Each visit starts clean: fresh data, top-up closed.
+  useFocusEffect(useCallback(() => { load(); reloadConfig(); return () => setShowTopUp(false); }, [load, reloadConfig]));
   const onRefresh = async () => { setRefreshing(true); await Promise.all([load(), reloadConfig()]); setRefreshing(false); };
 
+  const prefs = user?.paymentPrefs || {};
+  const current = prefs.method || "cash";
   const paidRides = rides.filter((r) => r.paymentStatus === "paid");
+  const pagedTx = usePaged(wallet?.transactions || [], { size: 5 });
+  const pagedPaid = usePaged(paidRides, { size: 5 });
   const totalPaid = paidRides.reduce((sum, r) => sum + Number(r.amountPaid ?? r.fare ?? 0), 0);
   const canTopUp = available.mtn_momo || available.airtel_money;
 
+  // Make a method the default for new rides. Mobile money needs its number first.
+  const choose = async (m) => {
+    if (m.key === current) return;
+    if (m.mobile && !(prefs.method === m.key && prefs.phone)) { setAdding(m.key); return; }
+    setSaving(m.key);
+    try {
+      const res = await updateProfile({ paymentPrefs: { method: m.key, ...(m.mobile ? { phone: prefs.phone } : {}) } });
+      setUser(res.data);
+    } catch (e) {
+      Alert.alert(t("Payment methods"), e.message || t("Could not save. Try again."));
+    } finally { setSaving(""); }
+  };
+
   return (
-    <SafeAreaView style={s.page} edges={["top"]}>
-      <ScrollView contentContainerStyle={s.scroll} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />} keyboardShouldPersistTaps="handled">
-        <View style={s.column}>
-          <Text style={s.title}>Wallet</Text>
-          <Text style={s.subtitle}>Balance, top-ups, vouchers and payments</Text>
-
-          <View style={s.balanceCard}>
-            <View style={s.balanceTop}>
-              <View style={s.balanceIcon}><MaterialCommunityIcons name="wallet" size={22} color={Colors.white} /></View>
-              <View style={s.flex}>
-                <Text style={s.balanceLabel}>DIRECT RIDE Wallet</Text>
-                {wallet ? <Text style={s.balanceValue}>{rwf(wallet.balance)}</Text> : <ActivityIndicator color={Colors.white} style={s.balanceLoader} />}
-              </View>
-            </View>
-            <View style={s.balanceBottom}>
-              <Text style={s.balanceMeta}>Paid for rides: {rwf(totalPaid)} · {paidRides.length} ride{paidRides.length === 1 ? "" : "s"}</Text>
-              <Pressable onPress={() => setShowTopUp((v) => !v)} style={s.topUpBtn} accessibilityRole="button">
-                <MaterialCommunityIcons name={showTopUp ? "close" : "plus"} size={16} color={Colors.primary} />
-                <Text style={s.topUpText}>{showTopUp ? "Close" : "Top up"}</Text>
-              </Pressable>
-            </View>
-          </View>
-
-          {showTopUp ? (
-            canTopUp
-              ? <TopUp user={user} available={available} limits={topUp} onDone={() => { load(); }} />
-              : <View style={s.card}><Notice tone="info">Top-ups use MTN MoMo or Airtel Money, which are not set up on this server yet. You can still pay rides with Cash.</Notice></View>
-          ) : null}
-
-          <Section title="Payment methods">
-            {PAYMENT_METHODS.map((m) => {
-              const on = available[m.key] !== false;
-              return (
-                <View key={m.key} style={s.methodRow}>
-                  <View style={[s.methodBadge, { backgroundColor: m.color }]}><MaterialCommunityIcons name={m.icon} size={16} color={m.ink} /></View>
-                  <View style={s.flex}>
-                    <Text style={s.methodLabel}>{m.label}</Text>
-                    <Text style={s.methodHint}>{m.key === "wallet" ? "Pay rides from your balance" : m.key === "cash" ? "Pay the driver at the end of the trip" : `Approve with your PIN · ${m.hint}`}</Text>
-                  </View>
-                  <Text style={[s.state, on ? s.stateOn : s.stateOff]}>{on ? "Available" : "Not set up yet"}</Text>
-                </View>
-              );
-            })}
-          </Section>
-
-          <Section title="Discount vouchers">
-            <View style={s.pad}>
-              <Text style={s.help}>Have a code? Check it here, then add it when you book or pay a ride.</Text>
-              <VoucherCheck key={visit} />
-              {vouchers.length ? vouchers.map((v) => (
-                <View key={v.code} style={s.voucher}>
-                  <MaterialCommunityIcons name="ticket-percent" size={20} color={Colors.accent} />
-                  <View style={s.flex}>
-                    <Text style={s.voucherCode}>{v.code} <Text style={s.voucherOff}>· {voucherText(v)}</Text></Text>
-                    <Text style={s.methodHint}>{v.title ? `${v.title} · ` : ""}{v.expiresAt ? `Valid until ${new Date(v.expiresAt).toLocaleDateString()}` : "No expiry date"}</Text>
-                  </View>
-                </View>
-              )) : <Text style={s.empty}>No vouchers available right now.</Text>}
-            </View>
-          </Section>
-
-          <Section title="Wallet activity">
-            {!wallet ? <ActivityIndicator color={Colors.primary} style={s.loader} /> : wallet.transactions.length ? wallet.transactions.map((t) => (
-              <View key={t._id} style={s.tx}>
-                <View style={[s.txIcon, { backgroundColor: methodInfo(t.method)?.color || Colors.primary }]}>
-                  <MaterialCommunityIcons name={t.type === "topup" ? "arrow-down-bold" : "car"} size={16} color={methodInfo(t.method)?.ink || Colors.white} />
-                </View>
-                <View style={s.flex}>
-                  <Text style={s.txTitle}>{t.type === "topup" ? "Wallet top-up" : "Ride payment"} · {methodLabel(t.method)}</Text>
-                  <Text style={s.methodHint}>
-                    {new Date(t.createdAt).toLocaleString()}{t.voucherCode ? ` · voucher ${t.voucherCode}` : ""}
-                    {t.status === "failed" && t.failureReason ? ` · ${t.failureReason}` : ""}
-                  </Text>
-                </View>
-                <View style={s.txRight}>
-                  <Text style={[s.txAmount, t.type === "topup" && t.status === "completed" && { color: "#15803D" }]}>
-                    {t.type === "topup" ? "+" : "−"}{rwf(t.amount)}
-                  </Text>
-                  <Text style={[s.txStatus, t.status === "completed" ? s.stateOn : t.status === "failed" ? s.stateFail : s.statePending]}>
-                    {t.status === "completed" ? "Completed" : t.status === "failed" ? "Failed" : "Waiting"}
-                  </Text>
-                </View>
-              </View>
-            )) : <Text style={[s.empty, s.pad]}>No wallet activity yet.</Text>}
-          </Section>
-
-          <Section title="Paid rides">
-            {paidRides.length ? paidRides.map((r) => (
-              <View key={String(r._id || r.id)} style={s.tx}>
-                <View style={[s.txIcon, { backgroundColor: "#EFF8FA" }]}><MaterialCommunityIcons name="car" size={16} color={Colors.primary} /></View>
-                <View style={s.flex}>
-                  <Text style={s.txTitle} numberOfLines={1}>{r.pickup?.address || "Pickup"} → {r.dropoff?.address || "Destination"}</Text>
-                  <Text style={s.methodHint}>{methodLabel(r.paymentMethod)}{r.discount ? ` · saved ${rwf(r.discount)}` : ""} · {new Date(r.paidAt || r.updatedAt || r.createdAt).toLocaleDateString()}</Text>
-                </View>
-                <Text style={s.txAmount}>{rwf(r.amountPaid ?? r.fare)}</Text>
-              </View>
-            )) : <Text style={[s.empty, s.pad]}>No paid rides yet. Your payments will appear here.</Text>}
-          </Section>
+    <View style={s.page}>
+      <ScrollView contentContainerStyle={s.scroll} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[Colors.primary]} />} keyboardShouldPersistTaps="handled">
+        <View style={s.balance}>
+          <MapLines opacity={0.08} />
+          <Text style={s.balanceLabel}>{t("DIRECT RIDE Wallet")}</Text>
+          {wallet ? <Text style={s.balanceValue}>{rwf(wallet.balance)}</Text> : <ActivityIndicator color={Colors.white} style={s.balanceLoader} />}
+          <Text style={s.balanceMeta}>{t("Paid for rides")}: {rwf(totalPaid)} · {paidRides.length}</Text>
+          <Pressable onPress={() => setShowTopUp((v) => !v)} style={s.topUpBtn} accessibilityRole="button" testID="wallet-topup">
+            <MaterialCommunityIcons name={showTopUp ? "close" : "plus"} size={18} color={Colors.primaryDark} />
+            <Text style={s.topUpText} keepColor>{showTopUp ? t("CLOSE") : t("TOP UP")}</Text>
+          </Pressable>
         </View>
+
+        {showTopUp ? (
+          <View style={s.panel}>
+            {canTopUp
+              ? <TopUp user={user} available={available} limits={topUp} onDone={load} />
+              : <Notice tone="info">{t("Top-ups use MTN MoMo or Airtel Money, which are not switched on yet. You can still pay rides with Cash.")}</Notice>}
+          </View>
+        ) : null}
+
+        <Group title={t("Payment methods")} />
+        {PAYMENT_METHODS.map((m) => {
+          const off = available[m.key] === false;
+          const on = m.key === current;
+          const number = m.mobile && prefs.method === m.key && prefs.phone ? showNumber(prefs.phone) : "";
+          const sub = number || (m.key === "wallet" ? t("Pay rides from your balance") : m.key === "cash" ? t("Pay the driver at the end of the trip") : t("Add your number"));
+          return (
+            <Pressable key={m.key} onPress={() => choose(m)} disabled={off || !!saving} style={({ pressed }) => [s.row, pressed && s.pressed, off && s.off]} accessibilityRole="radio" accessibilityState={{ selected: on, disabled: off }} testID={`wallet-method-${m.key}`}>
+              <View style={[s.badge, { backgroundColor: m.color }]}><Text style={[s.badgeText, { color: m.ink }]} keepColor>{m.short}</Text></View>
+              <View style={s.flex}>
+                <Text style={s.rowLabel}>{m.label}</Text>
+                <Text style={s.rowSub} numberOfLines={1}>{off ? t("Not switched on yet") : sub}</Text>
+              </View>
+              {saving === m.key ? <ActivityIndicator color={Colors.primary} /> : on ? (
+                <View style={s.defaultTag}><MaterialCommunityIcons name="check-circle" size={18} color={Colors.primary} /><Text style={s.defaultText} keepColor>{t("Default")}</Text></View>
+              ) : <MaterialCommunityIcons name="chevron-right" size={20} color={GREY} />}
+            </Pressable>
+          );
+        })}
+
+        <Group title={t("Wallet activity")} />
+        {!wallet ? <ActivityIndicator color={Colors.primary} style={s.loader} /> : wallet.transactions.length ? pagedTx.rows.map((tx) => {
+          const credit = tx.type === "topup";
+          return (
+            <View key={tx._id} style={s.row}>
+              <View style={[s.txIcon, { backgroundColor: credit ? "#DCFCE7" : "#E0F0F4" }]}>
+                <MaterialCommunityIcons name={credit ? "arrow-down" : "car"} size={18} color={credit ? "#15803D" : Colors.primary} />
+              </View>
+              <View style={s.flex}>
+                <Text style={s.rowLabel} numberOfLines={1}>{credit ? t("Wallet top-up") : t("Ride payment")}</Text>
+                <Text style={s.rowSub} numberOfLines={1}>{methodLabel(tx.method)} · {new Date(tx.createdAt).toLocaleDateString()}{tx.status === "failed" && tx.failureReason ? ` · ${tx.failureReason}` : ""}</Text>
+              </View>
+              <View style={s.right}>
+                <Text style={[s.amount, credit && tx.status === "completed" && s.amountIn]}>{credit ? "+" : "−"}{rwf(tx.amount)}</Text>
+                <Text style={[s.state, tx.status === "completed" ? s.stateOn : tx.status === "failed" ? s.stateFail : s.statePending]}>
+                  {tx.status === "completed" ? t("Completed") : tx.status === "failed" ? t("Failed") : t("Waiting")}
+                </Text>
+              </View>
+            </View>
+          );
+        }) : <Text style={s.empty}>{t("No wallet activity yet.")}</Text>}
+        <Pager paged={pagedTx} style={s.pagerPad} />
+
+        <Group title={t("Paid rides")} />
+        {paidRides.length ? pagedPaid.rows.map((r) => (
+          <View key={String(r._id || r.id)} style={s.row}>
+            <View style={[s.txIcon, { backgroundColor: "#E0F0F4" }]}><MaterialCommunityIcons name="check" size={18} color={Colors.primary} /></View>
+            <View style={s.flex}>
+              <Text style={s.rowLabel} numberOfLines={1}>{r.dropoff?.address || t("Destination")}</Text>
+              <Text style={s.rowSub} numberOfLines={1}>{methodLabel(r.paymentMethod)} · {new Date(r.paidAt || r.updatedAt || r.createdAt).toLocaleDateString()}{r.discount ? ` · −${rwf(r.discount)}` : ""}</Text>
+            </View>
+            <Text style={s.amount}>{rwf(r.amountPaid ?? r.fare)}</Text>
+          </View>
+        )) : <Text style={s.empty}>{t("No paid rides yet.")}</Text>}
+        <Pager paged={pagedPaid} style={s.pagerPad} />
       </ScrollView>
-    </SafeAreaView>
-  );
-}
 
-function Section({ title, children }) {
-  return (
-    <View style={s.section}>
-      <Text style={s.sectionTitle}>{title}</Text>
-      <View style={s.card}>{children}</View>
+      <PaymentMethodsPage
+        visible={!!adding}
+        startForm={adding}
+        hideVoucher
+        onClose={() => setAdding("")}
+        method={current}
+        onMethod={() => {}}
+        available={available}
+      />
     </View>
   );
 }
 
-function VoucherCheck() {
-  const [applied, setApplied] = useState(null);
-  return applied ? (
-    <View>
-      <VoucherField applied={applied} onApply={setApplied} onRemove={() => setApplied(null)} />
-      <Text style={s.validNote}>This voucher is valid for you. Enter it when you book or pay a ride.</Text>
-    </View>
-  ) : <VoucherField applied={null} onApply={setApplied} onRemove={() => setApplied(null)} />;
+function Group({ title }) {
+  return <View style={s.group}><Text style={s.groupText}>{title}</Text></View>;
 }
 
 function TopUp({ user, available, limits, onDone }) {
@@ -223,60 +223,49 @@ function TopUp({ user, available, limits, onDone }) {
 }
 
 const s = StyleSheet.create({
-  flex: { flex: 1 },
+  flex: { flex: 1, minWidth: 0 },
   mt: { marginTop: 10 },
-  page: { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: 14, paddingBottom: 32 },
-  column: { width: "100%", maxWidth: 560, alignSelf: "center" },
-  title: { fontSize: 22, fontWeight: "800", color: Colors.textPrimary },
-  subtitle: { fontSize: 12.5, color: Colors.textSecondary, marginTop: 2, marginBottom: 12 },
-
-  balanceCard: { backgroundColor: Colors.primary, borderRadius: 18, padding: 16 },
-  balanceTop: { flexDirection: "row", alignItems: "center", gap: 12 },
-  balanceIcon: { width: 44, height: 44, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.18)", alignItems: "center", justifyContent: "center" },
-  balanceLabel: { color: "rgba(255,255,255,0.8)", fontSize: 12, fontWeight: "600" },
-  balanceValue: { color: Colors.white, fontSize: 26, fontWeight: "800", marginTop: 1 },
-  balanceLoader: { alignSelf: "flex-start", marginTop: 6 },
-  balanceBottom: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 14, gap: 8 },
-  balanceMeta: { flex: 1, color: "rgba(255,255,255,0.8)", fontSize: 11.5 },
-  topUpBtn: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: Colors.white, paddingHorizontal: 14, height: 34, borderRadius: 17 },
-  topUpText: { color: Colors.primary, fontWeight: "800", fontSize: 13 },
-
-  section: { marginTop: 14 },
-  sectionTitle: { fontSize: 11.5, fontWeight: "800", color: Colors.textSecondary, textTransform: "uppercase", letterSpacing: 0.6, marginBottom: 6, marginLeft: 4 },
-  card: { backgroundColor: Colors.white, borderRadius: 14, borderWidth: 1, borderColor: "#E6ECEF", overflow: "hidden", marginTop: 10 },
-  pad: { padding: 12 },
-  panelTitle: { fontSize: 15, fontWeight: "800", color: Colors.textPrimary, marginBottom: 10 },
+  page: { flex: 1, backgroundColor: Colors.white },
+  scroll: { paddingBottom: 36 },
+  balance: { backgroundColor: Colors.primaryDark, alignItems: "center", paddingTop: 16, paddingBottom: 14, overflow: "hidden" },
+  balanceLabel: { color: "#C9DCE2", fontSize: 13, fontWeight: "700", letterSpacing: 0.4 },
+  balanceValue: { color: Colors.white, fontSize: 34, fontWeight: "900", marginTop: 6 },
+  balanceLoader: { marginTop: 14, marginBottom: 6 },
+  balanceMeta: { color: "#C9DCE2", fontSize: 12.5, marginTop: 4 },
+  topUpBtn: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: Colors.accent, paddingHorizontal: 22, height: 42, borderRadius: 4, marginTop: 16 },
+  topUpText: { color: Colors.primaryDark, fontWeight: "900", fontSize: 14, letterSpacing: 0.4 },
+  panel: { paddingHorizontal: 16, paddingVertical: 14, backgroundColor: "#FAFAFA", borderBottomWidth: 1, borderBottomColor: "#ECEEEF" },
+  group: { backgroundColor: "#E4E4E4", paddingHorizontal: 20, paddingVertical: 10 },
+  groupText: { fontSize: 15, color: GREY },
+  row: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 52, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: "#ECEEEF" },
+  pressed: { backgroundColor: "#F6F8F9" },
+  off: { opacity: 0.45 },
+  badge: { width: 40, height: 28, borderRadius: 6, alignItems: "center", justifyContent: "center" },
+  badgeText: { fontSize: 10, fontWeight: "900" },
+  rowLabel: { fontSize: 16, color: Colors.textPrimary },
+  rowSub: { fontSize: 12.5, color: GREY, marginTop: 2 },
+  defaultTag: { flexDirection: "row", alignItems: "center", gap: 4 },
+  defaultText: { color: Colors.primary, fontSize: 12.5, fontWeight: "800" },
+  txIcon: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center" },
+  right: { alignItems: "flex-end" },
+  amount: { fontSize: 15, fontWeight: "800", color: Colors.textPrimary },
+  amountIn: { color: "#15803D" },
+  state: { fontSize: 11.5, fontWeight: "700", marginTop: 2 },
+  stateOn: { color: "#15803D" },
+  stateFail: { color: Colors.danger },
+  statePending: { color: "#B45309" },
+  loader: { marginVertical: 18 },
+  empty: { fontSize: 14, color: GREY, paddingHorizontal: 20, paddingVertical: 18 },
+  pagerPad: { marginHorizontal: 16, marginTop: 6 },
+  // top-up form
+  panelTitle: { fontSize: 15, fontWeight: "800", color: Colors.textPrimary, marginBottom: 8 },
   fieldLabel: { fontSize: 12, fontWeight: "700", color: Colors.textPrimary, marginBottom: 6 },
-  help: { fontSize: 11.5, color: Colors.textSecondary, marginTop: 8, marginBottom: 4 },
-  validNote: { fontSize: 11.5, color: "#15803D", marginTop: -4, marginBottom: 6 },
-  empty: { fontSize: 12.5, color: Colors.textSecondary, paddingVertical: 6 },
-  loader: { margin: 14 },
-
-  methodRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: "#F0F3F5" },
-  methodBadge: { width: 30, height: 30, borderRadius: 9, alignItems: "center", justifyContent: "center" },
-  methodLabel: { fontSize: 13.5, fontWeight: "700", color: Colors.textPrimary },
-  methodHint: { fontSize: 11, color: Colors.textSecondary, marginTop: 1 },
-  state: { fontSize: 10.5, fontWeight: "800", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10, overflow: "hidden" },
-  stateOn: { color: "#15803D", backgroundColor: "#F0FDF4" },
-  stateOff: { color: "#92400E", backgroundColor: "#FFFBEB" },
-  stateFail: { color: Colors.danger, backgroundColor: "#FEF2F2" },
-  statePending: { color: "#92400E", backgroundColor: "#FFFBEB" },
-
-  voucher: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: "#F0F3F5" },
-  voucherCode: { fontSize: 13.5, fontWeight: "800", color: Colors.textPrimary, letterSpacing: 0.5 },
-  voucherOff: { fontWeight: "600", color: Colors.primary, letterSpacing: 0 },
-
-  tx: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: "#F0F3F5" },
-  txIcon: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center" },
-  txTitle: { fontSize: 13, fontWeight: "700", color: Colors.textPrimary },
-  txRight: { alignItems: "flex-end" },
-  txAmount: { fontSize: 13.5, fontWeight: "800", color: Colors.textPrimary },
-  txStatus: { fontSize: 10, fontWeight: "800", marginTop: 3, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 8, overflow: "hidden" },
-
-  presets: { flexDirection: "row", gap: 8, marginBottom: 8 },
-  preset: { flex: 1, alignItems: "center", paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: "#DFE6EA", backgroundColor: Colors.white },
-  presetOn: { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  presetText: { fontSize: 12.5, fontWeight: "700", color: Colors.textPrimary },
-  presetTextOn: { color: Colors.white },
+  presets: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 10 },
+  preset: { paddingHorizontal: 14, height: 36, borderRadius: 18, borderWidth: 1, borderColor: "#DDE3E6", alignItems: "center", justifyContent: "center", backgroundColor: Colors.white },
+  presetOn: { borderColor: Colors.primary, backgroundColor: "#E0F0F4" },
+  presetText: { fontSize: 13.5, fontWeight: "700", color: "#3D484E" },
+  presetTextOn: { color: Colors.primary },
+  help: { fontSize: 12.5, color: GREY, marginTop: 8, lineHeight: 18 },
+  card: {},
+  pad: {},
 });

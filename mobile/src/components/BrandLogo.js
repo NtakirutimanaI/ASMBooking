@@ -15,6 +15,13 @@ export function BrandLogo({ light = false, size = "normal" }) {
   );
 }
 
+// The small logo shown in every top bar (passenger, driver and admin).
+export function HeaderLogo({ size = 34, style }) {
+  return (
+    <Image source={require("../../assets/direct_ride.png")} style={[{ width: size, height: size, borderRadius: size * 0.26 }, style]} resizeMode="contain" accessibilityLabel="DIRECT RIDE" />
+  );
+}
+
 const styles = StyleSheet.create({
   container: { alignItems: "center", gap: 8 },
   compactContainer: { alignItems: "center", gap: 6 },

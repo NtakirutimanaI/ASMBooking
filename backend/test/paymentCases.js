@@ -133,6 +133,19 @@ function registerPaymentTests(ctx) {
     assert.equal((await pay(P.cashRide, { paymentMethod: "cash" })).status, 400, "cannot pay twice");
   });
 
+  test("receipts: a passenger gets a PDF receipt for a paid ride, nobody else does", async () => {
+    const file = (rideId, token) => fetch(`${ctx.baseUrl}/api/documents/mine/receipts/${rideId}/file`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    const ok = await file(P.cashRide, P.pax.token);
+    assert.equal(ok.status, 200);
+    assert.match(ok.headers.get("content-type") || "", /pdf/);
+    assert.equal((await ok.arrayBuffer()).byteLength > 500, true);
+    assert.equal((await file(P.cashRide, P.other.token)).status, 404, "another passenger");
+    assert.equal((await file(P.cashRide)).status, 401, "signed out");
+    assert.equal((await file("nope", P.pax.token)).status, 404);
+    const unpaid = await book(P.pax.token, { paymentMethod: "cash" });
+    if (unpaid.status === 201) assert.equal((await file(unpaid.body.data._id, P.pax.token)).status, 400, "not paid yet");
+  });
+
   test("vouchers: real discount, once per passenger, expired and unknown codes refused", async () => {
     const mk = (body) => ctx.api.post("/admin/promotions", body, { token: P.admin });
     assert.equal((await mk({ code: "RIDE20", discountType: "percent", discountValue: 20, maxUses: 100, title: "20% off" })).status, 201);
@@ -231,9 +244,11 @@ function registerPaymentTests(ctx) {
   });
 
   test("wallet: pays a ride and keeps the balance correct", async () => {
-    const ride = await book(P.pax.token, { distance: 1 });
+    // A short trip (about 1 km): the fare is calculated by the server from the route.
+    const ride = await book(P.pax.token, { dropoff: { address: "Kigali Heights annex", coordinates: [30.07, -1.946] } });
+    assert.equal(ride.status, 201, JSON.stringify(ride.body));
     const fare = ride.body.data.fare;
-    assert.ok(fare <= 5000);
+    assert.ok(fare > 0 && fare <= 5000, `fare ${fare}`);
     const r = await pay(String(ride.body.data._id), { paymentMethod: "wallet" });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.data.paymentStatus, "paid");

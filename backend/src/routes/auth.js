@@ -2,7 +2,7 @@
 const router = express.Router();
 const { body } = require("express-validator");
 const {
-  register, login, getProfile, updateProfile, getAuthConfig, sendPhoneCode, verifyPhoneCode,
+  register, login, getProfile, updateProfile, getAuthConfig, sendPhoneCode, verifyPhoneCode, sendEmailCode, verifyEmailCode,
   googleSignIn, forgotPassword, resetPassword, deactivateAccount, deleteAccount,
 } = require("../controllers/authController");
 const { protect } = require("../middleware/auth");
@@ -23,14 +23,22 @@ router.get("/config", getAuthConfig);
 router.post("/phone/send-code", codeRequestGuard, [body("phone").isString().trim().notEmpty().withMessage("Phone number is required")], validate, sendPhoneCode);
 router.post("/phone/verify", codeRequestGuard, [body("phone").isString().trim().notEmpty().withMessage("Phone number is required"), code], validate, verifyPhoneCode);
 
+// Email verification by code (passenger sign-up: email -> code -> password).
+const emailField = body("email").isString().trim().isEmail().withMessage("Enter a valid email address").isLength({ max: 120 });
+router.post("/email/send-code", codeRequestGuard, [emailField], validate, sendEmailCode);
+router.post("/email/verify", codeRequestGuard, [emailField, code], validate, verifyEmailCode);
+
 router.post(
   "/register",
   [
-    body("name").isString().trim().isLength({ min: 2, max: 50 }).withMessage("Enter your full name (2-50 characters)"),
+    // Name and phone are asked only when an administrator switches those steps on.
+    body("name").optional({ values: "falsy" }).isString().trim().isLength({ min: 2, max: 50 }).withMessage("Enter your full name (2-50 characters)"),
     body("email").isEmail().normalizeEmail().withMessage("Enter a valid email address"),
-    body("phone").isString().trim().notEmpty().withMessage("Phone number is required"),
+    body("phone").optional({ values: "falsy" }).isString().trim(),
     newPassword("password"),
     body("phoneToken").optional().isString(),
+    body("emailToken").optional().isString(),
+    body("country").optional({ values: "falsy" }).isString().matches(/^[A-Za-z]{2}$/).withMessage("Choose a country"),
     body("language").optional().isIn(["en", "rw", "fr"]),
   ],
   validate,

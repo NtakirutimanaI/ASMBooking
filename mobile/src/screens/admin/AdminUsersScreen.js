@@ -1,15 +1,41 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, TextInput, Alert, ScrollView, Platform } from "../../ui/native";
-import { StatusBar } from "../../ui/statusBar";
+import { View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, TextInput, Alert, ScrollView } from "../../ui/native";
+import { SummaryBand, Tabs } from "../../components/ui/Kit";
+import { useFocusEffect } from "@react-navigation/native";
+import { AdminDriversScreen } from "./AdminDriversScreen";
 import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { getAdminUsers, updateAdminUser, deleteAdminUser } from "../../services/api";
+import { Pager, usePaged } from "../../components/Pager";
 
 const ROLES = ["passenger", "driver"];
 const PROTECTED_ADMIN_EMAIL = "info@directride.com";
 const isProtectedAdmin = (u) => String(u?.email || "").toLowerCase() === PROTECTED_ADMIN_EMAIL || String(u?._id || "") === "seed-admin-1";
 
-export function AdminUsersScreen() {
+// Admin > Users: one page with Passengers, Drivers and Admins tabs. Drivers is the full driver
+// management page (applications, documents, vehicles); the other two are account lists.
+// Open on a tab with navigate("AdminUsers", { tab: "drivers" }).
+const TABS = [["passenger", "Passengers"], ["drivers", "Drivers"], ["admin", "Admins"]];
+
+export function AdminUsersScreen({ navigation, route }) {
+  const [tab, setTab] = useState("passenger");
+  useFocusEffect(useCallback(() => {
+    const want = route?.params?.tab;
+    if (want) { setTab(want === "passengers" ? "passenger" : want === "admins" ? "admin" : want); navigation.setParams({ tab: undefined }); }
+  }, [route?.params?.tab, navigation]));
+  return (
+    <View style={styles.container}>
+      <Tabs tabs={TABS} value={tab} onChange={setTab} />
+      {tab === "drivers" ? <AdminDriversScreen navigation={navigation} /> : <AccountList key={tab} role={tab} navigation={navigation} />}
+    </View>
+  );
+}
+
+const NOUN = { passenger: ["passenger", "passengers", "Passengers"], admin: ["admin", "admins", "Admins"] };
+
+// Accounts of one role (passenger or admin): search, edit, message and delete.
+function AccountList({ role, navigation }) {
+  const [one, many, Many] = NOUN[role];
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -23,21 +49,21 @@ export function AdminUsersScreen() {
     try {
       setError("");
       const res = await getAdminUsers();
-      setUsers(res.data || []);
+      setUsers((res.data || []).filter((u) => u.role === role));
     } catch (e) {
-      setError(e.message || "Failed to load users");
+      setError(e.message || `Failed to load ${many}`);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [role, many]);
 
   useEffect(() => { load(); }, [load]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return users;
-    return users.filter((u) => [u.name, u.email, u.role, u.phone].some((v) => String(v || "").toLowerCase().includes(q)));
+    return users.filter((u) => [u.name, u.email, u.phone].some((v) => String(v || "").toLowerCase().includes(q)));
   }, [users, query]);
 
   const openEdit = (user) => {
@@ -46,7 +72,7 @@ export function AdminUsersScreen() {
       return;
     }
     setEditing(user);
-    setForm({ name: user.name || "", email: user.email || "", phone: user.phone || "", role: user.role === "driver" ? "driver" : "passenger" });
+    setForm({ name: user.name || "", email: user.email || "", phone: user.phone || "", role: user.role || role });
   };
 
   const saveEdit = async () => {
@@ -56,7 +82,8 @@ export function AdminUsersScreen() {
     try {
       const res = await updateAdminUser(id, form);
       const updated = res.data || { ...editing, ...form };
-      setUsers((prev) => prev.map((u) => ((u._id || u.id) === id ? { ...u, ...updated } : u)));
+      // An account given another role leaves this tab (it is on that role's tab now).
+      setUsers((prev) => prev.map((u) => ((u._id || u.id) === id ? { ...u, ...updated } : u)).filter((u) => u.role === role));
       setEditing(null);
     } catch (e) {
       Alert.alert("Update failed", e.message || "Could not update user");
@@ -67,7 +94,7 @@ export function AdminUsersScreen() {
 
   const confirmDelete = (user) => {
     const id = user._id || user.id;
-    Alert.alert("Delete user", `Delete ${user.name || user.email}? This cannot be undone.`, [
+    Alert.alert(`Delete ${one}`, `Delete ${user.name || user.email}? This cannot be undone.`, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
@@ -87,24 +114,25 @@ export function AdminUsersScreen() {
     ]);
   };
 
+  const pagedUsers = usePaged(filtered, { resetKey: query });
   return (
     <View style={styles.container}>
-      <StatusBar style="auto" backgroundColor={Colors.white} />
-<View style={styles.header}>
-        <View style={styles.headerRow}>
-          <View style={styles.headerText}>
-            <Text style={styles.subtitle}>{users.length} users</Text>
-          </View>
-        </View>
-      </View>
+      <SummaryBand items={[
+        { value: users.length, label: Many },
+        { value: users.filter((u) => { const d = new Date(u.createdAt); const n = new Date(); return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth(); }).length, label: "New this month" },
+        role === "passenger" ? { value: users.reduce((sum, u) => sum + (Number(u.totalRides) || 0), 0), label: "Trips taken" } : null,
+        { value: users.filter((u) => u.accountStatus && u.accountStatus !== "active").length, label: "Not active" },
+      ]} />
       <View style={styles.searchWrap}>
-        <MaterialCommunityIcons name="magnify" size={20} color={Colors.textLight} style={styles.searchIcon} />
-        <TextInput style={styles.search} value={query} onChangeText={setQuery} placeholder="Search name, email, role..." autoCapitalize="none" />
-        {query ? (
-          <TouchableOpacity onPress={() => setQuery("")} style={styles.clearBtn} accessibilityLabel="Clear search">
-            <MaterialCommunityIcons name="close" size={18} color={Colors.textLight} />
-          </TouchableOpacity>
-        ) : null}
+        <View style={styles.searchBox}>
+          <MaterialCommunityIcons name="magnify" size={20} color="#7A868C" />
+          <TextInput style={styles.search} value={query} onChangeText={setQuery} placeholder="Search name, email, phone" autoCapitalize="none" />
+          {query ? (
+            <TouchableOpacity onPress={() => setQuery("")} accessibilityLabel="Clear search">
+              <MaterialCommunityIcons name="close-circle" size={18} color="#7A868C" />
+            </TouchableOpacity>
+          ) : null}
+        </View>
       </View>
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {loading ? (
@@ -112,10 +140,11 @@ export function AdminUsersScreen() {
       ) : (
         <FlatList
           contentContainerStyle={{ paddingHorizontal: spacing.md, paddingBottom: 20 }}
-          data={filtered}
+          data={pagedUsers.rows}
+          ListFooterComponent={<Pager paged={pagedUsers} />}
           keyExtractor={(item) => String(item._id || item.id)}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
-          ListEmptyComponent={<Text style={styles.empty}>No users found.</Text>}
+          ListEmptyComponent={<Text style={styles.empty}>{query ? `No ${many} match your search.` : `No ${many} yet.`}</Text>}
           renderItem={({ item }) => {
             const id = item._id || item.id;
             const busy = savingId === id;
@@ -125,9 +154,11 @@ export function AdminUsersScreen() {
                   <Text style={styles.userName}>{item.name}</Text>
                   <Text style={styles.userEmail}>{item.email}</Text>
                   <Text style={styles.userPhone}>{item.phone || "-"}</Text>
-                  <View style={[styles.rolePill, { backgroundColor: item.role === "driver" ? "#ecfdf5" : "#eef2ff" }]}>
-                    <Text style={[styles.rolePillText, { color: item.role === "driver" ? Colors.success : Colors.primary }]}>{item.role}</Text>
-                  </View>
+                  {item.accountStatus && item.accountStatus !== "active" ? (
+                    <View style={[styles.rolePill, { backgroundColor: "#FEE2E2" }]}>
+                      <Text style={[styles.rolePillText, { color: "#B91C1C" }]}>{String(item.accountStatus).replace(/_/g, " ")}</Text>
+                    </View>
+                  ) : null}
                 </View>
                 <View style={styles.actions}>
                   {isProtectedAdmin(item) ? (
@@ -136,10 +167,15 @@ export function AdminUsersScreen() {
                     </View>
                   ) : (
                     <View style={styles.iconRow}>
+                      {item.role !== "admin" ? (
+                        <TouchableOpacity style={[styles.iconBtn, styles.editBtn]} onPress={() => navigation?.navigate("ChatRoom", { supportUserId: item._id || item.id })} accessibilityLabel="Message user">
+                          <MaterialCommunityIcons name="chat-outline" size={20} color={Colors.primary} />
+                        </TouchableOpacity>
+                      ) : null}
                       <TouchableOpacity style={[styles.iconBtn, styles.editBtn]} onPress={() => openEdit(item)} disabled={busy} accessibilityLabel="Edit user">
                         <MaterialCommunityIcons name="pencil" size={20} color={Colors.primary} />
                       </TouchableOpacity>
-                      <TouchableOpacity style={[styles.iconBtn, styles.deleteBtn]} onPress={() => confirmDelete(item)} disabled={busy} accessibilityLabel="Delete user">
+                      <TouchableOpacity style={[styles.iconBtn, styles.deleteBtn]} onPress={() => confirmDelete(item)} disabled={busy} accessibilityLabel={`Delete ${one}`}>
                         <MaterialCommunityIcons name="delete-outline" size={20} color={Colors.danger} />
                       </TouchableOpacity>
                     </View>
@@ -156,7 +192,7 @@ export function AdminUsersScreen() {
           <View style={styles.modalCard}>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 4 }}>
               <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>Edit user</Text>
+                <Text style={styles.modalTitle}>{`Edit ${one}`}</Text>
                 <TouchableOpacity style={styles.iconBtn} onPress={() => setEditing(null)} accessibilityLabel="Close">
                   <MaterialCommunityIcons name="close" size={20} color={Colors.textPrimary} />
                 </TouchableOpacity>
@@ -164,6 +200,8 @@ export function AdminUsersScreen() {
               <TextInput style={styles.input} value={form.name} onChangeText={(v) => setForm((s) => ({ ...s, name: v }))} placeholder="Name" />
               <TextInput style={styles.input} value={form.email} onChangeText={(v) => setForm((s) => ({ ...s, email: v }))} placeholder="Email" autoCapitalize="none" />
               <TextInput style={styles.input} value={form.phone} onChangeText={(v) => setForm((s) => ({ ...s, phone: v }))} placeholder="Phone" />
+              {/* Administrators keep their role here; passengers can be made drivers and back. */}
+              {role !== "admin" ? (<>
               <Text style={styles.label}>Role</Text>
               <View style={styles.roleRow}>
                 {ROLES.map((r) => (
@@ -172,6 +210,7 @@ export function AdminUsersScreen() {
                   </TouchableOpacity>
                 ))}
               </View>
+              </>) : null}
               <View style={styles.modalActions}>
                 <TouchableOpacity style={[styles.iconActionBtn, styles.cancelBtn]} onPress={() => setEditing(null)} accessibilityLabel="Cancel">
                   <MaterialCommunityIcons name="close" size={22} color={Colors.textPrimary} />
@@ -189,36 +228,27 @@ export function AdminUsersScreen() {
 }
 
 const styles = StyleSheet.create({
+  searchWrap: { backgroundColor: Colors.white, paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: "#E6E8E9", marginBottom: 10 },
+  searchBox: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, height: 42, borderRadius: 8, backgroundColor: "#F1F3F4" },
+  search: { flex: 1, fontSize: 14, color: Colors.textPrimary },
   container: { flex: 1, backgroundColor: Colors.background },
 header: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
-  headerRow: { flexDirection: "row", alignItems: "center", gap: 12 },
-  headerText: { flex: 1 },
-  title: { fontSize: 20, fontWeight: "700", color: Colors.textPrimary },
-  subtitle: { fontSize: 12, color: Colors.textSecondary, marginTop: 4 },
-  searchWrap: { padding: spacing.md, paddingBottom: 8, position: "relative", justifyContent: "center" },
-  searchIcon: { position: "absolute", left: 28, zIndex: 2, fontSize: 18, color: Colors.textLight },
-  search: { backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border, borderRadius: radius.md, paddingVertical: 12, paddingLeft: 38, paddingRight: 40, fontSize: 14 },
-  clearBtn: { position: "absolute", right: 24, zIndex: 2, width: 32, height: 32, alignItems: "center", justifyContent: "center" },
-  clearText: { fontSize: 16, color: Colors.textLight },
   error: { color: Colors.danger, paddingHorizontal: spacing.md, paddingBottom: 8 },
   center: { padding: 32, alignItems: "center" },
   empty: { textAlign: "center", color: Colors.textSecondary, padding: 24 },
-  userCard: { backgroundColor: Colors.white, borderRadius: radius.md, padding: spacing.md, marginBottom: 12, flexDirection: "row", justifyContent: "space-between", alignItems: "center", elevation: 1 },
+  userCard: { backgroundColor: Colors.white, borderRadius: 14, padding: 14, marginBottom: 10, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#E9EDEF" },
   userInfo: { flex: 1, paddingRight: 12 },
   userName: { fontSize: 15, fontWeight: "600", color: Colors.textPrimary },
   userEmail: { fontSize: 13, color: Colors.textSecondary, marginTop: 2 },
   userPhone: { fontSize: 12, color: Colors.textLight, marginTop: 2 },
-  rolePill: { alignSelf: "flex-start", marginTop: 8, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  rolePill: { alignSelf: "flex-start", paddingHorizontal: 8, paddingVertical: 2, borderRadius: 9, marginTop: 6 },
   rolePillText: { fontSize: 11, fontWeight: "700", textTransform: "capitalize" },
   actions: { alignItems: "flex-end", justifyContent: "center" },
   iconRow: { flexDirection: "row", gap: 10 },
   iconBtn: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: "#f3f4f6" },
   editBtn: { backgroundColor: "#eef2ff" },
   deleteBtn: { backgroundColor: "#fef2f2" },
-  iconText: { fontSize: 18, color: Colors.primary, fontWeight: "700" },
-  deleteIcon: { fontSize: 18 },
   lockBadge: { width: 40, height: 40, borderRadius: 12, backgroundColor: "#f8fafc", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: Colors.border },
-  lockIcon: { fontSize: 16 },
   modalWrap: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: spacing.md, zIndex: 20 },
   modalCard: { width: "92%", maxWidth: 340, maxHeight: "88%", backgroundColor: Colors.white, borderRadius: radius.lg, padding: spacing.lg, alignSelf: "center" },
   modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 },
@@ -233,7 +263,5 @@ header: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, background
   modalActions: { flexDirection: "row", justifyContent: "flex-end", gap: 10 },
   iconActionBtn: { width: 48, height: 48, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   cancelBtn: { backgroundColor: "#f3f4f6" },
-  cancelIcon: { fontSize: 20, color: Colors.textPrimary, fontWeight: "700" },
   saveBtn: { backgroundColor: Colors.primary },
-  saveIcon: { fontSize: 22, color: "#fff", fontWeight: "800" },
 });

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { getWithdrawals, approveWithdrawal, getRides } from "../api";
-import { Card, Badge, Button, Empty, Loading, StatCard } from "../components/ui";
+import { Card, Badge, Button, Empty, Loading, StatCard, Pager, usePaged } from "../components/ui";
 
 export default function Payments() {
   const [withdrawals, setWithdrawals] = useState([]);
@@ -28,6 +28,8 @@ export default function Payments() {
   const cash = completed.filter((r) => (r.paymentMethod || "cash") === "cash").reduce((s, r) => s + Number(r.fare || 0), 0);
   const digital = completed.filter((r) => (r.paymentMethod || "") !== "cash").reduce((s, r) => s + Number(r.fare || 0), 0);
 
+  const pagedWithdrawals = usePaged(withdrawals);
+  const pagedPayments = usePaged(completed);
   if (loading && !withdrawals.length) return <Loading />;
 
   return (
@@ -36,11 +38,11 @@ export default function Payments() {
         <div><h1 className="text-2xl font-extrabold text-slate-900">Payments & Financials</h1><p className="text-sm text-slate-500">Transactions, payouts and withdrawals</p></div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Platform revenue" value={`${revenue.toLocaleString()} RWF`} icon="coins" tone="green" />
-        <StatCard label="Cash rides" value={`${cash.toLocaleString()} RWF`} icon="banknote" tone="primary" />
-        <StatCard label="Digital / mobile money" value={`${digital.toLocaleString()} RWF`} icon="wallet" tone="blue" />
-        <StatCard label="Completed trips" value={completed.length} icon="checkCircle" tone="green" />
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <StatCard label="Platform revenue" value={`${revenue.toLocaleString()} RWF`} icon="coins" tone="green" compact />
+        <StatCard label="Cash rides" value={`${cash.toLocaleString()} RWF`} icon="banknote" tone="primary" compact />
+        <StatCard label="Digital / mobile money" value={`${digital.toLocaleString()} RWF`} icon="wallet" tone="blue" compact />
+        <StatCard label="Completed trips" value={completed.length} icon="checkCircle" tone="green" compact />
       </div>
 
       <Card>
@@ -50,7 +52,7 @@ export default function Payments() {
             <table className="w-full text-sm">
               <thead><tr className="border-b text-left text-xs uppercase text-slate-500"><th className="py-2">Driver</th><th className="py-2">Amount</th><th className="py-2">Method</th><th className="py-2">Status</th><th className="py-2">Actions</th></tr></thead>
               <tbody>
-                {withdrawals.map((w) => (
+                {pagedWithdrawals.rows.map((w) => (
                   <tr key={String(w._id)} className="border-b border-slate-100">
                     <td className="py-2">{w.driver?.name || w.driverName || w.driver || "-"}</td>
                     <td className="py-2">{Number(w.amount || 0).toLocaleString()} RWF</td>
@@ -66,6 +68,7 @@ export default function Payments() {
             </table>
           </div>
         )}
+        <Pager paged={pagedWithdrawals} label="requests" />
       </Card>
 
       <Card>
@@ -75,7 +78,7 @@ export default function Payments() {
             <table className="w-full text-sm">
               <thead><tr className="border-b text-left text-xs uppercase text-slate-500"><th className="py-2">Ref</th><th className="py-2">Passenger</th><th className="py-2">Driver</th><th className="py-2">Method</th><th className="py-2">Fare</th><th className="py-2">Status</th></tr></thead>
               <tbody>
-                {completed.slice(0, 100).map((r) => (
+                {pagedPayments.rows.map((r) => (
                   <tr key={String(r._id)} className="border-b border-slate-100">
                     <td className="py-2 font-mono text-xs">{String(r._id).slice(-8)}</td>
                     <td className="py-2">{r.passenger?.name || "-"}</td>
@@ -89,6 +92,7 @@ export default function Payments() {
             </table>
           </div>
         )}
+        <Pager paged={pagedPayments} label="payments" />
       </Card>
     </div>
   );

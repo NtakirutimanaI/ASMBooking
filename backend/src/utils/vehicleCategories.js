@@ -17,6 +17,13 @@ const httpError = (status, message, code, data) => Object.assign(new Error(messa
 
 const STATUSES = ["draft", "published", "unpublished", "archived"];
 const VEHICLE_KINDS = ["car", "suv", "electric", "van", "minibus", "bus", "motorcycle", "other"];
+// The passenger app groups categories by service (REQUEST, OUTSIDE KIGALI, RENT) and, inside
+// each, by level (Ride or VIP). Older categories saved with service "ride" or "vip" are REQUEST;
+// without a level they are VIP when the name or key says so, otherwise Ride.
+const SERVICES = ["request", "outside_kigali", "rent"];
+const TIERS = ["ride", "vip"];
+const serviceOf = (c) => (SERVICES.includes(c?.service) ? c.service : "request");
+const tierOf = (c) => (TIERS.includes(c?.tier) ? c.tier : c?.service === "vip" || /\bvip\b/i.test(`${c?.name || ""} ${c?.key || ""}`.replace(/[-_]/g, " ")) ? "vip" : "ride");
 const DRIVER_VEHICLE_TYPES = ["bike", "car", "auto", "van"]; // types drivers choose at registration
 const CURRENCIES = ["RWF", "USD", "EUR", "KES", "UGX", "TZS"];
 const BOOKABLE_CURRENCIES = ["RWF"]; // payments (mobile money, wallet, cash) are settled in RWF
@@ -161,6 +168,17 @@ function cleanCategoryInput(body = {}, { partial = false } = {}) {
     const vt = String(body.vehicleType || "car").trim().toLowerCase();
     if (!VEHICLE_KINDS.includes(vt)) return { error: `Vehicle type must be one of: ${VEHICLE_KINDS.join(", ")}.` };
     out.vehicleType = vt;
+  }
+  if (body.service !== undefined && body.service !== "") {
+    const sv = String(body.service).trim().toLowerCase();
+    if (![...SERVICES, ...TIERS].includes(sv)) return { error: "Service must be REQUEST, OUTSIDE KIGALI or RENT." };
+    out.service = TIERS.includes(sv) ? "request" : sv; // older apps sent "ride" / "vip"
+    if (sv === "vip" && (body.tier === undefined || body.tier === "")) out.tier = "vip";
+  }
+  if (body.tier !== undefined && body.tier !== "") {
+    const tr = String(body.tier).trim().toLowerCase();
+    if (!TIERS.includes(tr)) return { error: "Level must be Ride or VIP." };
+    out.tier = tr;
   }
   if (body.icon !== undefined) {
     const icon = String(body.icon || "car").trim();
@@ -667,7 +685,7 @@ async function categoryStats(categories) {
 
 // ---------------------------------------------------------------- output shapes
 const publicCategory = (c) => ({
-  _id: String(c._id), key: c.key, name: c.name, description: c.description || "", vehicleType: c.vehicleType, icon: c.icon || "car",
+  _id: String(c._id), key: c.key, name: c.name, description: c.description || "", vehicleType: c.vehicleType, service: serviceOf(c), tier: tierOf(c), icon: c.icon || "car",
   image: c.image || "", capacity: c.capacity, baseFare: c.baseFare, pricePerKm: c.pricePerKm, pricePerMinute: c.pricePerMinute || 0,
   minimumFare: c.minimumFare || 0, currency: c.currency || "RWF", isAvailable: c.isAvailable !== false, displayOrder: c.displayOrder || 0,
 });
@@ -678,7 +696,7 @@ const publicVehicle = (v) => ({
 });
 
 module.exports = {
-  STATUSES, VEHICLE_KINDS, DRIVER_VEHICLE_TYPES, CURRENCIES, BOOKABLE_CURRENCIES, VEHICLE_STATUSES, MAX_PICKUP_KM,
+  STATUSES, VEHICLE_KINDS, SERVICES, TIERS, serviceOf, tierOf, DRIVER_VEHICLE_TYPES, CURRENCIES, BOOKABLE_CURRENCIES, VEHICLE_STATUSES, MAX_PICKUP_KM,
   ensureDefaults, listCategories, publishedCategories, getCategory, cleanCategoryInput, createCategory, updateCategory,
   setCategoryStatus, saveCategory, categoryUsage, deleteCategory,
   listVehicles, getVehicle, createVehicle, updateVehicle, removeVehicle, plateKeyOf,

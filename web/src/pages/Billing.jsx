@@ -4,18 +4,20 @@ import {
   getDocumentOptions, getDocuments, getDocument, previewReport, generateReport, createInvoice,
   voidDocument, shareDocument, revokeShare, fetchDocumentFile, getRides,
 } from "../api";
-import { Card, StatCard, Badge, Button, Input, Select, Textarea, Empty, Loading } from "../components/ui";
+import { Card, StatCard, Badge, Button, Input, Select, Textarea, Empty, Loading, Pager, usePaged } from "../components/ui";
 import Icon from "../components/Icon";
 
+// Reports are made on the Reports page (Download); every file made there is kept here.
 const TABS = [
-  { key: "reports", label: "Reports", icon: "chart" },
-  { key: "bills", label: "Bills & invoices", icon: "receipt" },
-  { key: "archive", label: "Document archive", icon: "archive" },
+  { key: "archive", label: "Documents", icon: "archive" },
+  { key: "bills", label: "Bill a trip", icon: "receipt" },
 ];
 const STATUS_TONE = { issued: "green", void: "red", superseded: "slate" };
 const STATUS_LABEL = { issued: "Issued", void: "Void", superseded: "Replaced" };
 const TRIP_STATUSES = ["requested", "assigned", "accepted", "arrived", "picked_up", "in_progress", "completed", "cancelled"];
-const EMPTY_FILTERS = { from: "", to: "", passenger: "", driver: "", booking: "", vehicle: "", location: "", paymentStatus: "", paymentMethod: "", status: "", category: "" };
+const EMPTY_FILTERS = { from: "", to: "", passenger: "", driver: "", booking: "", vehicle: "", location: "", search: "", paymentStatus: "", paymentMethod: "", status: "", category: "", accountStatus: "", verification: "", stars: "", recordStatus: "" };
+const RECORD_STATUS = { complaints: ["open", "investigating", "resolved", "escalated"], promotions: ["active", "inactive", "expired"], safety: ["sos", "share_trip", "incident"] };
+const pretty = (v) => String(v).replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 const rwf = (n) => `${Math.round(Number(n || 0)).toLocaleString()} RWF`;
 const when = (v) => (v ? new Date(v).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 const ref = (id) => String(id || "").slice(-8).toUpperCase();
@@ -39,7 +41,7 @@ const saveBlob = (blob, name) => {
 
 export default function Billing() {
   const [params, setParams] = useSearchParams();
-  const tab = TABS.some((t) => t.key === params.get("tab")) ? params.get("tab") : "reports";
+  const tab = TABS.some((t) => t.key === params.get("tab")) ? params.get("tab") : "archive";
   const [options, setOptions] = useState(null);
   const [viewing, setViewing] = useState(null);
   const [error, setError] = useState("");
@@ -52,8 +54,8 @@ export default function Billing() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-extrabold text-slate-900">Billing & Reports</h1>
-        <p className="text-sm text-slate-500">Generate trip bills and PDF or Excel reports from live records. Every generated document is numbered and kept in the archive.</p>
+        <h1 className="text-2xl font-extrabold text-slate-900">Bills & statements</h1>
+        <p className="text-sm text-slate-500">Every bill and report issued, numbered and kept here. Reports are made on the Reports page.</p>
       </div>
       <div className="flex flex-wrap gap-2" role="tablist">
         {TABS.map((t) => (
@@ -62,7 +64,6 @@ export default function Billing() {
       </div>
       {error ? <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div> : null}
       {!options && !error ? <Loading /> : null}
-      {options && tab === "reports" ? <Reports options={options} onGenerated={open} /> : null}
       {options && tab === "bills" ? <Bills initialRide={params.get("ride") || ""} onOpen={open} /> : null}
       {options && tab === "archive" ? <Archive key={archiveVersion} onOpen={setViewing} /> : null}
       {viewing ? <Viewer doc={viewing} onClose={() => setViewing(null)} onChanged={(d) => { setViewing(d); setArchiveVersion((v) => v + 1); }} /> : null}
@@ -70,41 +71,51 @@ export default function Billing() {
   );
 }
 
-// ---------- filters (shared by reports) ----------
-function Filters({ options, value, onChange }) {
+// ---------- filters: only those the chosen report accepts ----------
+function Filters({ options, category, value, onChange }) {
   const set = (k) => (e) => onChange({ ...value, [k]: e.target.value });
+  const has = (k) => (category?.filters || []).includes(k);
+  const pick = (k, label, list, any = "Any") => (has(k) && list.length ? (
+    <Select label={label} value={value[k]} onChange={set(k)}>
+      <option value="">{any}</option>
+      {list.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+    </Select>
+  ) : null);
+  const plain = (list) => list.map((v) => [v, pretty(v)]);
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      <Input label="From" type="date" value={value.from} onChange={set("from")} />
-      <Input label="To" type="date" value={value.to} onChange={set("to")} />
-      <Select label="Passenger" value={value.passenger} onChange={set("passenger")}>
-        <option value="">All passengers</option>
-        {options.passengers.map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
-      </Select>
-      <Select label="Driver" value={value.driver} onChange={set("driver")}>
-        <option value="">All drivers</option>
-        {options.drivers.map((d) => <option key={d._id} value={d._id}>{d.name}{d.plateNumber ? ` · ${d.plateNumber}` : ""}</option>)}
-      </Select>
-      <Input label="Booking ID" value={value.booking} onChange={set("booking")} placeholder="e.g. 8-OX8UV2" />
-      <Input label="Vehicle" value={value.vehicle} onChange={set("vehicle")} placeholder="Plate or model" />
-      <Select label="Vehicle category" value={value.category} onChange={set("category")}>
-        <option value="">All categories</option>
-        {(options.vehicleCategories || []).map((c) => <option key={c.value} value={c.value}>{c.label}{c.status !== "published" ? ` (${c.status})` : ""}</option>)}
-        <option value="none">Not recorded</option>
-      </Select>
-      <Input label="Location" value={value.location} onChange={set("location")} placeholder="Pickup or destination" />
-      <Select label="Trip status" value={value.status} onChange={set("status")}>
-        <option value="">Any status</option>
-        {TRIP_STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}
-      </Select>
-      <Select label="Payment status" value={value.paymentStatus} onChange={set("paymentStatus")}>
-        <option value="">Any</option>
-        {["paid", "pending", "processing", "failed"].map((s) => <option key={s} value={s}>{s}</option>)}
-      </Select>
-      <Select label="Payment method" value={value.paymentMethod} onChange={set("paymentMethod")}>
-        <option value="">Any</option>
-        {options.paymentMethods.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-      </Select>
+      {has("from") ? <Input label="From" type="date" value={value.from} onChange={set("from")} /> : null}
+      {has("to") ? <Input label="To" type="date" value={value.to} onChange={set("to")} /> : null}
+      {pick("status", "Trip status", plain(TRIP_STATUSES))}
+      {pick("recordStatus", "Status", plain(RECORD_STATUS[category?.value] || []))}
+      {pick("verification", "Verification", plain(["approved", "pending", "corrections_requested", "rejected"]))}
+      {pick("accountStatus", "Account", plain(["active", "deactivated", "suspended"]))}
+      {pick("stars", "Stars", ["5", "4", "3", "2", "1"].map((v) => [v, `${v} ★`]))}
+      {pick("passenger", "Passenger", options.passengers.map((p) => [p._id, p.name]), "All passengers")}
+      {pick("driver", "Driver", options.drivers.map((d) => [d._id, `${d.name}${d.plateNumber ? ` · ${d.plateNumber}` : ""}`]), "All drivers")}
+      {pick("category", "Vehicle category", [...(options.vehicleCategories || []).map((c) => [c.value, `${c.label}${c.status !== "published" ? ` (${c.status})` : ""}`]), ["none", "Not recorded"]], "All categories")}
+      {pick("paymentStatus", "Payment status", plain(["paid", "pending", "processing", "failed"]))}
+      {pick("paymentMethod", "Payment method", options.paymentMethods.map((m) => [m.value, m.label]))}
+      {has("search") ? <Input label="Search" value={value.search} onChange={set("search")} placeholder="Name, phone, code or words" /> : null}
+      {has("booking") ? <Input label="Booking ID" value={value.booking} onChange={set("booking")} placeholder="e.g. 8OX8UV2A" /> : null}
+      {has("vehicle") ? <Input label="Vehicle" value={value.vehicle} onChange={set("vehicle")} placeholder="Plate or model" /> : null}
+      {has("location") ? <Input label="Location" value={value.location} onChange={set("location")} placeholder="Pickup or destination" /> : null}
+    </div>
+  );
+}
+
+// Reports > Download: loads the report list and opens each generated file in the viewer.
+export function ReportDownloads() {
+  const [options, setOptions] = useState(null);
+  const [viewing, setViewing] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => { getDocumentOptions().then((r) => setOptions(r.data)).catch((e) => setError(e.message)); }, []);
+  if (error) return <div className="rounded bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">{error}</div>;
+  if (!options) return <Loading />;
+  return (
+    <div className="space-y-3">
+      <Reports options={options} onGenerated={setViewing} />
+      {viewing ? <Viewer doc={viewing} onClose={() => setViewing(null)} onChanged={setViewing} /> : null}
     </div>
   );
 }
@@ -117,7 +128,7 @@ function Reports({ options, onGenerated }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const cat = options.categories.find((c) => c.value === category);
-  const clean = () => Object.fromEntries(Object.entries(filters).filter(([, v]) => v));
+  const clean = () => Object.fromEntries(Object.entries(filters).filter(([k, v]) => v && (cat?.filters || []).includes(k)));
 
   const run = async (kind) => {
     setBusy(kind); setError("");
@@ -133,12 +144,16 @@ function Reports({ options, onGenerated }) {
     <>
       <Card>
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,320px)_1fr]">
-          <Select label="Report" value={category} onChange={(e) => setCategory(e.target.value)}>
-            {options.categories.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+          <Select label={`Report (${options.categories.length})`} value={category} onChange={(e) => setCategory(e.target.value)}>
+            {[...new Set(options.categories.map((c) => c.group || "Reports"))].map((g) => (
+              <optgroup key={g} label={g}>
+                {options.categories.filter((c) => (c.group || "Reports") === g).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+              </optgroup>
+            ))}
           </Select>
           <p className="self-end pb-2 text-sm text-slate-500">{cat?.description}</p>
         </div>
-        <div className="mt-4"><Filters options={options} value={filters} onChange={setFilters} /></div>
+        <div className="mt-4"><Filters options={options} category={cat} value={filters} onChange={setFilters} /></div>
         {error ? <p className="mt-3 text-sm text-red-600">{error}</p> : null}
         <div className="mt-4 flex flex-wrap gap-2">
           <Button icon="eye" variant="secondary" onClick={() => run("preview")} disabled={!!busy}>{busy === "preview" ? "Loading…" : "Preview"}</Button>
@@ -153,6 +168,7 @@ function Reports({ options, onGenerated }) {
 }
 
 function ReportPreview({ data }) {
+  const pagedRows = usePaged(data.rows, { resetKey: data });
   return (
     <Card>
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -167,8 +183,8 @@ function ReportPreview({ data }) {
           <table className="w-full text-sm">
             <thead className="sticky top-0 bg-white"><tr className="border-b text-left text-xs uppercase text-slate-500">{data.columns.map((c) => <th key={c.key} className={`py-2 ${c.align === "right" ? "text-right" : ""}`}>{c.label}</th>)}</tr></thead>
             <tbody>
-              {data.rows.map((r, i) => (
-                <tr key={i} className="border-b border-slate-100">
+              {pagedRows.rows.map((r, i) => (
+                <tr key={`${pagedRows.page}-${i}`} className="border-b border-slate-100">
                   {data.columns.map((c) => <td key={c.key} className={`py-1.5 ${c.align === "right" ? "text-right tabular-nums" : ""} ${c.type === "date" ? "whitespace-nowrap text-xs" : ""}`}>{cellText(c, r)}</td>)}
                 </tr>
               ))}
@@ -181,6 +197,7 @@ function ReportPreview({ data }) {
           </table>
         </div>
       )}
+      <Pager paged={pagedRows} />
       <p className="mt-2 text-xs text-slate-500">
         {data.totalRows > data.rows.length ? `Showing the first ${data.rows.length.toLocaleString()} of ${data.totalRows.toLocaleString()} rows. The generated file includes all of them, and the totals cover all rows. ` : `${rowsText(data.totalRows)}. `}
         {data.totalsNote}
@@ -209,8 +226,9 @@ function Bills({ initialRide, onOpen }) {
   const ride = rides?.find((r) => String(r._id) === String(rideId));
   const list = useMemo(() => {
     const t = q.trim().toLowerCase();
-    return (rides || []).filter((r) => !t || [ref(r._id), String(r._id), r.passenger?.name, r.driver?.name, r.pickup?.address, r.dropoff?.address].some((v) => String(v || "").toLowerCase().includes(t))).slice(0, 50);
+    return (rides || []).filter((r) => !t || [ref(r._id), String(r._id), r.passenger?.name, r.driver?.name, r.pickup?.address, r.dropoff?.address].some((v) => String(v || "").toLowerCase().includes(t)));
   }, [rides, q]);
+  const pagedTrips = usePaged(list, { resetKey: q });
 
   const make = async (reissue) => {
     setBusy(true); setError(""); setExisting(null);
@@ -231,7 +249,7 @@ function Bills({ initialRide, onOpen }) {
         <h2 className="mb-3 text-base font-extrabold">1. Choose a completed trip</h2>
         <Input icon="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Booking ID, passenger, driver or place" />
         <ul className="mt-3 max-h-[460px] divide-y divide-slate-100 overflow-auto">
-          {list.length ? list.map((r) => (
+          {list.length ? pagedTrips.rows.map((r) => (
             <li key={r._id}>
               <button onClick={() => setRideId(String(r._id))} className={`w-full rounded-lg px-2 py-2 text-left text-sm hover:bg-slate-50 ${String(r._id) === String(rideId) ? "bg-[#00566C]/10" : ""}`}>
                 <span className="flex justify-between gap-2"><span className="font-semibold">#{ref(r._id)} · {r.passenger?.name || "Passenger"}</span><span className="tabular-nums">{rwf(r.fare)}</span></span>
@@ -240,6 +258,7 @@ function Bills({ initialRide, onOpen }) {
             </li>
           )) : <Empty icon="receipt">No completed trips match.</Empty>}
         </ul>
+        <Pager paged={pagedTrips} label="trips" />
       </Card>
 
       <Card>
@@ -307,15 +326,17 @@ function Bills({ initialRide, onOpen }) {
 function Archive({ onOpen }) {
   const [f, setF] = useState({ q: "", kind: "", format: "", status: "", from: "", to: "" });
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(10);
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const load = useCallback(async () => {
-    try { setError(""); setData(await getDocuments({ ...f, page, limit: 25 })); }
+    try { setError(""); setData(await getDocuments({ ...f, page, limit })); }
     catch (e) { setError(e.message); }
-  }, [f, page]);
+  }, [f, page, limit]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
   const set = (k) => (e) => { setPage(1); setF({ ...f, [k]: e.target.value }); };
   const pages = data ? Math.max(1, Math.ceil(data.meta.total / data.meta.limit)) : 1;
+  const serverPaged = { page, pages, pageSize: limit, total: data?.meta.total || 0, setPage, setPageSize: (n) => { setPage(1); setLimit(n); } };
 
   return (
     <Card>
@@ -348,14 +369,7 @@ function Archive({ onOpen }) {
               ))}
             </tbody>
           </table>
-          <div className="mt-3 flex items-center justify-between text-sm text-slate-500">
-            <span>{data.meta.total.toLocaleString()} documents</span>
-            <span className="flex items-center gap-2">
-              <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
-              Page {page} of {pages}
-              <Button size="sm" variant="secondary" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</Button>
-            </span>
-          </div>
+          <Pager paged={serverPaged} label="documents" />
         </div>
       )}
     </Card>
@@ -435,6 +449,7 @@ function Viewer({ doc: initial, onClose, onChanged }) {
 }
 
 function SharePanel({ doc, blob, shares, setShares }) {
+  const pagedShares = usePaged(shares, { size: 5 });
   const [hours, setHours] = useState("24");
   const [note, setNote] = useState("");
   const [link, setLink] = useState(null);
@@ -493,7 +508,7 @@ function SharePanel({ doc, blob, shares, setShares }) {
         <div className="mt-4">
           <h4 className="mb-1 text-xs font-semibold uppercase text-slate-500">Links</h4>
           <ul className="divide-y divide-slate-100">
-            {shares.map((s) => {
+            {pagedShares.rows.map((s) => {
               const live = !s.revokedAt && new Date(s.expiresAt) > new Date();
               return (
                 <li key={s._id} className="flex items-center justify-between gap-2 py-1.5 text-xs">
@@ -503,6 +518,7 @@ function SharePanel({ doc, blob, shares, setShares }) {
               );
             })}
           </ul>
+          <Pager paged={pagedShares} label="links" />
         </div>
       ) : null}
     </aside>

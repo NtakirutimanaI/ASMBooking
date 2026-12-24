@@ -3,6 +3,8 @@
 export {
   AdminFinanceScreen as AdminFinanceModuleScreen,
   AdminPromotionsScreen as AdminPromotionsModuleScreen,
+  AdminPricingScreen as AdminPricingModuleScreen,
+  AdminSettingsSecurityScreen as AdminSettingsSecurityModuleScreen,
   AdminSupportScreen as AdminSupportModuleScreen,
   AdminNotificationsScreen as AdminNotificationsModuleScreen,
   AdminReportsScreen as AdminReportsModuleScreen,

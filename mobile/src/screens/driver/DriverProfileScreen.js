@@ -1,38 +1,33 @@
 ﻿import React, { useEffect, useState } from "react";
-import {
-  View, Text, TouchableOpacity, StyleSheet, TextInput, Alert, ActivityIndicator,
-  Image, Platform, ScrollView, SafeAreaView, StatusBar,
-} from "../../ui/native";
+import { View, Text, TouchableOpacity, StyleSheet, TextInput, Alert, ActivityIndicator, Image, Platform, ScrollView } from "../../ui/native";
 import * as ImagePicker from "expo-image-picker";
-import { Colors, spacing, radius } from "../../theme/colors";
+import { spacing, radius } from "../../theme/colors";
 import { useAuth } from "../../context/AuthContext";
-import { updateProfile, getVerificationStatus, getMyVehicleCategories } from "../../services/api";
+import { updateProfile, getMyVehicleCategories } from "../../services/api";
 import MaterialCommunityIcons from "../../ui/icons";
+import { PageHeader } from "../../components/ui/Kit";
+import { useLanguage } from "../../components/LanguageContext";
 
-const NAVY = "#101C32";
-const GREEN = "#16A34A";
-const LIGHT_GREEN = "#DCFCE7";
-const BACKGROUND = "#F5F7FA";
-const MUTED = "#64748B";
-const BORDER = "#E2E8F0";
+const NAVY = "#003D50";
+const GREEN = "#00566C";
+const LIGHT_GREEN = "#E0F0F4";
+const BACKGROUND = "#F5F6F7";
+const MUTED = "#7A868C";
+const BORDER = "#ECEEEF";
 const WHITE = "#FFFFFF";
-const RED = "#DC2626";
 
 export function DriverProfileScreen({ navigation }) {
-  const { user, logout, setUser } = useAuth();
+  const { t } = useLanguage();
+  const { user, setUser } = useAuth();
   const [name, setName] = useState(user?.name || "");
   const [phone, setPhone] = useState(user?.phone || "");
   const [photo, setPhoto] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [verification, setVerification] = useState(null);
   const [fleet, setFleet] = useState(null);
 
   useEffect(() => {
     setName(user?.name || "");
     setPhone(user?.phone || "");
-    getVerificationStatus()
-      .then((res) => setVerification(res.data || null))
-      .catch(() => {});
     // Vehicle categories this driver can serve and vehicles registered to them by an administrator.
     getMyVehicleCategories()
       .then((res) => setFleet(res.data || null))
@@ -94,45 +89,12 @@ export function DriverProfileScreen({ navigation }) {
     }
   };
 
-  const isVerified = verification?.verificationStatus === "approved";
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor={WHITE} />
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()} accessibilityLabel="Go back">
-          <MaterialCommunityIcons name="chevron-left" size={24} color={NAVY} />
-        </TouchableOpacity>
-        <Text style={styles.title}>Driver Profile</Text>
-        <View style={{ width: 44 }} />
-      </View>
+    <View style={styles.container}>
+      <PageHeader title={t("My account")} menu />
 
       <ScrollView contentContainerStyle={{ padding: spacing.md, paddingBottom: 30 }} showsVerticalScrollIndicator={false}>
-        {verification && !isVerified && (
-          <View style={styles.statusCard}>
-            <MaterialCommunityIcons
-              name={verification.verificationStatus === "rejected" ? "alert-circle-outline" : "shield-alert-outline"}
-              size={28}
-              color={verification.verificationStatus === "rejected" ? RED : "#D97706"}
-            />
-            <View style={{ flex: 1, marginLeft: 12 }}>
-              <Text style={styles.statusTitle}>
-                {verification.verificationStatus === "rejected" ? "Application rejected" : "Verification pending"}
-              </Text>
-              <Text style={styles.statusText}>
-                {verification.verificationStatus === "rejected"
-                  ? verification.rejectionReason || "Contact support."
-                  : "Submit or complete your driver application to receive bookings."}
-              </Text>
-            </View>
-            <TouchableOpacity onPress={() => navigation?.navigate("DriverRegistration")}>
-              <Text style={styles.statusCta}>
-                {verification.verificationStatus === "rejected" ? "Resubmit" : "Apply"}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
         {fleet ? (
           <View style={[styles.card, { marginBottom: spacing.md }]} testID="driver-vehicle-categories">
             <Text style={styles.fleetTitle}>My vehicle categories</Text>
@@ -195,15 +157,9 @@ export function DriverProfileScreen({ navigation }) {
           <TouchableOpacity style={[styles.saveBtn, saving && { opacity: 0.7 }]} onPress={save} disabled={saving}>
             {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>Save Profile</Text>}
           </TouchableOpacity>
-
-          <View style={styles.divider} />
-
-          <TouchableOpacity style={styles.logoutItem} onPress={logout}>
-            <Text style={styles.logoutText}>Log Out</Text>
-          </TouchableOpacity>
         </View>
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -220,59 +176,10 @@ const styles = StyleSheet.create({
     backgroundColor: BACKGROUND,
   },
 
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: spacing.lg,
-    backgroundColor: WHITE,
-    borderBottomWidth: 1,
-    borderBottomColor: BORDER,
-  },
-
-  backButton: {
-    padding: 6,
-  },
-
-  title: {
-    fontSize: 20,
-    fontWeight: "900",
-    color: NAVY,
-    flex: 1,
-  },
-
   card: {
     backgroundColor: WHITE,
     borderRadius: radius.lg,
     padding: spacing.lg,
-  },
-
-  statusCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#FFF7ED",
-    borderRadius: radius.lg,
-    padding: spacing.md,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: "#FED7AA",
-  },
-
-  statusTitle: {
-    fontSize: 14,
-    fontWeight: "800",
-    color: "#9A3412",
-  },
-
-  statusText: {
-    fontSize: 12,
-    color: "#9A3412",
-    marginTop: 2,
-  },
-
-  statusCta: {
-    color: NAVY,
-    fontWeight: "800",
-    fontSize: 13,
   },
 
   avatarRow: {
@@ -388,15 +295,5 @@ const styles = StyleSheet.create({
     color: WHITE,
     fontWeight: "700",
     fontSize: 15,
-  },
-
-  logoutItem: {
-    paddingVertical: 10,
-  },
-
-  logoutText: {
-    fontSize: 15,
-    color: RED,
-    fontWeight: "600",
   },
 });

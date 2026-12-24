@@ -11,6 +11,8 @@ router.use(protect);
 // Passengers and drivers: bills issued to them.
 router.get("/mine", c.mine);
 router.get("/mine/:id/file", c.mineFile);
+// Passengers: a payment receipt (PDF) for one of their paid rides, made when asked for.
+router.get("/mine/receipts/:rideId/file", authorize("passenger"), c.myReceiptFile);
 
 // Administrators only.
 router.use(authorize("admin"));

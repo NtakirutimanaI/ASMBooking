@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { getComplaints, updateComplaint } from "../api";
-import { Card, Badge, Button, Select, Textarea, Empty, Loading } from "../components/ui";
+import { Card, Badge, Button, Select, Textarea, Empty, Loading, Pager, usePaged } from "../components/ui";
 
 export default function Support() {
   const [items, setItems] = useState([]);
@@ -25,6 +25,7 @@ export default function Support() {
     catch (e) { alert(e.message); }
   };
 
+  const pagedTickets = usePaged(open);
   if (loading && !items.length) return <Loading />;
 
   return (
@@ -39,7 +40,7 @@ export default function Support() {
             <table className="w-full text-sm">
               <thead><tr className="border-b text-left text-xs uppercase text-slate-500"><th className="py-2">Type</th><th className="py-2">Against</th><th className="py-2">Description</th><th className="py-2">Status</th><th className="py-2">Actions</th></tr></thead>
               <tbody>
-                {open.map((c) => (
+                {pagedTickets.rows.map((c) => (
                   <tr key={String(c._id)} className="border-b border-slate-100">
                     <td className="py-2"><Badge tone="purple">{c.type}</Badge></td>
                     <td className="py-2">{c.against}</td>
@@ -52,6 +53,7 @@ export default function Support() {
               </tbody>
             </table>
           </div>
+          <Pager paged={pagedTickets} label="tickets" />
         </Card>
 
         <Card>

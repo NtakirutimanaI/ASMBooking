@@ -102,6 +102,18 @@ const registerSecurityTests = (ctx) => {
     assert.equal(near.status, 200);
     for (const d of near.body.data) assert.equal(d.phone, undefined, "driver phone must not be exposed");
 
+    // Live cars on the passenger map: position and direction, online drivers only.
+    assert.equal((await ctx.api.put("/drivers/location", { latitude: -1.944, longitude: 30.062, heading: 400 }, { token: S.driver.token })).status, 400);
+    assert.equal((await ctx.api.put("/drivers/location", { latitude: -1.944, longitude: 30.062, heading: 90 }, { token: S.driver.token })).status, 200);
+    const findMe = async () => (await ctx.api.get("/rides/nearby-drivers?lat=-1.944&lng=30.062&radius=5", { token: S.passenger.token })).body.data.find((d) => String(d._id) === String(S.driver.id));
+    const car = await findMe();
+    assert.ok(car, "an online driver nearby is listed");
+    assert.deepEqual(car.lastLocation.coordinates, [30.062, -1.944]);
+    assert.equal(car.lastLocation.heading, 90);
+    await ctx.api.put("/drivers/availability", { isOnline: false }, { token: S.driver.token });
+    assert.equal(await findMe(), undefined, "an offline driver is not shown");
+    await ctx.api.put("/drivers/availability", { isOnline: true }, { token: S.driver.token });
+
     const r = await ctx.api.post("/rides", { pickup: { address: "Kigali Heights", coordinates: [30.062, -1.944] }, dropoff: { address: "Kimironko", coordinates: [30.12, -1.95] }, distance: 5 }, { token: S.passenger.token });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     S.rideId = String(r.body.data._id);
@@ -221,6 +233,39 @@ const registerSecurityTests = (ctx) => {
     [drv, pas, out].forEach((s) => s.close());
     assert.deepEqual(got.pas, [{ lat: 1 }], "passenger gets only the real driver's update");
     assert.deepEqual(got.out, [], "outsider cannot join the room");
+  });
+
+  test("admin cannot assign a driver to a cancelled trip (a finished trip keeps its status)", async () => {
+    const r = await ctx.api.post("/rides", { pickup: { address: "A", coordinates: [30.06, -1.94] }, dropoff: { address: "B", coordinates: [30.1, -1.95] }, distance: 3 }, { token: S.passenger.token });
+    const rideId = String(r.body.data._id);
+    const c = await ctx.api.put(`/admin/rides/${rideId}/cancel`, { reason: "Passenger asked by phone" }, { token: S.admin.token });
+    assert.equal(c.status, 200, JSON.stringify(c.body));
+    const a = await ctx.api.put(`/admin/rides/${rideId}/assign`, { driverId: S.driver.id, scheduledTime: "now" }, { token: S.admin.token });
+    assert.equal(a.status, 409, JSON.stringify(a.body));
+    const list = await ctx.api.get("/admin/rides", { token: S.admin.token });
+    assert.equal(list.body.data.find((x) => String(x._id) === rideId).status, "cancelled");
+  });
+
+  test("live map: a driver's new position reaches admins at once, not passengers", async () => {
+    const { io } = require("socket.io-client");
+    const connect = (token) => new Promise((resolve, reject) => {
+      const sock = io(ctx.baseUrl, { auth: { token }, transports: ["websocket"], forceNew: true });
+      sock.on("connect", () => resolve(sock));
+      sock.on("connect_error", reject);
+    });
+    const [adm, pas] = await Promise.all([connect(S.admin.token), connect(S.passenger.token)]);
+    const got = { adm: [], pas: [] };
+    adm.on("driver:location", (p) => got.adm.push(p));
+    pas.on("driver:location", (p) => got.pas.push(p));
+    await new Promise((r2) => setTimeout(r2, 200));
+    const u = await ctx.api.put("/drivers/location", { latitude: -1.95, longitude: 30.06, heading: 90 }, { token: S.driver.token });
+    assert.equal(u.status, 200, JSON.stringify(u.body));
+    await new Promise((r2) => setTimeout(r2, 400));
+    [adm, pas].forEach((sock) => sock.close());
+    assert.equal(got.adm.length, 1, "admin gets the position");
+    assert.equal(got.adm[0].driverId, String(S.driver.id));
+    assert.deepEqual(got.adm[0].lastLocation.coordinates, [30.06, -1.95]);
+    assert.deepEqual(got.pas, [], "passengers do not get other drivers' positions");
   });
 
   test("login brute force is throttled after repeated failures", async () => {

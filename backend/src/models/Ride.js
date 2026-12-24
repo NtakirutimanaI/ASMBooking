@@ -27,6 +27,8 @@ const rideSchema = new mongoose.Schema(
     proposedTime: { type: String, trim: true },
     driverNote: { type: String, trim: true, maxlength: 200 },
     assignedPlateNumber: { type: String, trim: true },
+    // How the fare was set (pricing engine snapshot): route, zones, rules and versions, breakdown.
+    pricing: { type: mongoose.Schema.Types.Mixed },
     // Vehicle category chosen by the passenger. The snapshot keeps the name and prices used for this
     // booking, so later category edits never change past or ongoing rides.
     vehicleCategory: { type: String, trim: true, lowercase: true, maxlength: 40 },
@@ -65,6 +67,10 @@ const rideSchema = new mongoose.Schema(
     // Excluded from queries by default; load explicitly with .select("+otp").
     otp: { type: String, select: false },
     pickupConfirmed: { type: Boolean, default: false },
+    // Airport shuttle: flight number / arrival info typed by the passenger, for the driver.
+    flightDetails: { type: String, trim: true, maxlength: [250, "Flight details can be at most 250 characters"] },
+    // RENT: when the passenger gives the car back ("YYYY-MM-DD HH:MM"); the pickup time is requestedTime.
+    rentalUntil: { type: String, trim: true, maxlength: 16 },
     ratedByPassenger: { type: Boolean, default: false },
     ratedByDriver: { type: Boolean, default: false },
     statusHistory: [
@@ -77,6 +83,28 @@ const rideSchema = new mongoose.Schema(
     ],
     rideStartTime: { type: Date },
     rideEndTime: { type: Date },
+    // Waiting and parking (utils/tripCharges.js). The rules in force when the ride was booked:
+    chargePolicy: { type: mongoose.Schema.Types.Mixed },
+    // Waiting at stops during the trip, started and ended by the driver.
+    waitStops: [{ startedAt: { type: Date, required: true }, endedAt: { type: Date } }],
+    // Parking paid by the driver, charged to the passenger at cost (no commission).
+    parkingFees: [
+      {
+        amount: { type: Number, required: true, min: 0 },
+        note: { type: String, trim: true, maxlength: 120 },
+        receipt: { type: String }, // private file reference
+        addedAt: { type: Date, default: Date.now },
+        addedBy: { type: String },
+        status: { type: String, enum: ["added", "removed"], default: "added" },
+        removedBy: { type: String },
+        removedReason: { type: String, trim: true, maxlength: 200 },
+      },
+    ],
+    // Fare before extra charges, and the charges added when the trip ended.
+    baseFare: { type: Number, min: 0 },
+    extraCharges: { type: mongoose.Schema.Types.Mixed },
+    // Payment made before the extra charges were added; the passenger then pays the difference.
+    prepaid: { type: mongoose.Schema.Types.Mixed },
   },
   { timestamps: true }
 );

@@ -4,6 +4,9 @@
 const COMMISSION_RATE = 0.2;
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const parkingOf = (r) => Math.max(0, num(r?.extraCharges?.parking?.fee));
+// Commission on one completed ride's fare (parking excluded).
+const commissionOf = (r) => Math.round(Math.max(0, num(r.fare) - parkingOf(r)) * COMMISSION_RATE);
 
 // Money figures of one ride.
 function rideMoney(r) {
@@ -13,11 +16,15 @@ function rideMoney(r) {
   // What the passenger was (or will be) charged: the recorded amount when paid.
   const charged = paid && r.amountPaid !== undefined && r.amountPaid !== null ? Math.max(0, num(r.amountPaid)) : fare - discount;
   const completed = r.status === "completed";
-  const commission = completed ? Math.round(fare * COMMISSION_RATE) : 0;
+  // Parking is paid back to the driver in full: no commission on it.
+  const parking = completed ? Math.min(fare, parkingOf(r)) : 0;
+  const commission = completed ? Math.round((fare - parking) * COMMISSION_RATE) : 0;
+  // Paid before waiting/parking were added: that part is paid, the rest is still due.
+  const prepaid = !paid && r.prepaid ? Math.max(0, num(r.prepaid.amount)) : 0;
   return {
-    fare, discount, charged,
-    amountPaid: paid ? charged : 0,
-    balanceDue: paid ? 0 : (r.status === "cancelled" ? 0 : charged),
+    fare, discount, charged, parking,
+    amountPaid: paid ? charged : prepaid,
+    balanceDue: paid ? 0 : (r.status === "cancelled" ? 0 : Math.max(0, charged - prepaid)),
     commission,
     driverNet: completed ? fare - commission : 0,
   };
@@ -25,4 +32,4 @@ function rideMoney(r) {
 
 const rwf = (n) => `RWF ${Math.round(num(n)).toLocaleString("en-US")}`;
 
-module.exports = { COMMISSION_RATE, rideMoney, rwf, num };
+module.exports = { COMMISSION_RATE, rideMoney, rwf, num, commissionOf, parkingOf };

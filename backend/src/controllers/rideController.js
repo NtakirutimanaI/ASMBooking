@@ -8,17 +8,17 @@ const { isConfigured } = require("../utils/mobileMoney");
 const vouchers = require("../utils/vouchers");
 const paymentService = require("../utils/paymentService");
 const VC = require("../utils/vehicleCategories");
+const PE = require("../utils/pricingEngine");
 const { autoAssign, enrichFallbackRide, haversineKm, canViewRide, isRidePassenger, sanitizeRide, sanitizeRides } = require("../utils/rideOps");
 
 // Statuses in which a passenger may still cancel (not once the trip has started or ended).
 const PASSENGER_CANCELLABLE = ["requested", "assigned", "time_proposed", "accepted", "arrived"];
 const dbReady = () => mongoose.connection.readyState === 1;
+// A driver who stopped sending positions this long ago is not shown on the passenger map.
+const LIVE_POSITION_MAX_AGE_MS = 10 * 60 * 1000;
 
-const pushNotification = (userId, title, message, rideId) => {
-  if (!userId) return;
-  state.notifications.unshift({ _id: makeId("ntf"), user: String(userId), title, message, ride: rideId ? String(rideId) : null, read: false, createdAt: new Date().toISOString() });
-  state.notifications = state.notifications.slice(0, 100);
-};
+// Saved notification (database or offline file), also pushed live to the user's apps.
+const pushNotification = (userId, title, message, rideId) => require("../utils/notify").notifyUser(userId, title, message, rideId);
 
 const notifyAdmins = async (title, message, rideId) => {
   if (!dbReady()) {
@@ -41,7 +41,22 @@ const addHistoryFallback = (ride, status, by, note) => {
 };
 
 exports.requestRide = asyncHandler(async (req, res) => {
-  const { pickup, dropoff, fare, distance, duration, requestedTime, priceOnConfirmation, scheduledTime } = req.body;
+  try {
+    return await requestRideInner(req, res);
+  } catch (e) {
+    if (e && e.statusCode) res.status(e.statusCode);
+    throw e;
+  }
+});
+
+// Default category used to price bookings sent without one (older app versions).
+async function defaultCategory() {
+  const list = await VC.publishedCategories();
+  return list.find((c) => c.key === "4seats" && c.isAvailable !== false) || list.find((c) => c.isAvailable !== false) || null;
+}
+
+async function requestRideInner(req, res) {
+  const { pickup, dropoff, requestedTime, priceOnConfirmation, scheduledTime } = req.body;
   const paymentMethod = normalizeMethod(req.body.paymentMethod || "cash");
   if (!paymentMethod) { res.status(400); throw new Error("Choose MTN MoMo, Airtel Money, Cash or Wallet."); }
   if (MOBILE_MONEY.includes(paymentMethod) && !isConfigured(paymentMethod)) {
@@ -49,7 +64,6 @@ exports.requestRide = asyncHandler(async (req, res) => {
   }
   // A voucher chosen now is checked now and applied to the final fare when paying.
   const voucherCode = req.body.voucherCode ? (await vouchers.usableVoucher(req.body.voucherCode, req.user.id)).code : undefined;
-  const km = Number(distance) || 0;
   // Vehicle category: must be published and available, and hold the passengers. The fare is
   // always calculated here from the category's prices; a fare sent by the app is ignored.
   const passengers = req.body.passengers === undefined || req.body.passengers === null || req.body.passengers === "" ? 1 : Number(req.body.passengers);
@@ -61,11 +75,53 @@ exports.requestRide = asyncHandler(async (req, res) => {
     if (category.isAvailable === false) { res.status(400); throw new Error(`${category.name} is temporarily unavailable. Please choose another category.`); }
     if (passengers > category.capacity) { res.status(400); throw new Error(`${category.name} carries up to ${category.capacity} passenger${category.capacity === 1 ? "" : "s"}. Choose a larger vehicle.`); }
   }
-  const calculatedFare = category ? (VC.fareFor(category, km, duration) || 0) : Math.round(km * 2100);
+  // The fare always comes from the pricing engine (real route, published prices), never from the app:
+  // either the price the passenger was shown (quoteId, same trip) or calculated now.
+  let pricing = null;
+  let calculatedFare = 0;
+  let km = 0;
+  let duration;
+  if (!priceOnConfirmation) {
+    const pricingCategory = category || (await defaultCategory());
+    if (!pricingCategory) { res.status(400); throw new Error("No vehicle category is available for booking right now."); }
+    let quote; let quoted;
+    if (req.body.quoteId) {
+      quote = await PE.loadQuote(req.user.id, req.body.quoteId);
+      quoted = (quote.fares || []).find((f) => f.category?.key === pricingCategory.key);
+      if (!quoted) { res.status(409); throw new Error("The price shown was for another vehicle category. Please check the fare again."); }
+      if (!PE.close(PE.pointOf(pickup), quote.pickup) || !PE.close(PE.pointOf(dropoff), quote.dropoff)) {
+        res.status(409); throw Object.assign(new Error("The pickup point or destination changed. Please check the fare again."), { code: "LOCATION_CHANGED" });
+      }
+    } else {
+      const travelAt = req.body.travelAt && !Number.isNaN(new Date(req.body.travelAt).getTime()) ? req.body.travelAt : null;
+      quote = await PE.calculate({ pickup, dropoff, at: travelAt, categories: [pricingCategory], passengers });
+      quoted = quote.fares[0];
+    }
+    pricing = PE.snapshotFor(quote, quoted);
+    calculatedFare = quoted.total;
+    km = quote.route.distanceKm;
+    duration = quote.route.durationMin;
+  }
+  const distance = km || undefined;
   const categoryFields = category
     ? { vehicleCategory: category.key, vehicleCategoryId: String(category._id), categorySnapshot: VC.snapshotOf(category), passengers }
     : { passengers };
-  const reqTime = requestedTime || scheduledTime || "";
+  // BOOK FOR LATER sends the time ("HH:MM") and the date with it ("YYYY-MM-DD HH:MM"): keep the one with the date.
+  const dated = (v) => /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(String(v || "").trim());
+  const reqTime = String((dated(scheduledTime) ? scheduledTime : requestedTime || scheduledTime) || "").trim();
+  const flightDetails = String(req.body.flightDetails || "").trim().slice(0, 250) || undefined;
+  // RENT: a pickup date and time and a return date and time are both needed.
+  let rentalUntil;
+  if (category && VC.serviceOf(category) === "rent") {
+    const at = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(String(v || "").trim()); return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]) : null; };
+    const from = at(reqTime); const until = at(req.body.rentalUntil);
+    if (!from || !until) { res.status(400); throw new Error("Choose the pickup and return date and time for your rental."); }
+    if (until.getTime() <= from.getTime()) { res.status(400); throw new Error("The return time must be after the pickup time."); }
+    if (until.getTime() - from.getTime() > 60 * 24 * 3600000) { res.status(400); throw new Error("A rental can be at most 60 days."); }
+    rentalUntil = String(req.body.rentalUntil).trim();
+  }
+  // Waiting and parking rules shown to the passenger now; they apply to this ride even if changed later.
+  const chargePolicy = await require("../utils/tripCharges").policyForBooking(pricing?.category?.key || category?.key, pricing?.waiting);
   const normalizedFare = priceOnConfirmation ? 0 : calculatedFare;
   const ride = {
     _id: makeId("ride"),
@@ -78,7 +134,11 @@ exports.requestRide = asyncHandler(async (req, res) => {
     duration,
     paymentMethod,
     voucherCode,
+    ...(flightDetails ? { flightDetails } : {}),
+    ...(rentalUntil ? { rentalUntil } : {}),
     ...categoryFields,
+    ...(pricing ? { pricing } : {}),
+    chargePolicy,
     requestedTime: reqTime,
     status: "requested",
     paymentStatus: "pending",
@@ -108,7 +168,11 @@ exports.requestRide = asyncHandler(async (req, res) => {
     duration,
     paymentMethod,
     voucherCode,
+    ...(flightDetails ? { flightDetails } : {}),
+    ...(rentalUntil ? { rentalUntil } : {}),
     ...categoryFields,
+    ...(pricing ? { pricing } : {}),
+    chargePolicy,
     requestedTime: reqTime,
     status: "requested",
     statusHistory: [{ status: "requested", at: new Date(), by: "passenger", note: category ? `Ride requested (${category.name})` : "Ride requested" }],
@@ -119,9 +183,9 @@ exports.requestRide = asyncHandler(async (req, res) => {
   } else {
     await notifyAdmins("New ride request", `${req.user.name || "Passenger"} requested a ride (${km ? `${km} km` : "distance pending"}).${reqTime ? ` Requested time: ${reqTime}.` : ""} No driver is currently available.`, created._id);
   }
-  const populated = await Ride.findById(created._id).populate("driver passenger", "name phone email role profileImage plateNumber vehicleModel rating isOnline");
+  const populated = await Ride.findById(created._id).populate("driver passenger", "name phone email role profileImage plateNumber vehicleModel rating isOnline allowDriverCalls");
   res.status(201).json({ success: true, data: sanitizeRide(populated, req.user) });
-});
+}
 
 exports.getMyRides = asyncHandler(async (req, res) => {
 if (!dbReady()) {
@@ -141,7 +205,7 @@ if (!dbReady()) {
     return res.json({ success: true, data: sanitizeRide(enrichFallbackRide(ride), req.user) });
   }
   if (!mongoose.isValidObjectId(req.params.id)) { res.status(404); throw new Error("Ride not found"); }
-  const ride = await Ride.findById(req.params.id).select("+otp").populate("passenger driver", "name phone email role profileImage plateNumber vehicleModel rating");
+  const ride = await Ride.findById(req.params.id).select("+otp").populate("passenger driver", "name phone email role profileImage plateNumber vehicleModel rating allowDriverCalls");
   if (!ride || !canViewRide(req.user, ride)) { res.status(404); throw new Error("Ride not found"); }
   res.json({ success: true, data: sanitizeRide(ride, req.user) });
 });
@@ -153,9 +217,13 @@ exports.getNearbyDrivers = asyncHandler(async (req, res) => {
   if (!lat || !lng) { res.status(400); throw new Error("lat and lng are required"); }
 
   const drivers = [];
+  // Only cars that can take a ride now: online, with a position sent in the last few minutes.
+  const freshSince = Date.now() - LIVE_POSITION_MAX_AGE_MS;
+  const live = (u) => !!u.isOnline && (!u.lastLocation?.updatedAt || new Date(u.lastLocation.updatedAt).getTime() >= freshSince);
+  const where = (loc, coordinates) => ({ type: "Point", coordinates, ...(loc.heading != null ? { heading: loc.heading } : {}) });
   if (!dbReady()) {
     state.users.forEach((u) => {
-      if (u.role !== "driver" || !u.isVerified || !u.lastLocation) return;
+      if (u.role !== "driver" || !u.isVerified || !u.lastLocation || !live(u)) return;
       const coords = u.lastLocation.coordinates || [u.lastLocation.longitude, u.lastLocation.latitude];
       const d = haversineKm({ latitude: lat, longitude: lng }, { latitude: coords[1], longitude: coords[0] });
       if (d <= radiusKm) {
@@ -167,17 +235,18 @@ exports.getNearbyDrivers = asyncHandler(async (req, res) => {
           rating: u.rating || 0,
           distance: Math.round(d * 10) / 10,
           isOnline: !!u.isOnline,
-          lastLocation: u.lastLocation,
+          lastLocation: where(u.lastLocation, coords),
         });
       }
     });
     return res.json({ success: true, data: drivers, source: "fallback" });
   }
 
-  const allDrivers = await User.find({ role: "driver", isVerified: true }).select("name plateNumber vehicleType rating lastLocation isOnline");
+  const allDrivers = await User.find({ role: "driver", isVerified: true, isOnline: true }).select("name plateNumber vehicleType rating lastLocation isOnline");
   allDrivers.forEach((d) => {
     const coords = d.lastLocation?.coordinates || [d.lastLocation?.longitude, d.lastLocation?.latitude];
-    if (!coords || coords.length < 2) return;
+    if (!coords || coords.length < 2 || !live(d)) return;
+    if (coords[0] === 0 && coords[1] === 0) return; // never sent a position
     const dist = haversineKm({ latitude: lat, longitude: lng }, { latitude: coords[1], longitude: coords[0] });
     if (dist <= radiusKm) {
       drivers.push({
@@ -188,6 +257,7 @@ exports.getNearbyDrivers = asyncHandler(async (req, res) => {
         rating: d.rating || 0,
         distance: Math.round(dist * 10) / 10,
         isOnline: !!d.isOnline,
+        lastLocation: where(d.lastLocation, coords),
       });
     }
   });
@@ -241,12 +311,12 @@ exports.confirmPayment = asyncHandler(async (req, res) => {
 });
 
 exports.getNotifications = asyncHandler(async (req, res) => {
-  const data = state.notifications.filter((n) => String(n.user) === String(req.user.id)).slice(0, 30);
+  const data = await require("../utils/notify").listNotifications(req.user.id, req.query.limit || 30);
   res.json({ success: true, data });
 });
 
 exports.markNotificationsRead = asyncHandler(async (req, res) => {
-  state.notifications.forEach((n) => { if (String(n.user) === String(req.user.id)) n.read = true; });
+  await require("../utils/notify").markAllRead(req.user.id);
   res.json({ success: true });
 });
 
@@ -293,7 +363,7 @@ exports.rebookRide = asyncHandler(async (req, res) => {
     paymentStatus: "pending",
     statusHistory: [{ status: "requested", at: new Date(), by: "passenger", note: "Re-booked same journey" }],
   });
-  const populated = await Ride.findById(created._id).populate("driver passenger", "name phone email role profileImage plateNumber vehicleModel rating isOnline");
+  const populated = await Ride.findById(created._id).populate("driver passenger", "name phone email role profileImage plateNumber vehicleModel rating isOnline allowDriverCalls");
   res.status(201).json({ success: true, data: populated });
 });
 
@@ -303,6 +373,7 @@ exports.rescheduleRide = asyncHandler(async (req, res) => {
     if (!ride) { res.status(404); throw new Error("Ride not found"); }
     if (String(ride.passenger?._id || ride.passenger) !== String(req.user.id)) { res.status(403); throw new Error("Not authorized"); }
     if (!["requested", "accepted", "assigned", "time_proposed"].includes(ride.status)) { res.status(400); throw new Error("Cannot reschedule a ride in current status"); }
+    if (ride.rentalUntil && !(String(req.body.requestedTime || "") < ride.rentalUntil)) { res.status(400); throw new Error("The pickup time must be before the return time of your rental."); }
     ride.requestedTime = req.body.requestedTime;
     addHistoryFallback(ride, "time_proposed", "passenger", `Rescheduled to ${req.body.requestedTime}`);
     return res.json({ success: true, data: sanitizeRide(enrichFallbackRide(ride), req.user) });
@@ -311,6 +382,7 @@ exports.rescheduleRide = asyncHandler(async (req, res) => {
   if (!ride) { res.status(404); throw new Error("Ride not found"); }
   if (String(ride.passenger) !== String(req.user.id)) { res.status(403); throw new Error("Not authorized"); }
   if (!["requested", "accepted", "assigned", "time_proposed"].includes(ride.status)) { res.status(400); throw new Error("Cannot reschedule a ride in current status"); }
+  if (ride.rentalUntil && !(String(req.body.requestedTime || "") < ride.rentalUntil)) { res.status(400); throw new Error("The pickup time must be before the return time of your rental."); }
   ride.requestedTime = req.body.requestedTime;
   ride.status = "time_proposed";
   ride.statusHistory.push({ status: "time_proposed", at: new Date(), by: "passenger", note: `Rescheduled to ${req.body.requestedTime}` });

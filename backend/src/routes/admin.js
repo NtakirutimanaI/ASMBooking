@@ -1,17 +1,14 @@
-﻿const express = require("express");
+const express = require("express");
 const router = express.Router();
 const { param, body } = require("express-validator");
 const {
   getDashboardStats,
   getAllUsers,
   getAllRides,
-  getAllDrivers,
   updateUserRole,
   updateUser,
   deleteUser,
   assignRide,
-  approveDriver,
-  rejectDriver,
   cancelRideAdmin,
   getLiveDrivers,
   getAdminWithdrawals,
@@ -33,9 +30,41 @@ const idParam = param("id").isString().trim().notEmpty().withMessage("User ID is
 router.use(protect);
 router.use(authorize("admin"));
 
+// Waiting time and parking fees
+const TCC = require("../controllers/tripChargesController");
+router.get("/trip-charges", TCC.getSettings);
+router.put("/trip-charges", TCC.saveSettings);
+router.post("/rides/:id/parking/:entryId/remove", TCC.adminRemoveParking);
+
+// Passenger sign-up steps (email -> code -> password always; name, phone and terms optional)
+const { getSignupSettings, saveSignupSettings } = require("../utils/signupSettings");
+const { getContactSettings, saveContactSettings } = require("../utils/contactSettings");
+const { audit: auditLog } = require("../utils/audit");
+router.get("/signup-settings", async (req, res, next) => {
+  try { res.json({ success: true, data: await getSignupSettings() }); } catch (e) { next(e); }
+});
+// "Reach us" in the passenger app: website, contact email and phone.
+router.get("/contact-settings", async (req, res, next) => {
+  try { res.json({ success: true, data: await getContactSettings() }); } catch (e) { next(e); }
+});
+router.put("/contact-settings", async (req, res, next) => {
+  try {
+    const v = await saveContactSettings(req.body || {});
+    await auditLog(req, "settings.contact", "settings", "contact", "Contact details for passengers updated", v);
+    res.json({ success: true, data: v });
+  } catch (e) { next(e); }
+});
+router.put("/signup-settings", async (req, res, next) => {
+  try {
+    const v = await saveSignupSettings(req.body || {});
+    const on = Object.entries({ askName: "name", askPhone: "country + phone", verifyPhone: "SMS code", askTerms: "terms" }).filter(([k]) => v[k]).map(([, l]) => l);
+    await auditLog(req, "settings.signup_steps", "settings", "signup", `Sign-up steps: email, code, password${on.length ? ` + ${on.join(", ")}` : " only"}`, v);
+    res.json({ success: true, data: v });
+  } catch (e) { next(e); }
+});
+
 router.get("/stats", getDashboardStats);
 router.get("/users", getAllUsers);
-router.get("/drivers", getAllDrivers);
 router.get("/rides", getAllRides);
 router.put(
   "/rides/:id/assign",
@@ -67,8 +96,21 @@ router.put(
   updateUser
 );
 router.delete("/users/:id", [idParam], validate, deleteUser);
-router.put("/drivers/:id/approve", approveDriver);
-router.put("/drivers/:id/reject", [body("reason").notEmpty().withMessage("Rejection reason is required")], validate, rejectDriver);
+
+// Driver management: registration, documents, verification and account status.
+const drivers = require("../controllers/driverAdminController");
+const { uploadDriverDocs, uploadDriverDoc } = require("../middleware/upload");
+router.get("/drivers", drivers.list);
+router.get("/drivers/options", drivers.options);
+router.post("/drivers", uploadDriverDocs, drivers.create);
+router.get("/drivers/:id", drivers.get);
+router.put("/drivers/:id", uploadDriverDocs, drivers.update);
+router.post("/drivers/:id/documents/:key", uploadDriverDoc, drivers.uploadDocument);
+router.post("/drivers/:id/submit", drivers.submit);
+router.post("/drivers/:id/review", drivers.review);
+router.put("/drivers/:id/status", drivers.setStatus);
+router.put("/drivers/:id/approve", drivers.approve);
+router.put("/drivers/:id/reject", [body("reason").notEmpty().withMessage("Rejection reason is required")], validate, drivers.reject);
 router.put("/rides/:id/cancel", cancelRideAdmin);
 router.get("/live-drivers", getLiveDrivers);
 router.get("/withdrawals", getAdminWithdrawals);

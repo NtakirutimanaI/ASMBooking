@@ -52,6 +52,7 @@ tmp_patch/
 
 # Locally stored uploads (development)
 backend/uploads/
+backend/private-uploads/
 
 # Generated bills and reports stored in offline mode (personal and financial data)
 backend/documents/

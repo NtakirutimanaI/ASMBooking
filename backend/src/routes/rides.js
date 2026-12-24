@@ -20,7 +20,9 @@ router.post(
     body("priceOnConfirmation").optional().isBoolean(),
     body("paymentMethod").optional().isString().isLength({ max: 30 }),
     body("voucherCode").optional({ values: "falsy" }).isString().isLength({ max: 30 }).withMessage("Invalid voucher code"),
+    body("flightDetails").optional({ values: "falsy" }).isString().isLength({ max: 250 }).withMessage("Flight details can be at most 250 characters"),
     body("requestedTime").optional().isString(),
+    body("rentalUntil").optional({ values: "falsy" }).matches(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/).withMessage("Return time must look like YYYY-MM-DD HH:MM"),
     body("pickup.province").optional().isString(),
     body("pickup.district").optional().isString(),
     body("pickup.village").optional().isString(),
@@ -35,6 +37,8 @@ router.get("/my", protect, passengerOnly, getMyRides);
 router.get("/notifications", protect, getNotifications);
 router.put("/notifications/read", protect, markNotificationsRead);
 router.get("/nearby-drivers", protect, getNearbyDrivers);
+router.get("/charge-policy", protect, require("../controllers/tripChargesController").getPolicy);
+router.get("/:id/charges", protect, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, require("../controllers/tripChargesController").getRideCharges);
 router.get("/:id", protect, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, getRideById);
 router.put("/:id/cancel", protect, passengerOnly, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, cancelRide);
 router.put(

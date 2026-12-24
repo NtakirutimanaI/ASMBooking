@@ -37,6 +37,7 @@ app.use(cookieParser());
 if (process.env.NODE_ENV !== "test") app.use(morgan("dev"));
 app.use(rateLimitMiddleware);
 app.use(xssSanitize);
+app.use(require("./middleware/idempotency"));
 
 app.use((req, res, next) => {
   if (req.method === "GET") return next();
@@ -52,6 +53,9 @@ if (storageMode() === "local") {
     express.static(UPLOAD_DIR, { index: false, dotfiles: "deny", maxAge: "1d" }));
 }
 
+// Private documents (driver licences, IDs...): only through signed, expiring links made by the API.
+app.get("/api/files/:token", require("./utils/privateFiles").serveFile);
+
 app.use("/api/auth", authRoutes);
 app.use("/api/rides", rideRoutes);
 app.use("/api/drivers", driverRoutes);
@@ -65,6 +69,7 @@ app.use("/api/payments", require("./routes/payments"));
 app.use("/api/policies", require("./routes/policies"));
 app.use("/api/documents", require("./routes/documents"));
 app.use("/api/vehicle-categories", require("./routes/vehicleCategories"));
+app.use("/api/pricing", require("./routes/pricing"));
 
 app.get("/api/health", (req, res) => res.json({ success: true, message: "DIRECT RIDE API is running" }));
 

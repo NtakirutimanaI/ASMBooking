@@ -5,6 +5,8 @@ import {
 } from "../../ui/native";
 import { useFocusEffect } from "@react-navigation/native";
 import MaterialCommunityIcons from "../../ui/icons";
+import { PageHeader } from "../../components/ui/Kit";
+import { useLanguage } from "../../components/LanguageContext";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { MapPanel } from "../../components/MapPanel";
 import {
@@ -15,23 +17,22 @@ import {
   completeRide,
 } from "../../services/api";
 import { methodLabel } from "../../constants/payments";
+import { TripChargesCard } from "../../components/TripChargesCard";
 
-const NAVY = "#101C32";
-const GREEN = "#16A34A";
-const LIGHT_GREEN = "#DCFCE7";
-const BACKGROUND = "#F5F7FA";
-const MUTED = "#64748B";
-const BORDER = "#E2E8F0";
+const NAVY = "#003D50";
+const GREEN = "#00566C";
+const BACKGROUND = "#F5F6F7";
+const MUTED = "#7A868C";
+const BORDER = "#ECEEEF";
 const WHITE = "#FFFFFF";
 const RED = "#DC2626";
-const ORANGE = "#D97706";
-const LIGHT_ORANGE = "#FEF3C7";
-const DARK_ORANGE = "#92400E";
+const ORANGE = "#E09800";
 
 const formatMoney = (value) =>
   value == null ? "--" : `${Number(value).toLocaleString()} RWF`;
 
 export function DriverTripScreen({ route, navigation }) {
+  const { t } = useLanguage();
   const rideId = route?.params?.rideId;
   const [ride, setRide] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -55,6 +56,13 @@ export function DriverTripScreen({ route, navigation }) {
   }, [rideId]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  // Waiting charges grow while the trip runs: refresh them regularly.
+  const live = ["accepted", "arrived", "picked_up", "in_progress"].includes(ride?.status);
+  useEffect(() => {
+    if (!live) return undefined;
+    const timer = setInterval(load, 20000);
+    return () => clearInterval(timer);
+  }, [live, load]);
 
   const call = async (fn, successMsg) => {
     setActioning(true);
@@ -105,15 +113,8 @@ export function DriverTripScreen({ route, navigation }) {
 
   if (!ride) {
     return (
-      <SafeAreaView style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor={WHITE} />
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => navigation?.goBack()} style={styles.backButton} accessibilityLabel="Go back">
-            <MaterialCommunityIcons name="chevron-left" size={24} color={NAVY} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Trip Management</Text>
-          <View style={{ width: 44 }} />
-        </View>
+      <View style={styles.container}>
+        <PageHeader title={t("Trip")} />
         <View style={styles.center}>
           <MaterialCommunityIcons name="alert-circle-outline" size={48} color={RED} />
           <Text style={styles.err}>Trip not found.</Text>
@@ -121,7 +122,7 @@ export function DriverTripScreen({ route, navigation }) {
             <Text style={styles.primaryBtnText}>Back</Text>
           </TouchableOpacity>
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
@@ -137,15 +138,12 @@ export function DriverTripScreen({ route, navigation }) {
   const payment = `${methodLabel(ride.paymentMethod || "cash")} • ${ride.paymentStatus || "pending"}`;
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor={WHITE} />
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation?.goBack()} style={styles.backButton} accessibilityLabel="Go back">
-          <MaterialCommunityIcons name="chevron-left" size={24} color={NAVY} />
+    <View style={styles.container}>
+      <PageHeader title={t("Trip")} right={(
+        <TouchableOpacity onPress={() => navigation?.navigate("DriverChat", { rideId })} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }} accessibilityLabel={t("Message the passenger")} testID="trip-chat">
+          <MaterialCommunityIcons name="message-text-outline" size={24} color={Colors.textPrimary} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Trip Management</Text>
-        <View style={{ width: 44 }} />
-      </View>
+      )} />
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {/* STATUS CARD */}
@@ -206,7 +204,7 @@ export function DriverTripScreen({ route, navigation }) {
               <Text style={styles.metaVal}>{distance}</Text>
             </View>
             <View style={styles.metaItem}>
-              <Text style={styles.metaLabel}>Estimated fare</Text>
+              <Text style={styles.metaLabel}>{status === "completed" ? "Fare" : "Estimated fare"}</Text>
               <Text style={styles.metaVal}>{formatMoney(fare)}</Text>
             </View>
             {ride.categorySnapshot?.name ? (
@@ -232,6 +230,9 @@ export function DriverTripScreen({ route, navigation }) {
             </View>
           ) : null}
         </View>
+
+        {/* WAITING & PARKING */}
+        <TripChargesCard ride={ride} canEdit onRide={(d) => { setRide(d); }} />
 
         {/* MAP */}
         <View style={styles.mapSection}>
@@ -324,7 +325,7 @@ export function DriverTripScreen({ route, navigation }) {
           )}
         </View>
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -359,26 +360,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 12,
     padding: spacing.lg,
-  },
-
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    padding: spacing.md,
-    backgroundColor: WHITE,
-    borderBottomWidth: 1,
-    borderBottomColor: BORDER,
-  },
-
-  backButton: {
-    padding: 6,
-  },
-
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: "900",
-    color: NAVY,
   },
 
   scrollContent: {

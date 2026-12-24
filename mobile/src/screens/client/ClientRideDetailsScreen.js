@@ -8,7 +8,9 @@ import { getRideById, cancelRide, rebookRide, rescheduleRide } from "../../servi
 import { PayRideSheet } from "../../components/payments/PaymentUI";
 import { PAYMENT_STATUS_LABEL, methodLabel, rwf } from "../../constants/payments";
 import { MapPanel } from "../../components/MapPanel";
+import { TripChargesCard } from "../../components/TripChargesCard";
 import { useLanguage } from "../../components/LanguageContext";
+import { pickRideTime } from "../../utils/rideTime";
 
 export function ClientRideDetailsScreen() {
   const navigation = useNavigation();
@@ -32,6 +34,13 @@ export function ClientRideDetailsScreen() {
   }, [rideId]);
 
   useEffect(() => { load(); }, [load]);
+  // Waiting and parking charges change while the trip runs: refresh them regularly.
+  const live = ["accepted", "arrived", "picked_up", "in_progress"].includes(ride?.status);
+  useEffect(() => {
+    if (!live) return undefined;
+    const t = setInterval(load, 20000);
+    return () => clearInterval(t);
+  }, [live, load]);
 
   const onCancel = () => {
     Alert.alert("Cancel ride", "Are you sure you want to cancel this ride?", [
@@ -42,16 +51,12 @@ export function ClientRideDetailsScreen() {
     ]);
   };
 
+  // Change the pickup time: the phone's calendar and clock on Android, a text box on iPhone.
   const onReschedule = () => {
-    const defaultTime = ride?.requestedTime || "";
-    Alert.prompt("Reschedule ride", "Enter new pickup time (HH:MM, e.g. 09:30)", [
-      { text: "Cancel", style: "cancel" },
-      { text: "Reschedule", onPress: (val) => {
-        if (!val || !/^\d{2}:\d{2}$/.test(val)) { Alert.alert("Invalid time", "Please use HH:MM format"); return; }
-        setRefreshing(true);
-        rescheduleRide(rideId, val).then(() => { setRefreshing(false); load(); }).catch(e => { setRefreshing(false); Alert.alert("Reschedule failed", e.message || "Could not reschedule"); });
-      } }
-    ], "plain-text", defaultTime);
+    pickRideTime(t, (val) => {
+      setRefreshing(true);
+      rescheduleRide(rideId, val).then(() => { setRefreshing(false); load(); }).catch((e) => { setRefreshing(false); Alert.alert(t("Could not change the time"), e.message || ""); });
+    }, ride?.requestedTime || "");
   };
 
   const onRebook = async () => {
@@ -231,6 +236,8 @@ export function ClientRideDetailsScreen() {
           </View>
         </View>
 
+        <TripChargesCard ride={ride} onRide={setRide} />
+
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Fare & Payment</Text>
           <View style={styles.fareCard}>
@@ -239,15 +246,39 @@ export function ClientRideDetailsScreen() {
               <Text style={styles.fareValue}>{km > 0 ? `${km} km` : "Calculating..."}</Text>
             </View>
             <View style={styles.fareRow}>
-              <Text style={styles.fareLabel}>Base Fare</Text>
-              <Text style={styles.fareValue}>{fare > 0 ? `${fare.toLocaleString()} RWF` : "Price on confirmation"}</Text>
+              <Text style={styles.fareLabel}>{ride.extraCharges?.total ? "Trip fare" : "Base Fare"}</Text>
+              <Text style={styles.fareValue}>{fare > 0 ? `${(ride.extraCharges?.total && ride.baseFare != null ? Number(ride.baseFare) : fare).toLocaleString()} RWF` : "Price on confirmation"}</Text>
             </View>
+            {ride.extraCharges?.total ? (
+              <>
+                <View style={styles.fareRow}>
+                  <Text style={styles.fareLabel}>Waiting & parking</Text>
+                  <Text style={styles.fareValue}>{rwf(ride.extraCharges.total)}</Text>
+                </View>
+                <View style={styles.fareRow}>
+                  <Text style={styles.fareLabel}>Total fare</Text>
+                  <Text style={[styles.fareValue, { fontWeight: "800" }]}>{rwf(fare)}</Text>
+                </View>
+              </>
+            ) : null}
             {km > 0 && fare > 0 && (
               <View style={styles.fareRow}>
                 <Text style={styles.fareLabel}>Rate (2100 RWF/km)</Text>
                 <Text style={styles.fareValue}>{km} km × 2100 RWF = {km * 2100} RWF</Text>
               </View>
             )}
+            {ride.rentalUntil ? (
+              <View style={styles.fareRow}>
+                <Text style={styles.fareLabel}>Rental</Text>
+                <Text style={[styles.fareValue, { flex: 1, textAlign: "right", marginLeft: 12 }]}>{ride.requestedTime} → {ride.rentalUntil}</Text>
+              </View>
+            ) : null}
+            {ride.flightDetails ? (
+              <View style={styles.fareRow}>
+                <Text style={styles.fareLabel}>Flight Details</Text>
+                <Text style={[styles.fareValue, { flex: 1, textAlign: "right", marginLeft: 12 }]}>{ride.flightDetails}</Text>
+              </View>
+            ) : null}
             <View style={styles.fareRow}>
               <Text style={styles.fareLabel}>Payment Method</Text>
               <Text style={styles.fareValue}>{methodLabel(ride.paymentMethod || "cash")}</Text>
@@ -273,7 +304,7 @@ export function ClientRideDetailsScreen() {
             {ride.paymentError && ride.paymentStatus !== "paid" ? <Text style={styles.payErrorText}>Last payment: {ride.paymentError}</Text> : null}
             {canPay && (
               <TouchableOpacity style={styles.payBtn} onPress={onPay}>
-                <Text style={styles.payText}>{ride.paymentStatus === "processing" ? PAYMENT_STATUS_LABEL.processing : `Pay ${fare.toLocaleString()} RWF`}</Text>
+                <Text style={styles.payText}>{ride.paymentStatus === "processing" ? PAYMENT_STATUS_LABEL.processing : `Pay ${(ride.prepaid ? Math.max(0, fare - Number(ride.prepaid.amount || 0) - Number(ride.prepaid.discount || 0)) : fare).toLocaleString()} RWF`}</Text>
               </TouchableOpacity>
             )}
             {ride.paymentStatus === "paid" && (
@@ -384,7 +415,7 @@ const styles = StyleSheet.create({
   fareRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 6 },
   fareLabel: { fontSize: 13, color: Colors.textSecondary },
   fareValue: { fontSize: 13, fontWeight: "700", color: Colors.textPrimary },
-  payBtn: { backgroundColor: Colors.primary, paddingVertical: 12, borderRadius: radius.md, alignItems: "center", marginTop: spacing.md },
+  payBtn: { backgroundColor: Colors.primary, paddingVertical: 10, borderRadius: radius.md, alignItems: "center", marginTop: spacing.md },
   payText: { color: "#fff", fontWeight: "800", fontSize: 14 },
   payErrorText: { color: Colors.danger, fontSize: 12, marginTop: 6 },
   paidBadge: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#dcfce7", paddingVertical: 10, paddingHorizontal: 12, borderRadius: radius.md, marginTop: spacing.sm },
@@ -399,7 +430,7 @@ const styles = StyleSheet.create({
   actionsGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   actionBtn: { flex: 1, minWidth: 130, backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border, borderRadius: radius.md, paddingVertical: 14, paddingHorizontal: 8, alignItems: "center", elevation: 1 },
   actionLabel: { fontSize: 12, fontWeight: "700", color: Colors.textPrimary, marginTop: 6 },
-  cancelStandaloneBtn: { backgroundColor: Colors.danger, paddingVertical: 14, borderRadius: radius.md, alignItems: "center", marginTop: spacing.sm },
+  cancelStandaloneBtn: { backgroundColor: Colors.danger, paddingVertical: 11, borderRadius: radius.md, alignItems: "center", marginTop: spacing.sm },
   cancelStandaloneText: { color: "#fff", fontWeight: "800", fontSize: 15 },
   emptyTitle: { fontSize: 18, fontWeight: "800", color: Colors.textPrimary, marginTop: spacing.md },
 });

@@ -8,6 +8,10 @@ const vehicleCategorySchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true, maxlength: 60 },
     description: { type: String, trim: true, maxlength: 300, default: "" },
     vehicleType: { type: String, trim: true, maxlength: 30, default: "car" },
+    // Where it is on the passenger's trip map: the service (REQUEST, OUTSIDE KIGALI, RENT) and,
+    // inside it, the level (Ride or VIP). "ride" and "vip" are older service values (= REQUEST).
+    service: { type: String, enum: ["request", "outside_kigali", "rent", "ride", "vip"] },
+    tier: { type: String, enum: ["ride", "vip"] },
     icon: { type: String, trim: true, maxlength: 40, default: "car" },
     image: { type: String, trim: true, maxlength: 500, default: "" },
     capacity: { type: Number, required: true, min: 1, max: 60 },

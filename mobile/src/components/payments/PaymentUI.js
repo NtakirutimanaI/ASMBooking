@@ -185,7 +185,7 @@ export function PayRideSheet({ ride, visible, onClose, onPaid }) {
 
   useEffect(() => {
     if (!visible) return;
-    const initial = methodKey(ride?.paymentMethod);
+    const initial = methodKey(ride?.paymentMethod || user?.paymentPrefs?.method);
     setMethod(PAYMENT_METHODS.some((m) => m.key === initial) ? initial : "cash");
     setVoucher(null); setError(""); setDone(""); reset();
     getWallet().then((r) => setBalance(r.data.balance)).catch(() => setBalance(null));
@@ -201,11 +201,15 @@ export function PayRideSheet({ ride, visible, onClose, onPaid }) {
 
   useEffect(() => {
     const m = methodInfo(method);
-    if (m?.mobile) setPhone((p) => p || (!networkProblem(method, user?.phone) ? String(user?.phone || "") : ""));
+    // Saved mobile money number first, then the account's own number when it fits the network.
+    const saved = user?.paymentPrefs?.method === method ? user?.paymentPrefs?.phone : "";
+    if (m?.mobile) setPhone((p) => p || saved || (!networkProblem(method, user?.phone) ? String(user?.phone || "") : ""));
   }, [method, user?.phone]);
 
-  const discount = discountFor(voucher, fare);
-  const total = Math.max(0, fare - discount);
+  // Paid before waiting/parking were added: only the rest is due, no new voucher.
+  const prepaid = ride?.prepaid ? Math.round(Number(ride.prepaid.amount || 0) + Number(ride.prepaid.discount || 0)) : 0;
+  const discount = prepaid ? 0 : discountFor(voucher, fare);
+  const total = Math.max(0, fare - prepaid - discount);
   const isMobile = !!methodInfo(method)?.mobile && total > 0;
 
   const pay = async () => {
@@ -256,6 +260,7 @@ export function PayRideSheet({ ride, visible, onClose, onPaid }) {
                 <Text style={s.route} numberOfLines={2}>{ride?.pickup?.address || "Pickup"} → {ride?.dropoff?.address || "Destination"}</Text>
                 <View style={s.sum}>
                   <Row label="Fare" value={rwf(fare)} />
+                  {prepaid ? <Row label="Already paid" value={`−${rwf(prepaid)}`} green /> : null}
                   {discount ? <Row label={`Voucher ${voucher.code}`} value={`−${rwf(discount)}`} green /> : null}
                   <Row label="To pay" value={rwf(total)} strong />
                 </View>
@@ -266,8 +271,12 @@ export function PayRideSheet({ ride, visible, onClose, onPaid }) {
                 {isMobile ? (
                   <Field label={`${methodInfo(method)?.label} number`} icon="phone-outline" placeholder={method === "mtn_momo" ? "078 123 4567" : "073 123 4567"} value={phone} onChangeText={(v) => { setPhone(v); setError(""); }} keyboardType="phone-pad" style={s.mt} />
                 ) : null}
-                <Text style={[s.label, s.mt]}>Discount voucher</Text>
-                <VoucherField key={ride?._id} fare={fare} applied={voucher} onApply={setVoucher} onRemove={() => setVoucher(null)} initialCode={ride?.voucherCode || ""} />
+                {prepaid ? <Text style={[s.small, s.mt]}>Waiting or parking was added after your first payment. Pay the balance to finish.</Text> : (
+                  <>
+                    <Text style={[s.label, s.mt]}>Discount voucher</Text>
+                    <VoucherField key={ride?._id} fare={fare} applied={voucher} onApply={setVoucher} onRemove={() => setVoucher(null)} initialCode={ride?.voucherCode || ""} />
+                  </>
+                )}
                 <Notice tone="error">{error}</Notice>
                 <Button
                   title={method === "cash" && total > 0 ? `I paid ${rwf(total)} in cash` : total === 0 ? "Confirm (fully covered)" : `Pay ${rwf(total)}`}

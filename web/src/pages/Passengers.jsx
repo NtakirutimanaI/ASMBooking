@@ -1,8 +1,13 @@
+import { useNavigate } from "react-router-dom";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { getUsers, getRides, updateUser, deleteUser, updateUserRole } from "../api";
-import { Card, Badge, Button, Input, Empty, Loading } from "../components/ui";
+import { Card, Badge, Button, Input, Empty, Loading, Pager, usePaged } from "../components/ui";
 
-export default function Passengers() {
+// One list per role, shown as a tab of Users: passengers (default) or administrators.
+const NOUN = { passenger: ["passenger", "passengers", "Passenger"], admin: ["admin", "admins", "Admin"] };
+export default function Passengers({ role = "passenger" }) {
+  const [one, many, One] = NOUN[role] || NOUN.passenger;
+  const navigate = useNavigate();
   const [users, setUsers] = useState([]);
   const [rides, setRides] = useState([]);
   const [q, setQ] = useState("");
@@ -13,11 +18,11 @@ export default function Passengers() {
   const load = useCallback(async () => {
     try {
       const [u, r] = await Promise.all([getUsers(), getRides()]);
-      setUsers((u.data || []).filter((x) => x.role === "passenger"));
+      setUsers((u.data || []).filter((x) => x.role === role));
       setRides(r.data || []);
     } catch {}
     finally { setLoading(false); }
-  }, []);
+  }, [role]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -41,12 +46,14 @@ export default function Passengers() {
     finally { setAction(""); }
   };
 
+  const pagedUsers = usePaged(filtered, { resetKey: q });
+  const pagedHistory = usePaged(passengerRides, { size: 5, resetKey: selected?._id || selected?.id });
   if (loading && !users.length) return <Loading />;
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div><h1 className="text-2xl font-extrabold text-slate-900">Passenger Management</h1><p className="text-sm text-slate-500">{users.length} passengers</p></div>
+        <p className="text-sm font-semibold text-slate-600">{users.length} {users.length === 1 ? one : many}</p>
         <Input icon="search" placeholder="Search name, phone, email, ID" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-xs" />
       </div>
 
@@ -56,7 +63,7 @@ export default function Passengers() {
             <table className="w-full text-sm">
               <thead><tr className="border-b text-left text-xs uppercase text-slate-500"><th className="py-2">Name</th><th className="py-2">Contact</th><th className="py-2">Email</th><th className="py-2">Trips</th><th className="py-2">Actions</th></tr></thead>
               <tbody>
-                {filtered.map((u) => (
+                {pagedUsers.rows.map((u) => (
                   <tr key={String(u._id)} className="border-b border-slate-100">
                     <td className="py-2 font-semibold">{u.name}</td>
                     <td className="py-2 text-slate-600">{u.phone}</td>
@@ -65,38 +72,42 @@ export default function Passengers() {
                     <td className="py-2">
                       <div className="flex flex-nowrap gap-1">
                         <Button icon="eye" variant="secondary" size="sm" onClick={() => setSelected(u)}>View</Button>
-                        <Button icon="steering" variant="ghost" size="sm" onClick={() => changeRole(u, "driver")} disabled={action === "role"}>Make driver</Button>
-                        <Button icon="ban" variant="danger" size="sm" onClick={() => remove(u)} disabled={action === "delete"}>Block</Button>
+                        <Button icon="chat" variant="secondary" size="sm" onClick={() => navigate(`/messages?user=${encodeURIComponent(u._id)}`)}>Message</Button>
+                        {role === "passenger" ? <Button icon="steering" variant="ghost" size="sm" onClick={() => changeRole(u, "driver")} disabled={action === "role"}>Make driver</Button> : null}
+                        <Button icon="ban" variant="danger" size="sm" onClick={() => remove(u)} disabled={action === "delete"}>{role === "admin" ? "Delete" : "Block"}</Button>
                       </div>
                     </td>
                   </tr>
                 ))}
-                {filtered.length === 0 ? <tr><td colSpan={5} className="py-6"><Empty>No passengers found.</Empty></td></tr> : null}
+                {filtered.length === 0 ? <tr><td colSpan={5} className="py-6"><Empty>No {many} found.</Empty></td></tr> : null}
               </tbody>
             </table>
           </div>
+          <Pager paged={pagedUsers} label={many} />
         </Card>
 
         <Card>
-          <h2 className="mb-3 text-base font-extrabold">Passenger profile</h2>
+          <h2 className="mb-3 text-base font-extrabold">{One} profile</h2>
           {selected ? (
             <div className="space-y-3">
               <div><p className="text-xs text-slate-500">Name</p><p className="font-semibold">{selected.name}</p></div>
               <div><p className="text-xs text-slate-500">Phone / Email</p><p className="text-sm">{selected.phone} · {selected.email}</p></div>
               <div><p className="text-xs text-slate-500">Booking history ({passengerRides.length})</p>
                 <ul className="mt-1 space-y-1">
-                  {passengerRides.slice(0, 10).map((r) => (
+                  {pagedHistory.rows.map((r) => (
                     <li key={String(r._id)} className="text-xs text-slate-600">{String(r.status).replace(/_/g, " ")} · {r.fare != null ? Number(r.fare).toLocaleString() : 0} RWF · {new Date(r.createdAt).toLocaleDateString()}</li>
                   ))}
                   {passengerRides.length === 0 ? <li className="text-slate-400">No rides.</li> : null}
                 </ul>
+                <Pager paged={pagedHistory} label="rides" />
               </div>
               <div className="flex gap-2">
                 <Button icon="x" variant="secondary" onClick={() => setSelected(null)}>Close</Button>
+                <Button icon="chat" variant="secondary" onClick={() => navigate(`/messages?user=${encodeURIComponent(selected._id)}`)}>Message</Button>
                 <Button icon="ban" variant="danger" onClick={() => remove(selected)} disabled={action === "delete"}>Block account</Button>
               </div>
             </div>
-          ) : <Empty>Select a passenger to view details.</Empty>}
+          ) : <Empty>Select a {one} to view details.</Empty>}
         </Card>
       </div>
     </div>
