@@ -4,13 +4,97 @@
   --color-primary: #00566c;
 }
 
+/* DIRECT RIDE app look: white cards on a light grey page, brand teal and gold. */
 .card {
-  border-radius: 0.75rem;
-  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  border: 1px solid #eceeef;
   background: #fff;
   padding: 1rem;
 }
 
+/* The page title sits in the top bar (Layout), as in the app; titles drawn by pages are not repeated. */
+.dr-main h1 { display: none; }
+
+/* Section titles inside cards read like the app's grey group bars. */
+.dr-main .card h2 {
+  font-size: 13px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #4b575d;
+}
+
+/* Table headings: grey band, small capitals. */
+.dr-main thead tr { background: #f1f3f4; }
+.dr-main thead th { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.03em; color: #4b575d; }
+.dr-main thead th:first-child, .dr-main tbody td:first-child { padding-left: 0.5rem; }
+.dr-main tbody tr:hover { background: #f7fbfc; }
+
+/* Form fields: brand focus ring everywhere. */
+.dr-main input:focus, .dr-main select:focus, .dr-main textarea:focus { border-color: #00566c; }
+
 /* Space between table columns so neighbouring values never run together. */
 table th, table td { padding-right: 0.5rem; }
 table th:last-child, table td:last-child { padding-right: 0; }
+
+/* Chat: three dots shown while someone is really typing. */
+@keyframes dr-typing { 0%, 60%, 100% { transform: translateY(0); opacity: .35; } 30% { transform: translateY(-4px); opacity: 1; } }
+.dr-typing span { display: inline-block; width: 7px; height: 7px; margin: 0 1.5px; border-radius: 9999px; background: currentColor; animation: dr-typing 1.2s infinite ease-in-out; }
+.dr-typing span:nth-child(2) { animation-delay: .16s; }
+.dr-typing span:nth-child(3) { animation-delay: .32s; }
+.dr-typing.sm span { width: 5px; height: 5px; }
+.dr-chat-wall { background-color: #eef2f1; background-image: radial-gradient(#dfe7e4 1px, transparent 1px); background-size: 18px 18px; }
+
+/* ---------- Dark mode (button in the top bar; see theme.js) ----------
+   One place for all pages: the light colours used across the console are remapped here. */
+html.dark { --dk-page: #0f1a1e; --dk-surface: #16252b; --dk-raised: #1c2e35; --dk-line: #2a3d44; --dk-text: #e6edf0; --dk-sub: #a9b8be; --dk-muted: #7f9197; --dk-teal: #5fc1d6; --dk-soft: #123842; }
+html.dark body { background: var(--dk-page); color: var(--dk-text); }
+
+/* surfaces */
+html.dark .bg-white, html.dark .card { background-color: var(--dk-surface); }
+html.dark .card { border-color: var(--dk-line); }
+html.dark .bg-slate-50, html.dark .bg-\[\#F5F6F7\], html.dark .bg-\[\#EEF1F2\] { background-color: var(--dk-raised); }
+html.dark .bg-slate-100, html.dark .bg-slate-200 { background-color: #22363d; }
+html.dark .min-h-screen.bg-\[\#F5F6F7\] { background-color: var(--dk-page); }
+html.dark .hover\:bg-slate-50:hover, html.dark .hover\:bg-slate-100:hover, html.dark .hover\:bg-slate-200:hover, html.dark .hover\:bg-\[\#F5F6F7\]:hover { background-color: #22363d; }
+html.dark .bg-\[\#E0F0F4\], html.dark .hover\:bg-\[\#E0F0F4\]:hover, html.dark .hover\:bg-\[\#E0F0F4\]\/60:hover { background-color: var(--dk-soft); }
+html.dark header.bg-white { box-shadow: 0 2px 5px rgba(0, 0, 0, 0.45); }
+
+/* text */
+html.dark .text-slate-900, html.dark .text-slate-800 { color: var(--dk-text); }
+html.dark .text-slate-700, html.dark .text-slate-600, html.dark .text-\[\#4B575D\] { color: var(--dk-sub); }
+html.dark .text-slate-500, html.dark .text-slate-400, html.dark .text-\[\#7A868C\] { color: var(--dk-muted); }
+html.dark .text-slate-300 { color: #5e7178; }
+html.dark .text-\[\#00566C\], html.dark .text-\[\#00566c\] { color: var(--dk-teal); }
+
+/* lines */
+html.dark .border-slate-100, html.dark .border-slate-200, html.dark .border-slate-300, html.dark .border-\[\#ECEEEF\],
+html.dark .divide-slate-100 > * + * { border-color: var(--dk-line); }
+html.dark .border-\[\#00566C\], html.dark .border-\[\#00566c\] { border-color: var(--dk-teal); }
+
+/* tinted notices keep their meaning, darker */
+html.dark .bg-red-50, html.dark .hover\:bg-red-50:hover, html.dark .bg-\[\#FEE2E2\] { background-color: rgba(185, 28, 28, 0.18); }
+html.dark .bg-amber-50, html.dark .bg-\[\#FEF3C7\] { background-color: rgba(180, 83, 9, 0.2); }
+html.dark .bg-emerald-50, html.dark .bg-\[\#DCFCE7\], html.dark .bg-\[\#dcf5e7\] { background-color: rgba(21, 128, 61, 0.2); }
+html.dark .bg-sky-50 { background-color: rgba(2, 132, 199, 0.18); }
+html.dark .text-red-700, html.dark .text-\[\#B91C1C\] { color: #f19999; }
+html.dark .text-amber-700, html.dark .text-amber-800, html.dark .text-amber-900, html.dark .text-\[\#B45309\] { color: #f3c063; }
+html.dark .text-emerald-700, html.dark .text-emerald-800, html.dark .text-emerald-900, html.dark .text-green-700, html.dark .text-\[\#15803D\] { color: #7fd69c; }
+html.dark .text-sky-700, html.dark .text-sky-800, html.dark .text-sky-900 { color: #8fd0ef; }
+html.dark .text-purple-700 { color: #c9b4f5; }
+html.dark .border-red-200 { border-color: rgba(241, 153, 153, 0.35); }
+html.dark .border-amber-200 { border-color: rgba(243, 192, 99, 0.35); }
+html.dark .border-emerald-200 { border-color: rgba(127, 214, 156, 0.35); }
+
+/* forms, tables and chat */
+html.dark input, html.dark select, html.dark textarea { background-color: var(--dk-raised); color: var(--dk-text); border-color: var(--dk-line); }
+html.dark input::placeholder, html.dark textarea::placeholder { color: var(--dk-muted); }
+html.dark .dr-main thead tr { background: var(--dk-raised); }
+html.dark .dr-main thead th { color: var(--dk-sub); }
+html.dark .dr-main tbody tr:hover { background: #1a2c33; }
+html.dark .dr-main .card h2 { color: var(--dk-sub); }
+html.dark .dr-chat-wall { background-color: #12211f; background-image: radial-gradient(#1d302d 1px, transparent 1px); }
+
+/* Chart bars: brand teal, lighter on the dark surface. */
+.dr-bar { background-color: #00566c; transition: opacity 0.12s; }
+html.dark .dr-bar { background-color: #5fc1d6; }

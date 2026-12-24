@@ -24,12 +24,11 @@ const userSchema = new mongoose.Schema(
     },
     phone: {
       type: String,
-      // Google accounts add their phone number after signing in.
-      required: [function () { return this.authProvider !== "google"; }, "Phone number is required"],
+      // Optional: email sign-ups and Google accounts add their number later (profile or admin).
       trim: true,
       validate: {
         validator: function (v) {
-          if (!v && this.authProvider === "google") return true;
+          if (!v) return true;
           return /^\+?[\d\s\-\(\)]{7,20}$/.test(v);
         },
         message: "Please provide a valid phone number",
@@ -48,6 +47,12 @@ const userSchema = new mongoose.Schema(
     },
     profileImage: { type: String },
     phoneVerified: { type: Boolean, default: false },
+    emailVerified: { type: Boolean, default: false },
+    country: { type: String, trim: true, uppercase: true, maxlength: 2 }, // ISO code, e.g. RW
+    // Saved way to pay, prefilled when paying (mobile money number only for MoMo / Airtel).
+    paymentPrefs: { method: { type: String, default: "" }, phone: { type: String, default: "" } },
+    allowDriverCalls: { type: Boolean, default: true }, // off: drivers don't get the phone number
+    favoritePlaces: { type: mongoose.Schema.Types.Mixed, default: () => ({}) }, // { home, work, school }
     authProvider: { type: String, enum: ["password", "google"], default: "password" },
     googleId: { type: String, index: true, sparse: true },
     language: { type: String, enum: ["en", "rw", "fr"], default: "en" },
@@ -66,18 +71,24 @@ const userSchema = new mongoose.Schema(
     vehicleModel: { type: String, trim: true, maxlength: 60 },
     driverCode: { type: String, trim: true, uppercase: true, unique: true, sparse: true },
     isVerified: { type: Boolean, default: false },
-    verificationStatus: { type: String, enum: ["pending", "approved", "rejected"], default: "pending" },
+    verificationStatus: { type: String, enum: ["draft", "pending", "approved", "rejected", "corrections_requested"], default: "pending" },
+    driverStatus: { type: String, enum: ["active", "suspended"], default: "active" },
     rejectionReason: { type: String, trim: true, maxlength: 500 },
     isOnline: { type: Boolean, default: false },
     availabilityFrom: { type: String, default: "08:00" },
+    // Driver > Availability: the kinds of service the driver takes (car, van, bike, auto).
+    preferredServices: { type: [String], enum: ["car", "van", "bike", "auto"], default: undefined },
     availabilityTo: { type: String, default: "18:00" },
     rating: { type: Number, default: 0, min: 0, max: 5 },
     totalRides: { type: Number, default: 0 },
     fcmToken: { type: String },
     socketId: { type: String },
+    lastSeen: { type: Date },
     lastLocation: {
       type: { type: String, enum: ["Point"], default: "Point" },
       coordinates: { type: [Number], default: [0, 0] },
+      heading: { type: Number, min: 0, max: 360 }, // the way the car faces, for the passenger map
+      updatedAt: { type: Date },
     },
   },
   { timestamps: true }

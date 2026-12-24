@@ -1,6 +1,6 @@
-// Shared building blocks for the sign-in and registration screens:
-// a compact, light layout on the DIRECT RIDE teal background with a
-// frosted (slightly see-through) card that keeps text fully readable.
+// Shared building blocks for the sign-in and registration screens (login, sign up, password
+// reset, driver sign-up). Fields and buttons are also used elsewhere: inside AuthScreen they
+// take the underlined sign-in style, everywhere else they keep the boxed style.
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView,
@@ -10,51 +10,56 @@ import { StatusBar } from "../../ui/statusBar";
 import { SafeAreaView } from "../../ui/safeArea";
 import MaterialCommunityIcons from "../../ui/icons";
 import { Colors } from "../../theme/colors";
+import { MapLines, Skyline } from "../BrandBackdrop";
 
 export const BRAND_GREEN = "#16a34a";
 const FIELD_BG = "#F6F8F9";
 const FIELD_BORDER = "#DFE6EA";
 
 // ---------- page layout ----------
+// Dark header band (map lines, page title on the left, round logo on the right), a white page
+// with underlined fields, and a light city skyline along the bottom.
+const AuthLayout = React.createContext(false);
+
 export function AuthScreen({ title, subtitle, onBack, steps, children, footer }) {
   return (
-    <SafeAreaView style={s.page} edges={["top", "bottom"]}>
-      <StatusBar style="light" backgroundColor={Colors.primary} />
-      <View pointerEvents="none" style={[s.blob, s.blobTop]} />
-      <View pointerEvents="none" style={[s.blob, s.blobBottom]} />
-      <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <ScrollView
-          contentContainerStyle={s.scroll}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          showsVerticalScrollIndicator={false}
-        >
-          <View style={s.column}>
-            <View style={s.topBar}>
+    <AuthLayout.Provider value>
+      <View style={s.page}>
+        <StatusBar style="light" backgroundColor={Colors.primaryDark} />
+        <Skyline color="#E7EBEE" height={78} style={s.skyline} />
+        <View style={s.header}>
+          <MapLines opacity={0.09} />
+          <SafeAreaView edges={["top"]}>
+            <View style={s.headerRow}>
               {onBack ? (
-                <TouchableOpacity onPress={onBack} style={s.backBtn} accessibilityRole="button" accessibilityLabel="Go back" hitSlop={8}>
-                  <MaterialCommunityIcons name="arrow-left" size={20} color={Colors.white} />
+                <TouchableOpacity onPress={onBack} style={s.backBtn} accessibilityRole="button" accessibilityLabel="Go back" hitSlop={10}>
+                  <MaterialCommunityIcons name="arrow-left" size={22} color={Colors.white} />
                 </TouchableOpacity>
-              ) : <View style={s.backSpace} />}
-              <View style={s.brandChip}>
-                <Image source={require("../../../assets/direct_ride.png")} style={s.brandLogo} resizeMode="contain" />
-                <Text style={s.brandName}>DIRECT RIDE</Text>
+              ) : null}
+              <Text style={s.headerTitle} accessibilityRole="header" numberOfLines={2}>{title}</Text>
+              <View style={s.headerBadge}>
+                <Image source={require("../../../assets/direct_ride.png")} style={s.headerLogo} resizeMode="contain" />
               </View>
-              <View style={s.backSpace} />
             </View>
-
-            <View style={s.card}>
+          </SafeAreaView>
+        </View>
+        <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+          <ScrollView
+            contentContainerStyle={s.scroll}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            showsVerticalScrollIndicator={false}
+          >
+            <SafeAreaView edges={["bottom"]} style={s.column}>
               {steps ? <StepBar {...steps} /> : null}
-              {title ? <Text style={s.title} accessibilityRole="header">{title}</Text> : null}
               {subtitle ? <Text style={s.subtitle}>{subtitle}</Text> : null}
               {children}
-            </View>
-
-            {footer ? <View style={s.footer}>{footer}</View> : null}
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+              {footer ? <View style={s.footer}>{footer}</View> : null}
+            </SafeAreaView>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </View>
+    </AuthLayout.Provider>
   );
 }
 
@@ -77,11 +82,14 @@ export function StepBar({ index, total, label }) {
 export function Field({ label, icon, error, hint, togglePassword, secureTextEntry, right, style, inputRef, ...props }) {
   const [focused, setFocused] = useState(false);
   const [visible, setVisible] = useState(false);
+  const line = React.useContext(AuthLayout);
   return (
-    <View style={[s.field, style]}>
-      {label ? <Text style={s.label}>{label}</Text> : null}
-      <View style={[s.inputBox, focused && s.inputFocused, !!error && s.inputError]}>
-        {icon ? <MaterialCommunityIcons name={icon} size={18} color={focused ? Colors.primary : Colors.textSecondary} style={s.inputIcon} /> : null}
+    <View style={[s.field, line && s.fieldLine, style]}>
+      {label ? <Text style={[s.label, line && s.labelLine]}>{label}</Text> : null}
+      <View style={line
+        ? [s.lineBox, focused && s.lineFocused, !!error && s.lineError]
+        : [s.inputBox, focused && s.inputFocused, !!error && s.inputError]}>
+        {icon && !line ? <MaterialCommunityIcons name={icon} size={18} color={focused ? Colors.primary : Colors.textSecondary} style={s.inputIcon} /> : null}
         <TextInput
           ref={inputRef}
           style={s.input}
@@ -95,7 +103,7 @@ export function Field({ label, icon, error, hint, togglePassword, secureTextEntr
         />
         {togglePassword ? (
           <TouchableOpacity onPress={() => setVisible((v) => !v)} hitSlop={8} accessibilityRole="button" accessibilityLabel={visible ? "Hide password" : "Show password"}>
-            <MaterialCommunityIcons name={visible ? "eye-off-outline" : "eye-outline"} size={19} color={Colors.textSecondary} />
+            <MaterialCommunityIcons name={visible ? "eye-off" : "eye"} size={line ? 22 : 19} color={Colors.textSecondary} />
           </TouchableOpacity>
         ) : null}
         {right}
@@ -114,6 +122,7 @@ export function Button({ title, onPress, loading, disabled, variant = "primary",
   const outline = variant === "outline";
   const ghost = variant === "ghost";
   const tint = color || (outline || ghost ? Colors.primary : Colors.white);
+  const big = React.useContext(AuthLayout);
   return (
     <TouchableOpacity
       testID={testID}
@@ -122,22 +131,23 @@ export function Button({ title, onPress, loading, disabled, variant = "primary",
       activeOpacity={0.85}
       accessibilityRole="button"
       accessibilityState={{ disabled: !!off, busy: !!loading }}
-      style={[s.btn, outline && s.btnOutline, ghost && s.btnGhost, off && s.btnOff, style]}
+      style={[s.btn, big && s.btnBig, outline && s.btnOutline, ghost && s.btnGhost, off && s.btnOff, style]}
     >
       {loading ? <ActivityIndicator size="small" color={tint} /> : (
         <>
           {icon ? <MaterialCommunityIcons name={icon} size={18} color={tint} style={s.btnIcon} /> : null}
-          <Text style={[s.btnText, { color: tint }]}>{title}</Text>
+          <Text style={[s.btnText, big && s.btnTextBig, { color: tint }]}>{title}</Text>
         </>
       )}
     </TouchableOpacity>
   );
 }
 
-export function Check({ checked, onToggle, children }) {
+export function Check({ checked, onToggle, children, top = false }) {
+  const big = React.useContext(AuthLayout);
   return (
-    <Pressable onPress={onToggle} style={s.check} accessibilityRole="checkbox" accessibilityState={{ checked: !!checked }} hitSlop={6}>
-      <MaterialCommunityIcons name={checked ? "checkbox-marked" : "checkbox-blank-outline"} size={19} color={checked ? Colors.primary : Colors.textSecondary} />
+    <Pressable onPress={onToggle} style={[s.check, (top || big) && s.checkTop]} accessibilityRole="checkbox" accessibilityState={{ checked: !!checked }} hitSlop={6}>
+      <MaterialCommunityIcons name={checked ? "checkbox-marked" : "checkbox-blank-outline"} size={big ? 26 : 19} color={checked ? Colors.primary : big ? "#1F2A30" : Colors.textSecondary} />
       <Text style={s.checkText}>{children}</Text>
     </Pressable>
   );
@@ -279,39 +289,18 @@ export const deliveryNote = (delivery) => {
 
 const s = StyleSheet.create({
   flex: { flex: 1 },
-  page: { flex: 1, backgroundColor: Colors.primary, overflow: "hidden" },
-  blob: { position: "absolute", borderRadius: 999 },
-  blobTop: { width: 340, height: 340, top: -150, right: -120, backgroundColor: "rgba(255,255,255,0.07)" },
-  blobBottom: { width: 300, height: 300, bottom: -140, left: -120, backgroundColor: "rgba(245,168,0,0.10)" },
-  scroll: { flexGrow: 1, justifyContent: "center", paddingHorizontal: 16, paddingVertical: 14 },
-  column: { width: "100%", maxWidth: 420, alignSelf: "center" },
-
-  topBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 14 },
-  backBtn: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.16)" },
-  backSpace: { width: 36 },
-  brandChip: {
-    flexDirection: "row", alignItems: "center", paddingVertical: 5, paddingLeft: 5, paddingRight: 12,
-    borderRadius: 999, backgroundColor: "rgba(255,255,255,0.92)",
-  },
-  brandLogo: { width: 28, height: 28, borderRadius: 8, marginRight: 7 },
-  brandName: { fontSize: 14, fontWeight: "800", color: BRAND_GREEN, letterSpacing: 0.4 },
-
-  card: {
-    backgroundColor: "rgba(255,255,255,0.95)",
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.7)",
-    paddingHorizontal: 18,
-    paddingVertical: 18,
-    shadowColor: "#001A22",
-    shadowOpacity: 0.18,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 6,
-  },
-  title: { fontSize: 20, fontWeight: "800", color: Colors.textPrimary },
-  subtitle: { fontSize: 13, color: Colors.textSecondary, marginTop: 3, marginBottom: 14, lineHeight: 18 },
-  footer: { marginTop: 14, alignItems: "center" },
+  page: { flex: 1, backgroundColor: Colors.white },
+  header: { backgroundColor: Colors.primary, overflow: "hidden" },
+  headerRow: { flexDirection: "row", alignItems: "center", paddingHorizontal: 20, paddingTop: 22, paddingBottom: 26, minHeight: 110 },
+  backBtn: { marginRight: 12, width: 34, height: 34, alignItems: "center", justifyContent: "center" },
+  headerTitle: { flex: 1, fontSize: 27, fontWeight: "800", color: Colors.white, paddingRight: 12 },
+  headerBadge: { width: 60, height: 60, borderRadius: 30, backgroundColor: Colors.white, alignItems: "center", justifyContent: "center", padding: 9 },
+  headerLogo: { width: "100%", height: "100%" },
+  skyline: { position: "absolute", left: 0, right: 0, bottom: 0 },
+  scroll: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 100 },
+  column: { width: "100%", maxWidth: 460, alignSelf: "center" },
+  subtitle: { fontSize: 13.5, color: Colors.textSecondary, marginBottom: 18, lineHeight: 19 },
+  footer: { marginTop: 18, alignItems: "center" },
 
   stepWrap: { marginBottom: 12 },
   stepTextRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 },
@@ -321,6 +310,11 @@ const s = StyleSheet.create({
   stepFill: { height: 4, borderRadius: 2, backgroundColor: Colors.primary },
 
   field: { marginBottom: 10 },
+  fieldLine: { marginBottom: 18 },
+  labelLine: { fontSize: 13.5, fontWeight: "700", color: "#1F2A30", marginBottom: 2 },
+  lineBox: { flexDirection: "row", alignItems: "center", height: 46, borderBottomWidth: 1, borderBottomColor: "#DDE3E7" },
+  lineFocused: { borderBottomColor: Colors.primary, borderBottomWidth: 2 },
+  lineError: { borderBottomColor: Colors.danger },
   label: { fontSize: 12, fontWeight: "700", color: Colors.textPrimary, marginBottom: 5 },
   inputBox: {
     flexDirection: "row", alignItems: "center", height: 44, borderRadius: 11,
@@ -338,6 +332,8 @@ const s = StyleSheet.create({
     height: 46, borderRadius: 12, backgroundColor: Colors.primary, flexDirection: "row",
     alignItems: "center", justifyContent: "center", paddingHorizontal: 16, marginTop: 4,
   },
+  btnBig: { height: 54, borderRadius: 6, marginTop: 8 },
+  btnTextBig: { fontSize: 16.5, fontWeight: "800", letterSpacing: 0.4 },
   btnOutline: { backgroundColor: "transparent", borderWidth: 1.2, borderColor: FIELD_BORDER },
   btnGhost: { backgroundColor: "transparent", height: 38 },
   btnOff: { opacity: 0.55 },
@@ -345,6 +341,7 @@ const s = StyleSheet.create({
   btnText: { fontSize: 14.5, fontWeight: "700" },
 
   check: { flexDirection: "row", alignItems: "center", paddingVertical: 2 },
+  checkTop: { alignItems: "flex-start" },
   checkText: { marginLeft: 6, fontSize: 12.5, color: Colors.textSecondary, flexShrink: 1, lineHeight: 17 },
 
   notice: { flexDirection: "row", alignItems: "flex-start", borderWidth: 1, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, marginBottom: 12 },

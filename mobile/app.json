@@ -23,7 +23,10 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/direct_ride.png",
         "backgroundColor": "#00566C"
-      }
+      },
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS"
+      ]
     },
     "web": {
       "favicon": "./assets/direct_ride.png",
@@ -38,7 +41,8 @@
         }
       ],
       "expo-font",
-      "expo-sharing"
+      "expo-sharing",
+      "@react-native-community/datetimepicker"
     ]
   }
 }

@@ -1,80 +1,77 @@
+// Promotions (sidebar): the discount vouchers the passenger can use. "Use" starts a trip with the
+// voucher; the trip map checks it against the fare and applies it to the payment.
 import React, { useCallback, useState } from "react";
-import { View, Text, TouchableOpacity, StyleSheet, Linking, ScrollView, ActivityIndicator } from "../../ui/native";
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator, RefreshControl } from "../../ui/native";
 import { useFocusEffect } from "@react-navigation/native";
 import { getVouchers } from "../../services/api";
 import { voucherText } from "../../constants/payments";
-import { SafeAreaView } from "../../ui/safeArea";
 import MaterialCommunityIcons from "../../ui/icons";
-import { Colors, spacing, radius } from "../../theme/colors";
+import { Colors } from "../../theme/colors";
+import { useLanguage } from "../../components/LanguageContext";
+
+const GREY = "#7A868C";
 
 export function ClientPromotionsScreen({ navigation }) {
+  const { t } = useLanguage();
   const [vouchers, setVouchers] = useState(null);
-  useFocusEffect(useCallback(() => {
-    getVouchers().then((r) => setVouchers(r.data || [])).catch(() => setVouchers([]));
-  }, []));
+  const [refreshing, setRefreshing] = useState(false);
+  const load = useCallback(() => getVouchers().then((r) => setVouchers(r.data || [])).catch(() => setVouchers([])).finally(() => setRefreshing(false)), []);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const use = (v) => navigation.navigate("PlanTrip", { from: Date.now(), voucherCode: v.code });
+
   return (
-    <SafeAreaView style={styles.container} edges={["top"]}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Promotions</Text>
-        <Text style={styles.subtitle}>Discount vouchers you can use on your rides</Text>
-      </View>
+    <ScrollView style={styles.page} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} colors={[Colors.primary]} />}>
+      <Text style={styles.title}>{t("Promotions")}</Text>
+      <Text style={styles.subtitle}>{t("Discount vouchers for your rides")}</Text>
 
-      <ScrollView contentContainerStyle={styles.content}>
-        {vouchers === null ? <ActivityIndicator color={Colors.primary} /> : null}
-        {(vouchers || []).map((v) => (
-          <TouchableOpacity key={v.code} style={styles.voucher} onPress={() => navigation.navigate("BookRide", { voucherCode: v.code, from: Date.now() })} accessibilityRole="button" accessibilityLabel={`Book a ride with voucher ${v.code}`}>
-            <View style={styles.voucherIcon}><MaterialCommunityIcons name="ticket-percent" size={22} color={Colors.white} /></View>
-            <View style={styles.voucherBody}>
-              <Text style={styles.voucherOff}>{voucherText(v)}</Text>
-              <Text style={styles.voucherCode}>{v.code}{v.title ? ` · ${v.title}` : ""}</Text>
-              <Text style={styles.voucherMeta}>{v.expiresAt ? `Valid until ${new Date(v.expiresAt).toLocaleDateString()}` : "No expiry date"} · one use per passenger</Text>
-            </View>
-            <Text style={styles.voucherUse}>Use</Text>
-          </TouchableOpacity>
-        ))}
-        {vouchers && !vouchers.length ? (
-        <View style={styles.card}>
-          <View style={styles.iconWrap}>
-            <MaterialCommunityIcons name="gift-outline" size={30} color={Colors.primary} />
+      {vouchers === null ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 30 }} /> : null}
+      {(vouchers || []).map((v) => (
+        <TouchableOpacity key={v.code} style={styles.ticket} onPress={() => use(v)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel={`${voucherText(v)} ${v.code}`} testID={`promo-${v.code}`}>
+          <View style={styles.left}>
+            <MaterialCommunityIcons name="ticket-percent" size={26} color={Colors.accent} />
+            <Text style={styles.off} keepColor numberOfLines={2}>{voucherText(v)}</Text>
           </View>
-          <Text style={styles.cardTitle}>No vouchers right now</Text>
-          <Text style={styles.cardText}>When DIRECT RIDE adds a discount voucher, it will appear here. You can also enter a code in Wallet, Book Ride or when you pay.</Text>
-        </View>
-        ) : null}
+          <View style={styles.notchTop} />
+          <View style={styles.notchBottom} />
+          <View style={styles.body}>
+            <Text style={styles.code}>{v.code}</Text>
+            {v.title ? <Text style={styles.name} numberOfLines={1}>{v.title}</Text> : null}
+            <Text style={styles.meta}>{v.expiresAt ? t("Valid until {0}", { 0: new Date(v.expiresAt).toLocaleDateString() }) : t("No expiry date")} · {t("one use")}</Text>
+          </View>
+          <View style={styles.useBtn}><Text style={styles.useText} keepColor>{t("USE")}</Text></View>
+        </TouchableOpacity>
+      ))}
 
-        <View style={styles.helpCard}>
-          <MaterialCommunityIcons name="headset" size={24} color={Colors.white} />
-          <Text style={styles.helpTitle}>Need an offer?</Text>
-          <Text style={styles.helpText}>Contact your DIRECT RIDE admin or support for partner promotions.</Text>
-          <TouchableOpacity style={styles.linkButton} onPress={() => Linking.openURL("https://www.directride.com")}>
-            <Text style={styles.linkText}>Visit directride.com</Text>
-          </TouchableOpacity>
+      {vouchers && !vouchers.length ? (
+        <View style={styles.empty}>
+          <View style={styles.emptyIcon}><MaterialCommunityIcons name="gift-outline" size={38} color={Colors.primary} /></View>
+          <Text style={styles.emptyTitle}>{t("No vouchers right now")}</Text>
+          <Text style={styles.emptySub}>{t("New offers from DIRECT RIDE appear here. You can also enter a code on the payment page when you book.")}</Text>
         </View>
-      </ScrollView>
-    </SafeAreaView>
+      ) : null}
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.background },
-  header: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.sm, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
-  title: { fontSize: 24, fontWeight: "800", color: Colors.textPrimary },
-  subtitle: { fontSize: 13, color: Colors.textSecondary, marginTop: 4 },
-  content: { padding: spacing.lg, gap: 12 },
-  card: { backgroundColor: Colors.white, borderRadius: radius.lg, padding: spacing.lg, alignItems: "center", borderWidth: 1, borderColor: Colors.border },
-  iconWrap: { width: 68, height: 68, borderRadius: 22, backgroundColor: Colors.lightGrey, alignItems: "center", justifyContent: "center", marginBottom: 12 },
-  cardTitle: { fontSize: 17, fontWeight: "800", color: Colors.textPrimary, textAlign: "center" },
-  cardText: { fontSize: 13, color: Colors.textSecondary, lineHeight: 20, textAlign: "center", marginTop: 8 },
-  helpCard: { backgroundColor: Colors.primary, borderRadius: radius.lg, padding: spacing.lg, gap: 6 },
-  helpTitle: { color: Colors.white, fontSize: 17, fontWeight: "800", marginTop: 4 },
-  helpText: { color: "rgba(255,255,255,0.86)", fontSize: 13, lineHeight: 20 },
-  linkButton: { alignSelf: "flex-start", marginTop: 8, paddingVertical: 6 },
-  linkText: { color: "#fbbf24", fontWeight: "800", fontSize: 13 },
-  voucher: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: Colors.white, borderRadius: radius.lg, padding: 12, borderWidth: 1, borderColor: Colors.border, borderStyle: "dashed" },
-  voucherIcon: { width: 44, height: 44, borderRadius: 14, backgroundColor: Colors.accent, alignItems: "center", justifyContent: "center" },
-  voucherBody: { flex: 1 },
-  voucherOff: { fontSize: 16, fontWeight: "800", color: Colors.textPrimary },
-  voucherCode: { fontSize: 12.5, fontWeight: "700", color: Colors.primary, marginTop: 1, letterSpacing: 0.4 },
-  voucherMeta: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
-  voucherUse: { color: Colors.primary, fontWeight: "800", fontSize: 13 },
+  page: { flex: 1, backgroundColor: "#F4F6F7" },
+  content: { padding: 16, paddingBottom: 36 },
+  title: { fontSize: 21, fontWeight: "800", color: Colors.textPrimary },
+  subtitle: { fontSize: 13, color: GREY, marginTop: 2, marginBottom: 14 },
+  ticket: { flexDirection: "row", alignItems: "stretch", backgroundColor: Colors.white, borderRadius: 12, marginBottom: 12, overflow: "hidden", borderWidth: 1, borderColor: "#E9EDEF" },
+  left: { width: 96, backgroundColor: Colors.primaryDark, alignItems: "center", justifyContent: "center", paddingVertical: 16, paddingHorizontal: 6, gap: 4 },
+  off: { color: Colors.white, fontSize: 14, fontWeight: "900", textAlign: "center" },
+  notchTop: { position: "absolute", left: 88, top: -8, width: 16, height: 16, borderRadius: 8, backgroundColor: "#F4F6F7" },
+  notchBottom: { position: "absolute", left: 88, bottom: -8, width: 16, height: 16, borderRadius: 8, backgroundColor: "#F4F6F7" },
+  body: { flex: 1, paddingHorizontal: 14, paddingVertical: 14, justifyContent: "center" },
+  code: { fontSize: 17, fontWeight: "900", color: Colors.textPrimary, letterSpacing: 1 },
+  name: { fontSize: 13.5, color: "#3D484E", marginTop: 2 },
+  meta: { fontSize: 12, color: GREY, marginTop: 4 },
+  useBtn: { alignSelf: "center", marginRight: 14, paddingHorizontal: 14, height: 34, borderRadius: 4, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
+  useText: { color: Colors.white, fontSize: 13, fontWeight: "900", letterSpacing: 0.5 },
+  empty: { alignItems: "center", paddingTop: 40, paddingHorizontal: 24 },
+  emptyIcon: { width: 80, height: 80, borderRadius: 40, backgroundColor: "#E0F0F4", alignItems: "center", justifyContent: "center" },
+  emptyTitle: { fontSize: 18, fontWeight: "800", color: Colors.textPrimary, marginTop: 18 },
+  emptySub: { fontSize: 14, color: GREY, marginTop: 6, textAlign: "center", lineHeight: 20 },
 });

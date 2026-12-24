@@ -7,7 +7,7 @@ const { isHashed, hashPasswordSync } = require("./passwords");
 const DATA_FILE = process.env.FALLBACK_STATE_FILE
   ? path.resolve(process.env.FALLBACK_STATE_FILE)
   : path.join(__dirname, "..", "..", ".fallback-state.json");
-const COLLECTIONS = ["users", "rides", "notifications", "ratings", "safetyReports", "trustedContacts", "chatMessages", "withdrawals", "complaints", "promotions", "walletTransactions", "settings", "policies", "policyAcceptances", "auditLogs", "documents", "documentShares", "counters", "vehicleCategories", "vehicles"];
+const COLLECTIONS = ["users", "rides", "notifications", "ratings", "safetyReports", "trustedContacts", "chatMessages", "conversations", "withdrawals", "complaints", "promotions", "walletTransactions", "settings", "policies", "policyAcceptances", "auditLogs", "documents", "documentShares", "counters", "vehicleCategories", "vehicles", "pricingZones", "pricingRules", "roadSections", "fareQuotes"];
 
 // Seed accounts come only from environment variables (see .env.example).
 // An account is seeded only when both its EMAIL and PASSWORD are set.
@@ -46,6 +46,7 @@ const state = {
   safetyReports: [],
   trustedContacts: [],
   chatMessages: [],
+  conversations: [],
 };
 const makeId = (p = "id") => `${p}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 

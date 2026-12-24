@@ -1,4 +1,4 @@
-﻿const User = require("../models/User");
+const User = require("../models/User");
 const { checkAccepted, recordAcceptance, TYPE_LABEL } = require("../utils/policies");
 const Driver = require("../models/Driver");
 const Ride = require("../models/Ride");
@@ -14,6 +14,9 @@ const { recordLoginFailure, recordLoginSuccess } = require("../middleware/securi
 const { normalizePhone, looksLikeEmail } = require("../utils/phone");
 const { issueOtp, verifyOtp } = require("../utils/otp");
 const { deliveryMode } = require("../utils/sms");
+const { emailDeliveryMode } = require("../utils/mailer");
+const { getSignupSettings } = require("../utils/signupSettings");
+const { getContactSettings } = require("../utils/contactSettings");
 const { storeImage, storageMode, requestBaseUrl } = require("../utils/uploads");
 
 const generateToken = (id, role, name) =>
@@ -21,11 +24,13 @@ const generateToken = (id, role, name) =>
 const dbReady = () => mongoose.connection.readyState === 1;
 
 const PHONE_TOKEN_AUDIENCE = "directride-phone-verified";
+const EMAIL_TOKEN_AUDIENCE = "directride-email-verified";
 const phoneVerificationRequired = () => process.env.REQUIRE_PHONE_VERIFICATION !== "0";
 const googleClientIds = () => String(process.env.GOOGLE_CLIENT_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
 const ACTIVE_RIDE_STATUSES = ["requested", "assigned", "time_proposed", "accepted", "arrived", "picked_up", "in_progress"];
 const LANGUAGES = ["en", "rw", "fr"];
 const PREF_KEYS = ["rideUpdates", "promotions", "sms", "email"];
+const PAY_METHODS = ["mtn_momo", "airtel_money", "cash", "wallet"];
 
 const fail = (res, status, message, extra) => {
   const err = new Error(message);
@@ -40,6 +45,25 @@ const prefsOf = (u) => {
   return PREF_KEYS.reduce((o, k) => ({ ...o, [k]: p[k] !== false }), {});
 };
 
+// Favourite places (Settings > Favorite places): home, work and school.
+const FAVORITE_KINDS = ["home", "work", "school"];
+const favoritesOf = (u) => {
+  const out = {};
+  FAVORITE_KINDS.forEach((k) => { const p = u.favoritePlaces?.[k]; out[k] = p && Number.isFinite(Number(p.latitude)) ? p : null; });
+  return out;
+};
+const cleanPlace = (p) => {
+  if (p === null || p === "") return null;
+  if (!p || typeof p !== "object") return undefined;
+  const latitude = Number(p.latitude);
+  const longitude = Number(p.longitude);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return undefined;
+  const text = (v, n) => String(v || "").trim().slice(0, n);
+  const address = text(p.address, 200);
+  if (!address) return undefined;
+  return { address, latitude, longitude, province: text(p.province, 60), district: text(p.district, 60), village: text(p.village, 80) };
+};
+
 const publicUser = (u) => {
   const out = {
     _id: u._id,
@@ -49,6 +73,11 @@ const publicUser = (u) => {
     role: u.role,
     profileImage: u.profileImage || "",
     phoneVerified: !!u.phoneVerified,
+    emailVerified: !!u.emailVerified,
+    country: u.country || "",
+    paymentPrefs: { method: u.paymentPrefs?.method || "", phone: u.paymentPrefs?.phone || "" },
+    allowDriverCalls: u.allowDriverCalls !== false,
+    favoritePlaces: favoritesOf(u),
     authProvider: u.authProvider || "password",
     hasPassword: !!u.password,
     language: u.language || "en",
@@ -77,6 +106,32 @@ const phoneTokenMatches = (token, phone) => {
   } catch {
     return false;
   }
+};
+
+const issueEmailToken = (email) =>
+  jwt.sign({ email, purpose: "email_verified" }, process.env.JWT_SECRET, { expiresIn: "30m", audience: EMAIL_TOKEN_AUDIENCE, algorithm: "HS256" });
+
+// Returns true when `token` proves that `email` was verified with the emailed code.
+const emailTokenMatches = (token, email) => {
+  if (!token || !email) return false;
+  try {
+    const p = jwt.verify(String(token), process.env.JWT_SECRET, { audience: EMAIL_TOKEN_AUDIENCE, algorithms: ["HS256"] });
+    return p.purpose === "email_verified" && p.email === email;
+  } catch {
+    return false;
+  }
+};
+// Same form as the register route stores (express-validator normalizeEmail), so codes match.
+const emailKey = (email) => {
+  const e = String(email || "").trim().toLowerCase();
+  return (validator.isEmail(e) && validator.normalizeEmail(e)) || e;
+};
+
+// "aline.uwase@x.rw" -> "Aline Uwase" (used when sign-up does not ask for a name).
+const nameFromEmail = (email) => {
+  const words = String(email).split("@")[0].replace(/[^A-Za-z]+/g, " ").trim().split(/\s+/).filter(Boolean).slice(0, 3);
+  const name = words.map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(" ");
+  return name.length >= 2 ? name.slice(0, 50) : "Passenger";
 };
 
 // The logged-in user id when a valid Bearer token is sent (optional auth).
@@ -147,6 +202,9 @@ exports.getAuthConfig = asyncHandler(async (req, res) => {
     data: {
       googleEnabled: googleClientIds().length > 0,
       phoneVerificationRequired: phoneVerificationRequired(),
+      signup: await getSignupSettings(), // extra sign-up steps switched on by administrators
+      contact: await getContactSettings(), // "Reach us": website, email, phone (empty = hidden)
+      emailDelivery: emailDeliveryMode(), // "email" | "console" (development) | "test" | "none"
       smsDelivery: deliveryMode(), // "sms" | "console" (development) | "test" | "none"
       uploads: storageMode(),
     },
@@ -173,45 +231,83 @@ exports.verifyPhoneCode = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { phone, phoneToken: issuePhoneToken(phone) } });
 });
 
+// ---------- email verification (sign-up) ----------
+exports.sendEmailCode = asyncHandler(async (req, res) => {
+  const email = emailKey(req.body.email);
+  if (!validator.isEmail(email)) fail(res, 400, "Enter a valid email address.");
+  const existing = await findByEmail(email);
+  if (existing && statusOf(existing) !== "deleted") fail(res, 409, "An account with this email already exists. Log in instead.");
+  const result = await issueOtp(email, "verify_email");
+  res.json({ success: true, data: { email, ...result } });
+});
+
+exports.verifyEmailCode = asyncHandler(async (req, res) => {
+  const email = emailKey(req.body.email);
+  if (!validator.isEmail(email)) fail(res, 400, "Enter a valid email address.");
+  await verifyOtp(email, "verify_email", req.body.code);
+  res.json({ success: true, data: { email, emailToken: issueEmailToken(email) } });
+});
+
 // ---------- registration and login ----------
 exports.register = asyncHandler(async (req, res) => {
-  const { name, email, password, phoneToken } = req.body;
-  const emailLower = String(email).toLowerCase();
-  const phone = normalizePhone(req.body.phone);
-  if (!phone) fail(res, 400, "Enter a valid phone number, e.g. 0788 123 456.");
-  const verified = phoneTokenMatches(phoneToken, phone);
-  if (phoneVerificationRequired() && !verified) fail(res, 400, "Please verify your phone number with the SMS code first.");
+  const { password, phoneToken, emailToken } = req.body;
+  const emailLower = String(req.body.email).toLowerCase();
+  const steps = await getSignupSettings();
+  const emailVerified = emailTokenMatches(emailToken, emailKey(req.body.email));
+
+  // Phone: asked only when an administrator switched the step on; a number given must be verified.
+  const rawPhone = String(req.body.phone || "").trim();
+  const phone = rawPhone ? normalizePhone(rawPhone) : "";
+  if (rawPhone && !phone) fail(res, 400, "Enter a valid phone number, e.g. 0788 123 456.");
+  if (steps.askPhone && !phone) fail(res, 400, "Enter your phone number.");
+  const verified = !!phone && phoneTokenMatches(phoneToken, phone);
+  // With the email proven, the number may be confirmed later, unless the SMS step is on.
+  const smsNeeded = phoneVerificationRequired() && (steps.verifyPhone || !emailVerified);
+  if (phone && smsNeeded && !verified) fail(res, 400, "Please verify your phone number with the SMS code first.");
+  // Every new account proves it owns its email (code by email) or its phone (code by SMS).
+  if (!emailVerified && !verified && phoneVerificationRequired()) fail(res, 400, "Please verify your email with the code we sent first.");
+
+  // Name: asked only when switched on; otherwise taken from the email (editable in the profile).
+  const typedName = String(req.body.name || "").trim();
+  if (steps.askName && (typedName.length < 2 || typedName.length > 50)) fail(res, 400, "Enter your full name (2-50 characters).");
+  const name = typedName.length >= 2 ? typedName.slice(0, 50) : nameFromEmail(emailLower);
+  const country = /^[A-Za-z]{2}$/.test(String(req.body.country || "")) ? String(req.body.country).toUpperCase() : undefined;
 
   if (await findByEmail(emailLower)) fail(res, 400, "An account with this email already exists. Sign in instead.");
-  if ((await findActiveByPhone(phone)).length) fail(res, 400, "This phone number is already registered. Sign in instead.");
+  if (phone && (await findActiveByPhone(phone)).length) fail(res, 400, "This phone number is already registered. Sign in instead.");
 
-  // Every published policy that applies to passengers must be accepted (current versions only).
-  const policyCheck = await checkAccepted("passenger", req.body.acceptedPolicies);
-  if (!policyCheck.ok) {
-    const stale = Array.isArray(req.body.acceptedPolicies) && req.body.acceptedPolicies.length > 0;
-    return res.status(stale ? 409 : 400).json({
-      success: false,
-      code: stale ? "POLICY_CHANGED" : "POLICY_REQUIRED",
-      error: stale ? "The policies were updated. Please review them again." : `Please read and accept the ${policyCheck.missing.map((p) => TYPE_LABEL[p.type]).join(" and ")}.`,
-    });
+  // Policies: accepted during sign-up when that step is on (or when sent anyway); otherwise the
+  // app asks for them at first sign-in.
+  const sentPolicies = Array.isArray(req.body.acceptedPolicies) && req.body.acceptedPolicies.length > 0;
+  let policyCheck = { ok: true, policies: [] };
+  if (steps.askTerms || sentPolicies) {
+    policyCheck = await checkAccepted("passenger", req.body.acceptedPolicies);
+    if (!policyCheck.ok) {
+      return res.status(sentPolicies ? 409 : 400).json({
+        success: false,
+        code: sentPolicies ? "POLICY_CHANGED" : "POLICY_REQUIRED",
+        error: sentPolicies ? "The policies were updated. Please review them again." : `Please read and accept the ${policyCheck.missing.map((p) => TYPE_LABEL[p.type]).join(" and ")}.`,
+      });
+    }
   }
 
   // Self-registration always creates a passenger account (drivers then apply for approval).
   if (!dbReady()) {
     const user = {
       _id: makeId("user"), name, email: emailLower, phone, password: await hashPassword(password), role: "passenger",
-      phoneVerified: verified, authProvider: "password", language: LANGUAGES.includes(req.body.language) ? req.body.language : "en",
+      phoneVerified: verified, emailVerified, ...(country ? { country } : {}), authProvider: "password", language: LANGUAGES.includes(req.body.language) ? req.body.language : "en",
       notificationPrefs: prefsOf({}), accountStatus: "active", isOnline: false, profileImage: "", createdAt: new Date().toISOString(),
     };
     state.users.push(user);
-    await recordAcceptance(user._id, policyCheck.policies, "registration");
+    if (policyCheck.policies.length) await recordAcceptance(user._id, policyCheck.policies, "registration");
     return res.status(201).json({ success: true, data: withToken(user) });
   }
   const user = await User.create({
-    name, email: emailLower, phone, password, role: "passenger", phoneVerified: verified,
+    name, email: emailLower, ...(phone ? { phone } : {}), password, role: "passenger", phoneVerified: verified, emailVerified,
+    ...(country ? { country } : {}),
     language: LANGUAGES.includes(req.body.language) ? req.body.language : "en",
   });
-  await recordAcceptance(user._id, policyCheck.policies, "registration");
+  if (policyCheck.policies.length) await recordAcceptance(user._id, policyCheck.policies, "registration");
   res.status(201).json({ success: true, data: withToken(user) });
 });
 
@@ -369,6 +465,48 @@ exports.updateProfile = asyncHandler(async (req, res) => {
   }
   const prefs = parsePrefs(req.body.notificationPrefs);
   if (prefs) user.notificationPrefs = { ...prefsOf(user), ...prefs };
+  // Saved way to pay (prefilled when paying): method and, for mobile money, the number.
+  if (req.body.paymentPrefs !== undefined) {
+    let p = req.body.paymentPrefs;
+    if (typeof p === "string") { try { p = JSON.parse(p); } catch { p = null; } }
+    if (!p || typeof p !== "object") fail(res, 400, "Invalid payment details.");
+    const method = String(p.method || "");
+    if (method && !PAY_METHODS.includes(method)) fail(res, 400, "Choose MTN MoMo, Airtel Money, Cash or Wallet.");
+    let payPhone = "";
+    if (["mtn_momo", "airtel_money"].includes(method)) {
+      payPhone = normalizePhone(p.phone);
+      if (!payPhone) fail(res, 400, "Enter the mobile money number, e.g. 0788 123 456.");
+      // Rwandan networks: MTN numbers start 078/079, Airtel 072/073.
+      if (/^\+250/.test(payPhone)) {
+        const net = payPhone.slice(4, 6);
+        if (method === "mtn_momo" && !["78", "79"].includes(net)) fail(res, 400, "This is not an MTN number (MTN starts with 078 or 079).");
+        if (method === "airtel_money" && !["72", "73"].includes(net)) fail(res, 400, "This is not an Airtel number (Airtel starts with 072 or 073).");
+      }
+    }
+    user.paymentPrefs = { method, phone: payPhone };
+    if (dbReady()) user.markModified("paymentPrefs");
+  }
+
+  // Whether drivers on this passenger's trips get the phone number.
+  if (req.body.allowDriverCalls !== undefined) {
+    const v = req.body.allowDriverCalls;
+    if (![true, false, "true", "false"].includes(v)) fail(res, 400, "allowDriverCalls must be true or false.");
+    user.allowDriverCalls = v === true || v === "true";
+  }
+  if (req.body.favoritePlaces !== undefined) {
+    let f = req.body.favoritePlaces;
+    if (typeof f === "string") { try { f = JSON.parse(f); } catch { f = null; } }
+    if (!f || typeof f !== "object" || Array.isArray(f)) fail(res, 400, "Invalid favourite places.");
+    const next = { ...favoritesOf(user) };
+    for (const [kind, value] of Object.entries(f)) {
+      if (!FAVORITE_KINDS.includes(kind)) fail(res, 400, "Favourite places are home, work and school.");
+      const place = cleanPlace(value);
+      if (place === undefined) fail(res, 400, `Choose a valid ${kind} address on the map.`);
+      next[kind] = place;
+    }
+    user.favoritePlaces = next;
+    if (dbReady()) user.markModified("favoritePlaces");
+  }
 
   const uploadedImage = await storeImage(req.file, "profiles", requestBaseUrl(req), "profile picture");
   if (uploadedImage) user.profileImage = uploadedImage;

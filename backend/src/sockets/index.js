@@ -5,6 +5,7 @@ const Ride = require("../models/Ride");
 const { verifyToken, loadAccount } = require("../middleware/auth");
 const { state } = require("../utils/fallbackStore");
 const { canViewRide, isRideDriver } = require("../utils/rideOps");
+const chatEvents = require("./chatEvents");
 
 let io;
 
@@ -45,7 +46,13 @@ const initSocket = (server) => {
     }
   });
 
+  chatEvents.setIO(io);
+
   io.on("connection", (socket) => {
+    chatEvents.registerChat(socket);
+    // Administrators receive every driver's position live (admin live map).
+    if (socket.userRole === "admin") socket.join("admins");
+
     // Only the ride's passenger, its driver, or an admin may join a ride room.
     socket.on("join-ride-room", async (rideId) => {
       try {
@@ -83,4 +90,7 @@ const getIO = () => {
   return io;
 };
 
-module.exports = { initSocket, getIO };
+// Sends to every connected administrator; does nothing before the socket server starts.
+const toAdmins = (event, payload) => { try { if (io) io.to("admins").emit(event, payload); } catch { /* ignore */ } };
+
+module.exports = { initSocket, getIO, toAdmins };

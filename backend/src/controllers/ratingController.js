@@ -93,6 +93,7 @@ if (!dbReady()) {
       });
     return res.json({ success: true, data: list });
   }
-  const list = await Rating.find({ toUser: userId }).populate("fromUser", "name profileImage role").sort({ createdAt: -1 }).limit(50);
+  // Enough for the driver's Performance page (stars per day and week, breakdown).
+  const list = await Rating.find({ toUser: userId }).populate("fromUser", "name profileImage role").sort({ createdAt: -1 }).limit(1000);
   res.json({ success: true, data: list });
 });

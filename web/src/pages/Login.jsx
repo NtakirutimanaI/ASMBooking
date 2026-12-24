@@ -33,36 +33,38 @@ export default function Login() {
     } finally { setLoading(false); }
   };
 
+  const field = "w-full rounded border border-[#ECEEEF] bg-[#F5F6F7] px-3 py-2.5 text-sm outline-none focus:border-[#00566C] focus:bg-white";
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-[#001f4d] to-[#00566C] px-4">
-      <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-2xl">
-        <div className="mb-6 text-center">
-          <img src="/direct_ride.png" alt="DIRECT RIDE" className="mx-auto mb-3 h-20 w-20 object-contain" />
-          <h1 className="text-2xl font-extrabold text-[#16a34a]">DIRECT RIDE</h1>
-          <p className="text-sm font-semibold text-slate-700">Admin Console</p>
-          <p className="text-sm text-slate-500">Sign in to your DIRECT RIDE account</p>
+    <div className="flex min-h-screen items-center justify-center bg-[#003D50] px-4">
+      <div className="w-full max-w-sm overflow-hidden rounded-[10px] bg-white shadow-2xl">
+        <div className="bg-[#00566C] px-6 py-6 text-center text-white">
+          <img src="/direct_ride.png" alt="DIRECT RIDE" className="mx-auto mb-2 h-16 w-16 rounded-full bg-white object-contain p-1.5" />
+          <h1 className="text-xl font-black tracking-wide">DIRECT RIDE</h1>
+          <p className="mt-0.5 text-[10px] font-extrabold tracking-wider text-[#F5A800]">ADMIN CONSOLE</p>
         </div>
-        {appUser ? (
-          <div className="rounded-lg bg-green-50 px-4 py-3 text-center text-sm font-semibold text-green-800">
-            Opening your DIRECT RIDE {appUser.role === "driver" ? "driver" : "passenger"} account…
-          </div>
-        ) : null}
-        {!appUser && error ? <div className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div> : null}
-        {!appUser ? (
-        <form onSubmit={submit} className="space-y-4">
-          <label className="block">
-            <span className="mb-1 block text-xs font-semibold text-slate-600">Email</span>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@example.com" autoComplete="username" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#00566C]" required />
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-xs font-semibold text-slate-600">Password</span>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" autoComplete="current-password" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#00566C]" required />
-          </label>
-          <button disabled={loading} className="w-full rounded-lg bg-[#00566C] py-2.5 text-sm font-bold text-white hover:bg-[#003d50] disabled:opacity-60">
-            {loading ? "Signing in…" : "Sign in"}
-          </button>
-        </form>
-        ) : null}
+        <div className="p-6">
+          {appUser ? (
+            <div className="rounded bg-[#E0F0F4] px-4 py-3 text-center text-sm font-semibold text-[#00566C]">
+              Opening your DIRECT RIDE {appUser.role === "driver" ? "driver" : "passenger"} account…
+            </div>
+          ) : null}
+          {!appUser && error ? <div className="mb-4 rounded bg-[#FEE2E2] px-3 py-2 text-sm font-semibold text-[#B91C1C]">{error}</div> : null}
+          {!appUser ? (
+          <form onSubmit={submit} className="space-y-3">
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-[#4B575D]">Email</span>
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@example.com" autoComplete="username" className={field} required />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-[#4B575D]">Password</span>
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" autoComplete="current-password" className={field} required />
+            </label>
+            <button disabled={loading} className="h-[46px] w-full rounded bg-[#00566C] text-sm font-extrabold tracking-wide text-white hover:bg-[#003d50] disabled:opacity-60">
+              {loading ? "SIGNING IN…" : "SIGN IN"}
+            </button>
+          </form>
+          ) : null}
+        </div>
       </div>
     </div>
   );

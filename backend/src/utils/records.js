@@ -5,6 +5,11 @@ const User = require("../models/User");
 const Driver = require("../models/Driver");
 const Withdrawal = require("../models/Withdrawal");
 const WalletTransaction = require("../models/WalletTransaction");
+const Rating = require("../models/Rating");
+const Complaint = require("../models/Complaint");
+const SafetyReport = require("../models/SafetyReport");
+const Promotion = require("../models/Promotion");
+const AuditLog = require("../models/AuditLog");
 const { state } = require("./fallbackStore");
 const { COMMISSION_RATE, rideMoney, num } = require("./money");
 
@@ -65,6 +70,11 @@ function cleanFilters(f = {}) {
   if (out.from && out.to && out.from > out.to) return { error: "The start date must be before the end date" };
   for (const k of ["passenger", "driver", "booking", "vehicle", "location"]) if (cleanText(f[k])) out[k] = cleanText(f[k]);
   if (["pending", "processing", "paid", "failed"].includes(f.paymentStatus)) out.paymentStatus = f.paymentStatus;
+  if (["active", "deactivated", "suspended"].includes(f.accountStatus)) out.accountStatus = f.accountStatus;
+  if (["pending", "approved", "rejected", "corrections_requested", "draft"].includes(f.verification)) out.verification = f.verification;
+  if (["1", "2", "3", "4", "5"].includes(String(f.stars || ""))) out.stars = String(f.stars);
+  if (["open", "investigating", "resolved", "escalated", "active", "inactive", "expired", "sos", "share_trip", "incident"].includes(f.recordStatus)) out.recordStatus = f.recordStatus;
+  if (cleanText(f.search)) out.search = cleanText(f.search);
   if (Object.keys(METHOD).includes(f.paymentMethod)) out.paymentMethod = f.paymentMethod;
   if (["requested", "assigned", "time_proposed", "accepted", "arrived", "picked_up", "in_progress", "completed", "cancelled"].includes(f.status)) out.status = f.status;
   // Vehicle category code, or "none" for bookings made without a category.
@@ -143,7 +153,41 @@ async function loadWallet(f = {}) {
     .sort((a, b) => String(b.t.createdAt).localeCompare(String(a.t.createdAt)));
 }
 
+// ---------- accounts and other records ----------
+// Passenger or driver accounts (no passwords), with the driver profile merged in.
+async function loadAccounts(role) {
+  if (dbReady()) {
+    const users = await User.find({ role }).select("-password -fcmToken -socketId -googleId").limit(MAX_ROWS + 1).lean();
+    if (role !== "driver") return users;
+    const profiles = await Driver.find({ user: mongoose.trusted({ $in: users.map((u) => u._id) }) }).lean();
+    const byUser = new Map(profiles.map((p) => [idOf(p.user), p]));
+    return users.map((u) => ({ ...byUser.get(idOf(u)), ...u, profile: byUser.get(idOf(u)) || {} }));
+  }
+  const seen = new Set();
+  return (state.users || []).filter((u) => u.role === role && !seen.has(idOf(u)) && seen.add(idOf(u))).map(({ password, ...u }) => ({ ...u, profile: u }));
+}
+
+const MODELS = { ratings: Rating, complaints: Complaint, safetyReports: SafetyReport, promotions: Promotion, auditLogs: AuditLog };
+// Any stored collection, newest first, limited to the date range when one is given.
+async function loadRecords(key, f = {}, { dated = true } = {}) {
+  let list;
+  if (dbReady()) {
+    const q = {};
+    if (dated && (f.from || f.to)) {
+      const range = {};
+      if (f.from) range.$gte = dayStart(f.from);
+      if (f.to) range.$lte = dayEnd(f.to);
+      q.createdAt = mongoose.trusted(range);
+    }
+    list = await MODELS[key].find(q).sort({ createdAt: -1 }).limit(MAX_ROWS + 1).lean();
+  } else {
+    list = (state[key] || []).filter((x) => !dated || inRange(x.createdAt, f));
+  }
+  return list.slice().sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+}
+
 module.exports = {
+  loadAccounts, loadRecords,
   COMMISSION_RATE, MAX_ROWS, METHOD, methodLabel, bookingRef, maskAccount, idOf, num, dbReady,
   cleanFilters, loadRides, findRide, loadWithdrawals, loadWallet, usersById, peopleForFilters, inRange,
 };

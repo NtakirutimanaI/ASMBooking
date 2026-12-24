@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../AuthContext";
 import { getStats } from "../api";
 import { Card, StatCard, Loading, Badge } from "../components/ui";
+import { Performance } from "./Reports";
 
 const REFRESH = 15000;
 
@@ -9,6 +10,7 @@ export default function Dashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [synced, setSynced] = useState(null);
   const { user } = useAuth();
 
   const load = useCallback(async () => {
@@ -16,6 +18,7 @@ export default function Dashboard() {
       setError("");
       const res = await getStats();
       setData(res.data);
+      setSynced(new Date());
     } catch (e) { setError(e.message); }
     finally { setLoading(false); }
   }, []);
@@ -48,56 +51,35 @@ export default function Dashboard() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Dashboard</h1>
+          <h1 className="text-2xl font-extrabold text-slate-900">Home</h1>
           <p className="text-sm text-slate-500">Real-time overview · last refreshed automatically</p>
         </div>
         <Badge tone="green" dot>Live</Badge>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {stats.map((s) => <StatCard key={s.label} {...s} />)}
+      {/* 4 per row on wide screens (8 half-columns, each card spans 2); a short last row is centred. */}
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-8">
+        {stats.map((s, i) => {
+          const rest = stats.length % 4;
+          const firstOfLastRow = rest && i === stats.length - rest;
+          const start = !firstOfLastRow ? "" : rest === 1 ? "lg:col-start-4" : rest === 2 ? "lg:col-start-3" : "lg:col-start-2";
+          return <StatCard key={s.label} {...s} compact className={`lg:col-span-2 ${start}`} />;
+        })}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card>
-          <h2 className="mb-3 text-base font-extrabold">Ride status</h2>
-          <div className="space-y-3">
-            {[
-              { label: "Completed", value: d.completedRides ?? 0, tone: "bg-emerald-500" },
-              { label: "Active", value: d.activeRides ?? 0, tone: "bg-amber-500" },
-              { label: "Cancelled", value: d.cancelledRides ?? 0, tone: "bg-red-500" },
-            ].map((r) => (
-              <div key={r.label}>
-                <div className="mb-1 flex justify-between text-sm"><span>{r.label}</span><span className="font-semibold">{r.value}</span></div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100"><div className={`h-full ${r.tone}`} style={{ width: `${d.totalBookings ? Math.round((r.value / d.totalBookings) * 100) : 0}%` }} /></div>
-              </div>
-            ))}
-          </div>
-        </Card>
-        <Card>
-          <h2 className="mb-3 text-base font-extrabold">Driver verification</h2>
-          <div className="space-y-3">
-            {[
-              { label: "Verified", value: d.verifiedDrivers ?? 0, tone: "bg-emerald-500" },
-              { label: "Pending", value: d.pendingApplications ?? 0, tone: "bg-amber-500" },
-              { label: "Total drivers", value: d.totalDrivers ?? 0, tone: "bg-sky-500" },
-            ].map((r) => (
-              <div key={r.label}>
-                <div className="mb-1 flex justify-between text-sm"><span>{r.label}</span><span className="font-semibold">{r.value}</span></div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100"><div className={`h-full ${r.tone}`} style={{ width: `${d.totalDrivers ? Math.round((r.value / d.totalDrivers) * 100) : 0}%` }} /></div>
-              </div>
-            ))}
-          </div>
-        </Card>
-      </div>
+      <section className="space-y-3">
+        <h2 className="rounded bg-[#ECEEEF] px-3 py-2 text-sm font-extrabold uppercase tracking-wide text-slate-700">Performance</h2>
+        <Performance />
+      </section>
 
       <Card>
-        <h2 className="mb-2 text-base font-extrabold">Financial summary</h2>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="rounded-lg bg-emerald-50 p-3"><p className="text-xs text-emerald-700">Total revenue</p><p className="text-lg font-extrabold text-emerald-900">{(d.totalRevenue ?? 0).toLocaleString()} RWF</p></div>
-          <div className="rounded-lg bg-sky-50 p-3"><p className="text-xs text-sky-700">Driver earnings</p><p className="text-lg font-extrabold text-sky-900">{(d.driverEarnings ?? 0).toLocaleString()} RWF</p></div>
-          <div className="rounded-lg bg-amber-50 p-3"><p className="text-xs text-amber-700">Commissions</p><p className="text-lg font-extrabold text-amber-900">{(d.platformCommissions ?? 0).toLocaleString()} RWF</p></div>
-        </div>
+        <h2 className="mb-2 text-base font-extrabold">System status</h2>
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
+          <dt className="text-slate-500">API connection</dt><dd className={`font-semibold ${error ? "text-red-700" : "text-[#00566C]"}`}>{error ? "Disconnected" : "Connected"}</dd>
+          <dt className="text-slate-500">Database</dt><dd className="font-semibold">{d.source === "database" ? "MongoDB" : d.source ? "Offline data file" : "Unknown"}</dd>
+          <dt className="text-slate-500">Last sync</dt><dd className="font-semibold">{synced ? synced.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "-"}</dd>
+          <dt className="text-slate-500">Admin account</dt><dd className="truncate font-semibold">{user?.email || "Administrator"}</dd>
+        </dl>
       </Card>
     </div>
   );

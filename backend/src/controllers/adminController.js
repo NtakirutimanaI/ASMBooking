@@ -10,6 +10,7 @@ const mongoose = require("mongoose");
 const { state, makeId } = require("../utils/fallbackStore");
 const { enrichFallbackRide, sanitizeRide, sanitizeRides } = require("../utils/rideOps");
 const VC = require("../utils/vehicleCategories");
+const { commissionOf } = require("../utils/money");
 
 // For a ride booked in a vehicle category, the driver must be eligible for it. Returns the
 // driver's registered vehicle for that category (or null), or answers 409 and returns false.
@@ -36,24 +37,9 @@ const driverCategoryNames = async () => {
 };
 
 const dbReady = () => mongoose.connection.readyState === 1;
-const { trySendSms } = require("../utils/sms");
-const { normalizePhone } = require("../utils/phone");
 
-// Tells a driver about the decision on their application (in-app, plus SMS when possible).
-const notifyDriverDecision = (u, approved, reason) => {
-  const title = approved ? "Driver application approved" : "Driver application not approved";
-  const message = approved
-    ? "Congratulations! Your DIRECT RIDE driver account is approved. You can now go online and receive ride requests."
-    : `Your DIRECT RIDE driver application was not approved. Reason: ${reason}. Update your details and submit again.`;
-  notify(u._id, title, message, null);
-  const phone = normalizePhone(u.phone);
-  if (phone && u.notificationPrefs?.sms !== false) trySendSms(phone, `DIRECT RIDE: ${message}`);
-};
-const notify = (userId, title, message, rideId) => {
-  if (!userId) return;
-  state.notifications.unshift({ _id: makeId("ntf"), user: String(userId), title, message, ride: rideId ? String(rideId) : null, read: false, createdAt: new Date().toISOString() });
-  state.notifications = state.notifications.slice(0, 100);
-};
+// Saved notification (database or offline file), also pushed live to the user's apps.
+const notify = (userId, title, message, rideId) => require("../utils/notify").notifyUser(userId, title, message, rideId);
 
 const safeUser = (u) => ({
   _id: u._id,
@@ -77,11 +63,10 @@ rating: u.rating || 0,
 });
 
 exports.getDashboardStats = asyncHandler(async (req, res) => {
-  const COMMISSION = 0.2;
   const enrich = (rides) => {
     const completed = rides.filter((r) => r.status === "completed");
     const revenue = completed.reduce((s, r) => s + Number(r.fare || 0), 0);
-    const commission = Math.round(revenue * COMMISSION);
+    const commission = completed.reduce((s, r) => s + commissionOf(r), 0);
     return { revenue, commission, driverEarnings: revenue - commission };
   };
   if (!dbReady()) {
@@ -128,9 +113,9 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
       completedRides: completed.length,
       cancelledRides: cancelled.length,
       totalRevenue: revenue,
-      driverEarnings: Math.round(revenue * (1 - COMMISSION)),
-      platformCommissions: Math.round(revenue * COMMISSION),
-      platformRevenue: Math.round(revenue * COMMISSION),
+      driverEarnings: revenue - completed.reduce((s, r) => s + commissionOf(r), 0),
+      platformCommissions: completed.reduce((s, r) => s + commissionOf(r), 0),
+      platformRevenue: completed.reduce((s, r) => s + commissionOf(r), 0),
       pendingWithdrawals: pendingWithdrawals.reduce((s, w) => s + Number(w.amount || 0), 0),
       complaints: complaints.length,
       totalUsers: users.length,
@@ -152,7 +137,7 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
   const cancelled = rides.filter((r) => r.status === "cancelled");
   const active = rides.filter((r) => ["accepted", "arrived", "picked_up", "in_progress"].includes(r.status));
   const revenue = completed.reduce((s, r) => s + Number(r.fare || 0), 0);
-  const commission = Math.round(revenue * COMMISSION);
+  const commission = completed.reduce((s, r) => s + commissionOf(r), 0); // parking excluded
 
   // Monthly revenue: group completed rides by year-month
   const monthlyMap = {};
@@ -356,14 +341,19 @@ exports.getAllRides = asyncHandler(async (req, res) => {
   res.json({ success: true, data: rides });
 });
 
-exports.getAllDrivers = asyncHandler(async (req, res) => {
-  if (!dbReady()) return res.json({ success: true, data: state.users.filter((u) => u.role === "driver").map(safeUser) });
-  const drivers = await User.find({ role: "driver" }).select("-password");
-  res.json({ success: true, data: drivers });
-});
-
 const isProtectedAdmin = (u, reqUserId) =>
   u.role === "admin" || String(u._id) === String(reqUserId) || String(u.email || "").toLowerCase() === "info@arrivalstayandmove.com";
+
+// A driver can be assigned or changed only before pickup: never on a trip that is under way,
+// completed or cancelled (that would undo a finished, possibly paid, trip).
+const ASSIGNABLE = ["requested", "assigned", "time_proposed", "accepted", "arrived"];
+const refuseAssign = (res, ride) => {
+  if (ASSIGNABLE.includes(ride.status)) return false;
+  res.status(409);
+  throw new Error(ride.status === "completed" ? "This trip is completed: its driver cannot be changed"
+    : ride.status === "cancelled" ? "This trip is cancelled: its driver cannot be changed"
+      : "This trip is under way: its driver cannot be changed now");
+};
 
 exports.assignRide = asyncHandler(async (req, res) => {
   const { driverId, scheduledTime, plateNumber } = req.body || {};
@@ -373,6 +363,7 @@ exports.assignRide = asyncHandler(async (req, res) => {
   if (!dbReady()) {
     const ride = state.rides.find((r) => String(r._id) === String(req.params.id));
     if (!ride) { res.status(404); throw new Error("Ride not found"); }
+    refuseAssign(res, ride);
     const driver = state.users.find((u) => String(u._id) === String(driverId) && u.role === "driver");
     if (!driver) { res.status(404); throw new Error("Driver not found"); }
     const fit = await checkCategoryEligibility(res, ride, driver._id);
@@ -395,6 +386,7 @@ notify(driver._id, "New mission assigned", `Admin assigned you a ride for ${pass
 
   const ride = await Ride.findById(req.params.id);
   if (!ride) { res.status(404); throw new Error("Ride not found"); }
+  refuseAssign(res, ride);
   const driver = await User.findById(driverId);
   if (!driver || driver.role !== "driver") { res.status(404); throw new Error("Driver not found"); }
   const fit = await checkCategoryEligibility(res, ride, driver._id);
@@ -510,40 +502,4 @@ exports.getAuditLogs = asyncHandler(async (req, res) => {
   if (!dbReady()) return res.json({ success: true, data: (state.rides || []).slice(0, 100).map((r) => ({ _id: r._id, status: r.status, by: r.statusHistory?.[0]?.by || "system", at: r.createdAt })) });
   const rides = await Ride.find().sort({ updatedAt: -1 }).limit(100).select("status statusHistory createdAt updatedAt");
   res.json({ success: true, data: rides });
-});
-
-exports.approveDriver = asyncHandler(async (req, res) => {
-  if (!dbReady()) {
-    const u = state.users.find((x) => String(x._id) === String(req.params.id));
-    if (!u || u.role !== "driver") { res.status(404); throw new Error("Driver not found"); }
-    u.isVerified = true; u.verificationStatus = "approved"; u.rejectionReason = undefined;
-    notifyDriverDecision(u, true);
-    return res.json({ success: true, data: { verificationStatus: "approved" }, source: "fallback" });
-  }
-  const driver = await Driver.findOne({ user: req.params.id });
-  if (!driver) { res.status(404); throw new Error("Driver not found"); }
-  driver.isVerified = true; driver.verificationStatus = "approved"; driver.rejectionReason = undefined;
-  await driver.save();
-  const user = await User.findById(req.params.id);
-  if (user) { user.isVerified = true; user.verificationStatus = "approved"; user.rejectionReason = undefined; await user.save(); notifyDriverDecision(user, true); }
-  res.json({ success: true, data: { verificationStatus: "approved" } });
-});
-
-exports.rejectDriver = asyncHandler(async (req, res) => {
-  const { reason } = req.body || {};
-  if (!reason) { res.status(400); throw new Error("Rejection reason is required"); }
-  if (!dbReady()) {
-    const u = state.users.find((x) => String(x._id) === String(req.params.id));
-    if (!u || u.role !== "driver") { res.status(404); throw new Error("Driver not found"); }
-    u.isVerified = false; u.verificationStatus = "rejected"; u.rejectionReason = reason;
-    notifyDriverDecision(u, false, reason);
-    return res.json({ success: true, data: { verificationStatus: "rejected", rejectionReason: reason }, source: "fallback" });
-  }
-  const driver = await Driver.findOne({ user: req.params.id });
-  if (!driver) { res.status(404); throw new Error("Driver not found"); }
-  driver.isVerified = false; driver.verificationStatus = "rejected"; driver.rejectionReason = reason;
-  await driver.save();
-  const user = await User.findById(req.params.id);
-  if (user) { user.isVerified = false; user.verificationStatus = "rejected"; user.rejectionReason = reason; await user.save(); notifyDriverDecision(user, false, reason); }
-  res.json({ success: true, data: { verificationStatus: "rejected", rejectionReason: reason } });
 });

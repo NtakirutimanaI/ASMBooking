@@ -19,6 +19,11 @@ export const api = async (endpoint, options = {}) => {
 
 export const login = (email, password) => api("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
 export const getStats = () => api("/admin/stats");
+// The signed-in admin's own account and inbox (same endpoints as the mobile app).
+export const getProfile = () => api("/auth/profile");
+export const updateProfile = (body) => api("/auth/profile", { method: "PUT", body: JSON.stringify(body) });
+export const getMyNotifications = () => api("/rides/notifications");
+export const markMyNotificationsRead = () => api("/rides/notifications/read", { method: "PUT" });
 export const getUsers = () => api("/admin/users");
 export const getRides = () => api("/admin/rides");
 export const getDrivers = () => api("/admin/drivers");
@@ -27,6 +32,12 @@ export const getWithdrawals = () => api("/admin/withdrawals");
 export const approveWithdrawal = (id, status) => api(`/admin/withdrawals/${id}`, { method: "PUT", body: JSON.stringify({ status }) });
 export const getSettings = () => api("/admin/settings");
 export const updateSettings = (value) => api("/admin/settings", { method: "PUT", body: JSON.stringify(value) });
+// Passenger sign-up steps (email -> code -> password always; name, phone, terms optional)
+export const getSignupSettings = () => api("/admin/signup-settings");
+export const saveSignupSettings = (value) => api("/admin/signup-settings", { method: "PUT", body: JSON.stringify(value) });
+// "Reach us" in the passenger app: website, contact email and phone.
+export const getContactSettings = () => api("/admin/contact-settings");
+export const saveContactSettings = (value) => api("/admin/contact-settings", { method: "PUT", body: JSON.stringify(value) });
 export const getPromotions = () => api("/admin/promotions");
 export const createPromotion = (p) => api("/admin/promotions", { method: "POST", body: JSON.stringify(p) });
 export const getComplaints = () => api("/admin/complaints");
@@ -40,6 +51,28 @@ export const updateUser = (id, payload) => api(`/admin/users/${id}`, { method: "
 export const deleteUser = (id) => api(`/admin/users/${id}`, { method: "DELETE" });
 export const approveDriver = (id) => api(`/admin/drivers/${id}/approve`, { method: "PUT" });
 export const rejectDriver = (id, reason) => api(`/admin/drivers/${id}/reject`, { method: "PUT", body: JSON.stringify({ reason }) });
+
+// Driver management. Fields and document files go as one multipart form; the browser sets the boundary.
+const sendForm = async (method, endpoint, fields = {}, files = {}) => {
+  const form = new FormData();
+  Object.entries(fields).forEach(([k, v]) => { if (v !== undefined && v !== null) form.append(k, String(v)); });
+  Object.entries(files).forEach(([k, file]) => { if (file) form.append(k, file); });
+  const res = await fetch(`${API}${endpoint}`, { method, headers: { Authorization: `Bearer ${getToken()}` }, body: form });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401) { clearToken(); window.location.href = "/login"; }
+    throw Object.assign(new Error(data.error || `Request failed: ${res.status}`), { status: res.status, code: data.code, data: data.data });
+  }
+  return data;
+};
+export const getDriverOptions = () => api("/admin/drivers/options");
+export const getDriver = (id) => api(`/admin/drivers/${id}`);
+export const createDriver = (fields, files) => sendForm("POST", "/admin/drivers", fields, files);
+export const updateDriver = (id, fields, files) => sendForm("PUT", `/admin/drivers/${id}`, fields, files);
+export const uploadDriverDocument = (id, key, file) => sendForm("POST", `/admin/drivers/${id}/documents/${key}`, {}, { file });
+export const submitDriver = (id) => api(`/admin/drivers/${id}/submit`, { method: "POST" });
+export const reviewDriver = (id, body) => api(`/admin/drivers/${id}/review`, { method: "POST", body: JSON.stringify(body) });
+export const setDriverStatus = (id, status, reason) => api(`/admin/drivers/${id}/status`, { method: "PUT", body: JSON.stringify({ status, reason }) });
 
 export { getToken, setToken, clearToken };
 
@@ -102,3 +135,56 @@ export const createFleetVehicle = (body) => api("/vehicle-categories/admin/vehic
 export const updateFleetVehicle = (id, body) => api(`/vehicle-categories/admin/vehicles/${id}`, { method: "PUT", body: JSON.stringify(body) });
 export const removeFleetVehicle = (id) => api(`/vehicle-categories/admin/vehicles/${id}`, { method: "DELETE" });
 export const getPublishedVehicleCategories = () => api("/vehicle-categories");
+
+// Location-based pricing (zones, versioned price rules, road sections, fare simulator)
+const pj = (method, body) => ({ method, body: JSON.stringify(body || {}) });
+export const getPricingOverview = () => api("/pricing/admin/overview");
+// Waiting time and parking fees (admin rules; removing a parking fee from a ride)
+export const getTripCharges = () => api("/admin/trip-charges");
+export const saveTripCharges = (body) => api("/admin/trip-charges", pj("PUT", body));
+export const getRideCharges = (id) => api(`/rides/${id}/charges`);
+export const removeRideParking = (id, entryId, reason) => api(`/admin/rides/${id}/parking/${entryId}/remove`, pj("POST", { reason }));
+export const getPricingZones = () => api("/pricing/admin/zones");
+export const createPricingZone = (b) => api("/pricing/admin/zones", pj("POST", b));
+export const updatePricingZone = (id, b) => api(`/pricing/admin/zones/${id}`, pj("PUT", b));
+export const getPricingRules = (params = {}) => api(`/pricing/admin/rules?${qs(params)}`);
+export const getPricingRule = (id) => api(`/pricing/admin/rules/${id}`);
+export const createPricingRule = (b) => api("/pricing/admin/rules", pj("POST", b));
+export const updatePricingRule = (id, b) => api(`/pricing/admin/rules/${id}`, pj("PUT", b));
+export const editPricingRule = (id) => api(`/pricing/admin/rules/${id}/edit`, pj("POST"));
+export const publishPricingRule = (id) => api(`/pricing/admin/rules/${id}/publish`, pj("POST"));
+export const deactivatePricingRule = (id) => api(`/pricing/admin/rules/${id}/deactivate`, pj("POST"));
+export const deletePricingRule = (id) => api(`/pricing/admin/rules/${id}`, { method: "DELETE" });
+export const getRoadSections = () => api("/pricing/admin/roads");
+export const createRoadSection = (b) => api("/pricing/admin/roads", pj("POST", b));
+export const updateRoadSection = (id, b) => api(`/pricing/admin/roads/${id}`, pj("PUT", b));
+export const verifyRoadSection = (id) => api(`/pricing/admin/roads/${id}/verify`, pj("POST"));
+export const updatePricingSettings = (b) => api("/pricing/admin/settings", pj("PUT", b));
+export const simulateFare = (b) => api("/pricing/admin/simulate", pj("POST", b));
+export const getPricingHistory = () => api("/pricing/admin/history");
+
+// Messaging: ride chats and support conversations (live updates come over the socket, see chat/ChatContext.jsx)
+export const chatApi = {
+  conversations: () => api("/chat/conversations"),
+  unreadCount: () => api("/chat/unread-count"),
+  openRide: (rideId) => api(`/chat/conversations/ride/${encodeURIComponent(rideId)}`, { method: "POST", body: "{}" }),
+  openSupport: (userId) => api(`/chat/conversations/support/${encodeURIComponent(userId)}`, { method: "POST", body: "{}" }),
+  get: (id) => api(`/chat/conversations/${encodeURIComponent(id)}`),
+  messages: (id, before) => api(`/chat/conversations/${encodeURIComponent(id)}/messages?limit=40${before ? `&before=${encodeURIComponent(before)}` : ""}`),
+  send: (id, body) => api(`/chat/conversations/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify(body) }),
+  markRead: (id) => api(`/chat/conversations/${encodeURIComponent(id)}/read`, { method: "POST", body: "{}" }),
+  uploadPhoto: async (id, file) => {
+    const form = new FormData();
+    form.append("photo", file);
+    const res = await fetch(`${API}/chat/conversations/${encodeURIComponent(id)}/attachments`, { method: "POST", headers: { Authorization: `Bearer ${getToken()}` }, body: form });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 401) { clearToken(); window.location.href = "/login"; }
+      throw Object.assign(new Error(data.error || `Upload failed: ${res.status}`), { status: res.status });
+    }
+    return data;
+  },
+};
+
+// Where the real-time server lives: the API's origin (same origin in development, through the Vite proxy).
+export const SOCKET_ORIGIN = /^https?:\/\//i.test(API) ? new URL(API).origin : window.location.origin;

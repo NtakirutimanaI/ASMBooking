@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { getPolicies, createPolicy, updatePolicy, publishPolicy, duplicatePolicy, deletePolicy, getPolicyAcceptances, getActionLog } from "../api";
-import { Card, StatCard, Badge, Button, Input, Select, Textarea, Empty, Loading } from "../components/ui";
+import { Card, StatCard, Badge, Button, Input, Select, Textarea, Empty, Loading, Pager, usePaged } from "../components/ui";
 
 const TYPES = [
   { value: "privacy", label: "Privacy Policy", icon: "shield" },
@@ -98,6 +98,9 @@ export default function Policies() {
     catch (e) { alert(e.message); }
   };
 
+  const pagedVersions = usePaged(ofType, { resetKey: type });
+  const pagedAccepts = usePaged(accepts?.recent || [], { resetKey: accepts?.policy?._id });
+  const pagedLog = usePaged(log);
   if (loading) return <Loading />;
 
   return (
@@ -113,12 +116,12 @@ export default function Policies() {
       {error ? <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error} <button className="ml-2 font-semibold underline" onClick={load}>Retry</button></div> : null}
       {msg ? <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{msg}<button className="font-semibold" onClick={() => setMsg("")}>Dismiss</button></div> : null}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         {TYPES.map((t) => {
           const p = live(t.value);
-          return <StatCard key={t.value} label={t.label} value={p ? `Version ${p.version}` : "Not published"} hint={p ? `Published ${when(p.publishedAt)}` : "Users are not asked to accept anything yet"} icon={t.icon} tone={p ? "green" : "amber"} />;
+          return <StatCard key={t.value} label={t.label} value={p ? `Version ${p.version}` : "Not published"} hint={p ? `Published ${when(p.publishedAt)}` : "Users are not asked to accept anything yet"} icon={t.icon} tone={p ? "green" : "amber"} compact />;
         })}
-        <StatCard label="Acceptances of live versions" value={list.filter((p) => p.status === "published").reduce((n, p) => n + Number(p.acceptances || 0), 0).toLocaleString()} icon="check" tone="blue" />
+        <StatCard label="Acceptances of live versions" value={list.filter((p) => p.status === "published").reduce((n, p) => n + Number(p.acceptances || 0), 0).toLocaleString()} icon="check" tone="blue" compact />
       </div>
 
       {form ? (
@@ -171,7 +174,7 @@ export default function Policies() {
             <table className="w-full text-sm">
               <thead><tr className="border-b text-left text-xs uppercase text-slate-500"><th className="py-2">Title</th><th className="py-2">Version</th><th className="py-2">Status</th><th className="py-2">Applies to</th><th className="py-2">Accepted by</th><th className="py-2">Date</th><th className="py-2 text-right">Actions</th></tr></thead>
               <tbody>
-                {ofType.map((p) => (
+                {pagedVersions.rows.map((p) => (
                   <tr key={p._id} className="border-b border-slate-100 align-top">
                     <td className="py-2 font-semibold text-slate-800">{p.title}<div className="text-xs font-normal text-slate-400">{p.requiresAcceptance !== false ? "Acceptance required" : "For information"}</div></td>
                     <td className="py-2">{p.status === "draft" ? "—" : `v${p.version}`}</td>
@@ -199,6 +202,7 @@ export default function Policies() {
             </table>
           </div>
         )}
+        <Pager paged={pagedVersions} label="versions" />
       </Card>
 
       {view ? (
@@ -226,7 +230,7 @@ export default function Policies() {
               <table className="w-full text-sm">
                 <thead><tr className="border-b text-left text-xs uppercase text-slate-500"><th className="py-2">User ID</th><th className="py-2">Version</th><th className="py-2">Where</th><th className="py-2">Accepted</th></tr></thead>
                 <tbody>
-                  {accepts.recent.map((a) => (
+                  {pagedAccepts.rows.map((a) => (
                     <tr key={`${a.user}-${a.policy}`} className="border-b border-slate-100">
                       <td className="py-2 font-mono text-xs break-all">{a.user}</td>
                       <td className="py-2">v{a.version}</td>
@@ -238,6 +242,7 @@ export default function Policies() {
               </table>
             </div>
           )}
+          <Pager paged={pagedAccepts} label="acceptances" />
         </Card>
       ) : null}
 
@@ -245,7 +250,7 @@ export default function Policies() {
         <h2 className="mb-3 text-base font-extrabold">Policy change log</h2>
         {!log.length ? <Empty icon="clock">No policy changes recorded yet.</Empty> : (
           <ul className="divide-y divide-slate-100 text-sm">
-            {log.map((l) => (
+            {pagedLog.rows.map((l) => (
               <li key={l._id || `${l.createdAt}-${l.action}`} className="flex flex-wrap items-baseline justify-between gap-2 py-2">
                 <span><span className="font-semibold text-slate-800">{l.actorName || "Admin"}</span> <span className="text-slate-600">{l.summary || l.action}</span></span>
                 <span className="text-xs text-slate-400">{when(l.createdAt)}</span>
@@ -253,6 +258,7 @@ export default function Policies() {
             ))}
           </ul>
         )}
+        <Pager paged={pagedLog} label="changes" />
       </Card>
     </div>
   );

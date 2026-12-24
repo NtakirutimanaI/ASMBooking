@@ -218,6 +218,20 @@ exports.mine = asyncHandler(async (req, res) => {
   res.json({ success: true, data: result.items.map((d) => ({ _id: store.idOf(d), number: d.number, title: d.title, total: d.total, status: d.status, createdAt: d.createdAt, format: d.format, summary: { bookingRef: d.summary?.bookingRef } })) });
 });
 
+exports.myReceiptFile = asyncHandler(async (req, res) => {
+  const row = await R.findRide(String(req.params.rideId || "").slice(0, 64));
+  if (!row || String(row.passenger?._id || "") !== String(req.user.id)) fail(res, 404, "Ride not found");
+  const { ride: r, passenger, driver, money, ref } = row;
+  if (r.paymentStatus !== "paid") fail(res, 400, "A receipt is available once the ride is paid");
+  const number = `RCT-${ref}`;
+  const buffer = await render.invoicePdf({
+    title: "Payment Receipt", number, issuedAt: r.paidAt || r.updatedAt || new Date().toISOString(), issuedBy: "DIRECT RIDE",
+    recipient: { name: passenger.name, phone: passenger.phone, email: passenger.email }, bookingRef: ref, ride: r, money, passenger, driver,
+    methodLabel: R.methodLabel(r.paymentMethod), forDriver: false,
+  });
+  sendFile(res, { number, format: "pdf" }, buffer, req.query.download === "1");
+});
+
 exports.mineFile = asyncHandler(async (req, res) => {
   const doc = await store.getDocument(req.params.id);
   if (!doc || doc.kind !== "invoice" || doc.recipientUser !== String(req.user.id)) fail(res, 404, "Document not found");

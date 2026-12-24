@@ -12,6 +12,12 @@ const { registerAdminTests } = require("./adminCases");
 const { registerPolicyTests } = require("./policyCases");
 const { registerDocumentTests } = require("./documentCases");
 const { registerVehicleCategoryTests } = require("./vehicleCategoryCases");
+const { registerChatTests } = require("./chatCases");
+const { registerPricingTests } = require("./pricingCases");
+const { registerDriverManagementTests } = require("./driverManagementCases");
+const { registerTripChargesTests } = require("./tripChargesCases");
+const { registerSignupTests } = require("./signupCases");
+const { registerSettingsTests } = require("./settingsCases");
 
 const { creds } = baseTestEnv();
 const ctx = { creds, mode: "mongo" };
@@ -52,6 +58,12 @@ registerAdminTests(ctx);
 registerPolicyTests(ctx);
 registerDocumentTests(ctx);
 registerVehicleCategoryTests(ctx);
+registerChatTests(ctx);
+registerPricingTests(ctx);
+registerDriverManagementTests(ctx);
+registerTripChargesTests(ctx);
+registerSignupTests(ctx);
+registerSettingsTests(ctx);
 
 test("MongoDB: passwords are stored as bcrypt hashes and never selected by default", async () => {
   const User = require("../src/models/User");

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { getRides, getDrivers, assignRide, cancelRideAdmin, getVehicleCategories } from "../api";
-import { Card, Badge, Button, Input, Select, Empty, Loading } from "../components/ui";
+import { getRides, getDrivers, assignRide, cancelRideAdmin, getVehicleCategories, getRideCharges, removeRideParking } from "../api";
+import { Card, Badge, Button, Input, Select, Empty, Loading, Pager, usePaged } from "../components/ui";
 
 export default function Bookings() {
   const navigate = useNavigate();
@@ -48,6 +48,7 @@ export default function Bookings() {
     catch (e) { alert(e.message); }
   };
 
+  const pagedRides = usePaged(filtered, { resetKey: `${q}|${category}` });
   if (loading && !rides.length) return <Loading />;
 
   return (
@@ -66,35 +67,63 @@ export default function Bookings() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_300px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
+        <Card className="min-w-0">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead><tr className="border-b text-left text-xs uppercase text-slate-500"><th className="py-2">Ref</th><th className="py-2">Passenger</th><th className="py-2">Driver</th><th className="py-2">Category</th><th className="py-2">Route</th><th className="py-2">Fare</th><th className="py-2">Payment</th><th className="py-2">Status</th><th className="py-2">Actions</th></tr></thead>
+              <thead>
+                <tr className="border-b border-slate-200 text-left text-[11px] uppercase tracking-wide text-slate-500">
+                  <th className="py-2 pr-2 font-semibold">Booking</th>
+                  <th className="py-2 pr-2 font-semibold">Passenger / Driver</th>
+                  <th className="py-2 pr-2 font-semibold">Trip</th>
+                  <th className="py-2 pr-2 text-right font-semibold">Fare</th>
+                  <th className="py-2 pr-2 font-semibold">Status</th>
+                  <th className="py-2 text-right font-semibold">Actions</th>
+                </tr>
+              </thead>
               <tbody>
-                {filtered.map((r) => (
-                  <tr key={String(r._id)} className="border-b border-slate-100">
-                    <td className="py-2 font-mono text-xs">{String(r._id).slice(-8)}</td>
-                    <td className="py-2">{r.passenger?.name || "-"}</td>
-                    <td className="py-2">{r.driver?.name || "Unassigned"}</td>
-                    <td className="py-2 text-xs">{categoryName(r) ? <span className="whitespace-nowrap">{categoryName(r)}{r.passengers > 1 ? ` · ${r.passengers} pax` : ""}</span> : <span className="text-slate-400">—</span>}</td>
-                    <td className="py-2 text-xs text-slate-600">{r.pickup?.address} → {r.dropoff?.address}</td>
-                    <td className="py-2">{r.fare != null ? Number(r.fare).toLocaleString() : 0} RWF</td>
-                    <td className="py-2 text-xs">{r.paymentMethod || "cash"} · {r.paymentStatus || "pending"}</td>
-                    <td className="py-2"><Badge tone={r.status === "completed" ? "green" : r.status === "cancelled" ? "red" : "amber"}>{String(r.status).replace(/_/g, " ")}</Badge></td>
-                    <td className="py-2">
-                      <div className="flex flex-nowrap gap-1">
-                        <Button icon="eye" variant="secondary" size="sm" onClick={() => setSelected(r)}>View</Button>
-                        {r.status === "completed" ? <Button icon="receipt" variant="secondary" size="sm" title="Generate a bill for this trip" onClick={() => navigate(`/billing?tab=bills&ride=${encodeURIComponent(r._id)}`)}>Bill</Button> : null}
-                        {r.status !== "completed" && r.status !== "cancelled" ? <Button icon="xCircle" variant="danger" size="sm" onClick={() => cancel(r)}>Cancel</Button> : null}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-                {filtered.length === 0 ? <tr><td colSpan={9} className="py-6"><Empty>No bookings found.</Empty></td></tr> : null}
+                {pagedRides.rows.map((r) => {
+                  const isSelected = selected && String(selected._id) === String(r._id);
+                  const open = !["completed", "cancelled"].includes(r.status);
+                  return (
+                    <tr key={String(r._id)} onClick={() => setSelected(r)} className={`cursor-pointer border-b border-slate-100 align-top transition-colors ${isSelected ? "bg-[#00566C]/5" : "hover:bg-slate-50"}`}>
+                      <td className="py-2.5 pr-2">
+                        <p className="whitespace-nowrap font-mono text-xs font-semibold text-slate-700">#{String(r._id).slice(-8)}</p>
+                        {r.createdAt ? <p className="whitespace-nowrap text-[11px] text-slate-400">{new Date(r.createdAt).toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}</p> : null}
+                      </td>
+                      <td className="py-2.5 pr-2">
+                        <p className="max-w-[145px] truncate font-semibold text-slate-800" title={r.passenger?.name || ""}>{r.passenger?.name || "-"}</p>
+                        <p className={`max-w-[145px] truncate text-xs ${r.driver?.name ? "text-slate-500" : "italic text-slate-400"}`} title={r.driver?.name || ""}>
+                          {r.driver?.name ? <>Driver: {r.driver.name}{r.assignedPlateNumber ? ` · ${r.assignedPlateNumber}` : ""}</> : "Unassigned"}
+                        </p>
+                      </td>
+                      <td className="py-2.5 pr-2">
+                        {categoryName(r) ? <p className="mb-0.5 whitespace-nowrap text-[11px] font-semibold text-[#00566C]">{categoryName(r)}{r.passengers > 1 ? ` · ${r.passengers} pax` : ""}</p> : null}
+                        <p className="flex max-w-[170px] items-center gap-1.5 text-xs text-slate-700" title={r.pickup?.address || ""}><span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" /><span className="truncate">{r.pickup?.address || "—"}</span></p>
+                        <p className="flex max-w-[170px] items-center gap-1.5 text-xs text-slate-500" title={r.dropoff?.address || ""}><span className="h-2 w-2 shrink-0 rounded-sm bg-red-500" /><span className="truncate">{r.dropoff?.address || "—"}</span></p>
+                      </td>
+                      <td className="py-2.5 pr-2 text-right">
+                        <p className="whitespace-nowrap font-semibold text-slate-900">{r.fare != null ? Number(r.fare).toLocaleString() : 0} RWF</p>
+                        <p className="mt-0.5 whitespace-nowrap text-[11px] capitalize text-slate-500">{String(r.paymentMethod || "cash").replace(/_/g, " ")}</p>
+                        <Badge tone={r.paymentStatus === "paid" ? "green" : r.paymentStatus === "failed" ? "red" : "amber"}>{r.paymentStatus || "pending"}</Badge>
+                      </td>
+                      <td className="py-2.5 pr-2"><Badge tone={r.status === "completed" ? "green" : r.status === "cancelled" ? "red" : "amber"} dot>{String(r.status).replace(/_/g, " ")}</Badge></td>
+                      <td className="py-2.5">
+                        <div className="flex flex-col items-end gap-1" onClick={(e) => e.stopPropagation()}>
+                          <Button icon="eye" variant="secondary" size="sm" className="w-[72px]" onClick={() => setSelected(r)}>View</Button>
+                          <Button icon="chat" variant="secondary" size="sm" className="w-[72px]" title="Open the ride chat (passenger and driver)" onClick={() => navigate(`/messages?ride=${encodeURIComponent(r._id)}`)}>Chat</Button>
+                          {r.status === "completed" ? <Button icon="receipt" variant="secondary" size="sm" className="w-[72px]" title="Generate a bill for this trip" onClick={() => navigate(`/billing?tab=bills&ride=${encodeURIComponent(r._id)}`)}>Bill</Button> : null}
+                          {open ? <Button icon="xCircle" variant="danger" size="sm" className="w-[72px]" onClick={() => cancel(r)}>Cancel</Button> : null}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filtered.length === 0 ? <tr><td colSpan={6} className="py-6"><Empty>No bookings found.</Empty></td></tr> : null}
               </tbody>
             </table>
           </div>
+          <Pager paged={pagedRides} label="bookings" />
         </Card>
 
         <div className="space-y-4">
@@ -115,10 +144,12 @@ export default function Bookings() {
                 <p><span className="text-slate-500">Pickup:</span> {selected.pickup?.address}</p>
                 <p><span className="text-slate-500">Destination:</span> {selected.dropoff?.address}</p>
                 <p><span className="text-slate-500">Fare:</span> {selected.fare != null ? Number(selected.fare).toLocaleString() : 0} RWF</p>
-                <p><span className="text-slate-500">Payment:</span> {selected.paymentMethod} · {selected.paymentStatus}</p>
+                <ExtraCharges ride={selected} onChanged={load} />
+                <p><span className="text-slate-500">Payment:</span> {selected.paymentMethod} · {selected.paymentStatus}{selected.prepaid && selected.paymentStatus !== "paid" ? ` · ${Number(selected.prepaid.amount || 0).toLocaleString()} RWF paid before the extra charges` : ""}</p>
                 <p><span className="text-slate-500">Status:</span> {String(selected.status).replace(/_/g, " ")}</p>
                 <div className="flex gap-2 pt-1">
                   <Button icon="x" variant="secondary" onClick={() => setSelected(null)}>Close</Button>
+                  <Button icon="chat" variant="secondary" onClick={() => navigate(`/messages?ride=${encodeURIComponent(selected._id)}`)}>Ride chat</Button>
                   {selected.status === "completed" ? <Button icon="receipt" onClick={() => navigate(`/billing?tab=bills&ride=${encodeURIComponent(selected._id)}`)}>Generate bill</Button> : null}
                   {selected.status !== "completed" && selected.status !== "cancelled" ? <Button icon="xCircle" variant="danger" onClick={() => cancel(selected)}>Cancel</Button> : null}
                 </div>
@@ -127,6 +158,53 @@ export default function Bookings() {
           </Card>
         </div>
       </div>
+    </div>
+  );
+}
+
+// Waiting time and parking fees on one trip, with receipts. A parking fee can be removed
+// (with a reason sent to the passenger and driver) while the trip is unpaid.
+function ExtraCharges({ ride, onChanged }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const id = String(ride._id);
+  const has = ride.extraCharges || ride.liveCharges || (ride.parkingFees || []).length || (ride.waitStops || []).length;
+  useEffect(() => {
+    setData(null); setError("");
+    if (!has) return;
+    getRideCharges(id).then((r) => setData(r.data)).catch((e) => setError(e.message));
+  }, [id, has, ride.status, (ride.parkingFees || []).length]);
+  if (!has) return null;
+  if (error) return <p className="text-xs text-red-700">{error}</p>;
+  if (!data) return <p className="text-xs text-slate-500">Loading extra charges…</p>;
+  const c = data.charges || {};
+  const rwf = (n) => `${Math.round(Number(n) || 0).toLocaleString()} RWF`;
+  const remove = async (e) => {
+    const reason = window.prompt(`Remove the parking fee of ${rwf(e.amount)}? Give a reason (sent to the passenger and the driver):`);
+    if (!reason) return;
+    setBusy(e._id); setError("");
+    try { const r = await removeRideParking(id, e._id, reason); setData(r.data); onChanged?.(); }
+    catch (err) { setError(err.message); } finally { setBusy(""); }
+  };
+  const canRemove = !["paid", "processing"].includes(ride.paymentStatus) && ride.status !== "cancelled";
+  return (
+    <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs">
+      <p className="mb-1 font-bold text-slate-700">Waiting & parking {ride.status === "completed" ? "" : "(so far)"}</p>
+      {data.baseFare != null ? <p className="flex justify-between"><span className="text-slate-500">Trip fare</span><span>{rwf(data.baseFare)}</span></p> : null}
+      {c.pickupWaiting?.enabled ? <p className="flex justify-between"><span className="text-slate-500">Waiting at pickup · {c.pickupWaiting.minutes} min ({c.pickupWaiting.chargedMinutes} charged)</span><span>{rwf(c.pickupWaiting.fee)}</span></p> : null}
+      {c.stopWaiting?.enabled ? <p className="flex justify-between"><span className="text-slate-500">Waiting at stops · {c.stopWaiting.stops} stop(s), {c.stopWaiting.minutes} min</span><span>{rwf(c.stopWaiting.fee)}</span></p> : null}
+      {c.parking?.enabled || data.parkingFees.length ? <p className="flex justify-between"><span className="text-slate-500">Parking (no commission)</span><span>{rwf(c.parking?.fee)}</span></p> : null}
+      {data.parkingFees.map((e) => (
+        <div key={e._id} className={`ml-2 flex items-center justify-between gap-2 ${e.status === "removed" ? "text-slate-400 line-through" : ""}`}>
+          <span className="truncate">{rwf(e.amount)}{e.note ? ` · ${e.note}` : ""}{e.status === "removed" && e.removedReason ? ` (${e.removedReason})` : ""}</span>
+          <span className="flex shrink-0 gap-2">
+            {e.receiptUrl ? <a href={e.receiptUrl} target="_blank" rel="noreferrer" className="font-semibold text-[#00566C] underline">Receipt</a> : <span className="text-slate-400">No receipt</span>}
+            {e.status !== "removed" && canRemove ? <button type="button" className="font-semibold text-red-600 disabled:opacity-50" disabled={busy === e._id} onClick={() => remove(e)}>Remove</button> : null}
+          </span>
+        </div>
+      ))}
+      <p className="mt-1 flex justify-between border-t border-slate-200 pt-1 font-bold"><span>Extra charges</span><span>{rwf(c.total)}</span></p>
     </div>
   );
 }

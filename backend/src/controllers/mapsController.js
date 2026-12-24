@@ -168,5 +168,6 @@ exports.route = asyncHandler(async (req, res) => {
     durationMin: Math.max(1, Math.round(leg.duration.value / 60)),
     startAddress: leg.start_address,
     endAddress: leg.end_address,
+    polyline: json.routes?.[0]?.overview_polyline?.points || "", // the road, drawn on the passenger map
   });
 });

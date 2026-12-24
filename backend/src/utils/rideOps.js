@@ -32,11 +32,8 @@ const haversineKm = (a, b) => {
 
 const isVerified = (u) => u.isVerified === true || u.verificationStatus === "approved";
 
-const pushNotification = (userId, title, message, rideId) => {
-  if (!userId) return;
-  state.notifications.unshift({ _id: makeId("ntf"), user: String(userId), title, message, ride: rideId ? String(rideId) : null, read: false, createdAt: new Date().toISOString() });
-  state.notifications = state.notifications.slice(0, 100);
-};
+// Saved notification (database or offline file), also pushed live to the user's apps.
+const pushNotification = (userId, title, message, rideId) => require("./notify").notifyUser(userId, title, message, rideId);
 
 const toDriverCard = (u) => ({
   _id: String(u._id),
@@ -95,6 +92,8 @@ const findAvailableDriver = async ({ pickup, vehicleCategory, vehicleCategoryId,
 // Trip fare from the prices saved with the booking (vehicle category snapshot); bookings made
 // without a category keep the original distance x PRICE_PER_KM rule.
 const fareForRide = (ride) => {
+  // Priced by the pricing engine: the confirmed fare stays as agreed.
+  if (ride.pricing && ride.pricing.confirmedFare != null) return Number(ride.pricing.confirmedFare);
   const km = Number(ride.distance) || 0;
   const snap = ride.categorySnapshot;
   if (snap && snap.pricePerKm !== undefined && snap.pricePerKm !== null) return VC.fareFor(snap, km, ride.duration) || 0;
@@ -122,7 +121,7 @@ const enrichFallbackRide = (ride) => {
   const did = ride.driver?._id || ride.driver;
   const p = state.users.find((u) => String(u._id) === String(pid));
   const d = state.users.find((u) => String(u._id) === String(did));
-  if (p) copy.passenger = { _id: p._id, name: p.name, phone: p.phone, email: p.email, profileImage: p.profileImage || "", role: p.role };
+  if (p) copy.passenger = { _id: p._id, name: p.name, phone: p.phone, email: p.email, profileImage: p.profileImage || "", role: p.role, allowDriverCalls: p.allowDriverCalls !== false };
   if (d) copy.driver = { ...toDriverCard(d), vehicleType: d.vehicleType || "", serviceCategories: d.serviceCategories || ["car"] };
   return copy;
 };
@@ -150,25 +149,68 @@ const autoAssign = async (ride, isFallback) => {
   return { assigned: true, driver };
 };
 
+// Driver's share of a fare: parking is paid back in full (the driver paid it), the rest after commission.
+const driverShare = (fare, parking = 0) => Math.round((Math.max(0, fare - parking)) * (1 - COMMISSION) + parking);
+
+// Ends the fare: the agreed price plus waiting and parking (utils/tripCharges.js).
 const finalizeRide = async (ride, isFallback) => {
   const calculated = fareForRide(ride);
-  if (!ride.priceOnConfirmation && ride.fare && ride.fare > 0) {
-    ride.fare = Number(ride.fare);
-  } else {
-    ride.fare = calculated;
+  let base;
+  if (ride.pricing && ride.pricing.confirmedFare != null && !ride.priceOnConfirmation) base = Number(ride.pricing.confirmedFare);
+  else if (!ride.priceOnConfirmation && ride.fare && ride.fare > 0) base = Number(ride.fare);
+  else base = calculated;
+
+  const now = isFallback ? new Date().toISOString() : new Date();
+  // A stop still open when the trip ends is closed now.
+  (ride.waitStops || []).forEach((st) => { if (!st.endedAt) st.endedAt = now; });
+  const TC = require("./tripCharges");
+  const policy = await TC.policyOf(ride);
+  if (!ride.chargePolicy) ride.chargePolicy = policy;
+  const charges = TC.computeWith(policy, ride);
+  const extras = { ...charges, at: new Date().toISOString() };
+  ride.baseFare = base;
+  ride.extraCharges = extras;
+  ride.fare = base + charges.total;
+  if (ride.pricing && ride.pricing.confirmedFare != null) {
+    ride.pricing = { ...ride.pricing, final: {
+      waitingMinutes: charges.pickupWaiting.minutes, chargedWaitingMinutes: charges.pickupWaiting.chargedMinutes, waitingFee: charges.pickupWaiting.fee,
+      stopWaitingFee: charges.stopWaiting.fee, parkingFee: charges.parking.fee, total: ride.fare, at: extras.at,
+    } };
+  }
+  if (typeof ride.markModified === "function") ["pricing", "extraCharges", "chargePolicy"].forEach((k) => ride.markModified(k));
+
+  // Paid before the extra charges were known: keep that payment and ask for the difference.
+  let balance = 0;
+  if (ride.paymentStatus === "paid" && charges.total > 0) {
+    const paid = Number(ride.amountPaid || 0) + Number(ride.discount || 0);
+    balance = ride.fare - paid;
+    if (balance > 0) {
+      ride.prepaid = { amount: Number(ride.amountPaid || 0), discount: Number(ride.discount || 0), method: ride.paymentMethod, reference: ride.paymentReference || "", voucherCode: ride.voucherCode || "", paidAt: ride.paidAt || null };
+      ride.paymentStatus = "pending";
+    } else balance = 0;
   }
   if (!ride.paymentStatus) ride.paymentStatus = "pending";
+
   const driverId = ride.driver?._id || ride.driver;
+  const share = driverShare(ride.fare, charges.parking.fee);
   if (driverId) {
     if (isFallback) {
       const d = state.users.find((u) => String(u._id) === String(driverId));
-      if (d) { d.totalRides = (d.totalRides || 0) + 1; d.earnings = (d.earnings || 0) + Math.round(ride.fare * (1 - COMMISSION)); }
+      if (d) { d.totalRides = (d.totalRides || 0) + 1; d.earnings = (d.earnings || 0) + share; }
     } else {
-      try { await Driver.updateOne({ user: driverId }, { $inc: { totalRides: 1, earnings: Math.round(ride.fare * (1 - COMMISSION)) } }); } catch (e) {}
+      try { await Driver.updateOne({ user: driverId }, { $inc: { totalRides: 1, earnings: share } }); } catch (e) {}
     }
   }
   if (!isFallback) await ride.save();
-  pushNotification(ride.passenger?._id || ride.passenger, "Trip completed", `Your trip is completed. Fare: ${ride.fare.toLocaleString()} RWF. Please confirm payment.`, ride._id);
+  const rwf = (n) => `${Math.round(n).toLocaleString()} RWF`;
+  const parts = [];
+  if (charges.pickupWaiting.fee) parts.push(`waiting at pickup ${charges.pickupWaiting.chargedMinutes} min: ${rwf(charges.pickupWaiting.fee)}`);
+  if (charges.stopWaiting.fee) parts.push(`waiting at stops ${charges.stopWaiting.chargedMinutes} min: ${rwf(charges.stopWaiting.fee)}`);
+  if (charges.parking.fee) parts.push(`parking: ${rwf(charges.parking.fee)}`);
+  const detail = parts.length ? ` Trip ${rwf(base)} + ${parts.join(", ")}.` : "";
+  const passengerId = ride.passenger?._id || ride.passenger;
+  if (balance > 0) pushNotification(passengerId, "Trip completed: amount to pay", `Your trip is completed. Total ${rwf(ride.fare)}.${detail} You already paid ${rwf(ride.fare - balance)}; please pay the remaining ${rwf(balance)}.`, ride._id);
+  else pushNotification(passengerId, "Trip completed", `Your trip is completed. Fare: ${rwf(ride.fare)}.${detail}${ride.paymentStatus === "paid" ? "" : " Please confirm payment."}`, ride._id);
   return ride.fare;
 };
 
@@ -197,7 +239,7 @@ const reassignOrCancel = async ({ rideId, rejectingDriverId, reason, byRole = "d
       await ride.save();
       pushNotification(alt._id, "New ride assigned", `Reassigned ride: ${ride.pickup?.address} -> ${ride.dropoff?.address}`, ride._id);
       pushNotification(String(ride.passenger), "Driver reassigned", `Another driver (${alt.name}) is on the way.`, ride._id);
-      return { ride: await Ride.findById(ride._id).populate("passenger driver", "name phone"), reassigned: true };
+      return { ride: await Ride.findById(ride._id).populate("passenger driver", "name phone allowDriverCalls"), reassigned: true };
     }
     ride.status = "cancelled";
     ride.cancelledBy = byRole;
@@ -251,6 +293,20 @@ const sanitizeRide = (ride, viewer) => {
   const plain = typeof ride.toObject === "function" ? ride.toObject() : { ...ride };
   const showOtp = viewer && isRidePassenger(viewer, plain) && OTP_VISIBLE_STATUSES.includes(plain.status);
   if (!showOtp) delete plain.otp;
+  // "Allow drivers to call me" off: only the passenger and administrators see the number.
+  if (plain.passenger && typeof plain.passenger === "object") {
+    const pass = { ...plain.passenger };
+    const own = viewer && (viewer.role === "admin" || isRidePassenger(viewer, plain));
+    if (pass.allowDriverCalls === false && !own) { delete pass.phone; pass.phoneHidden = true; }
+    delete pass.allowDriverCalls;
+    plain.passenger = pass;
+  }
+  // Parking receipts are private files: lists say only whether one exists (GET /rides/:id/charges links them).
+  if (Array.isArray(plain.parkingFees)) plain.parkingFees = plain.parkingFees.map((e) => { const { receipt, ...rest } = e; return { ...rest, hasReceipt: !!receipt }; });
+  // Waiting and parking so far, for the clocks in the apps while the trip runs.
+  if (plain.chargePolicy && ["accepted", "arrived", "picked_up", "in_progress"].includes(plain.status)) {
+    try { plain.liveCharges = require("./tripCharges").computeWith(plain.chargePolicy, plain); } catch { /* never block the ride */ }
+  }
   return plain;
 };
 const sanitizeRides = (rides, viewer) => (rides || []).map((r) => sanitizeRide(r, viewer));
@@ -261,5 +317,5 @@ module.exports = {
   dbReady, COMMISSION, PRICE_PER_KM, DEFAULT_RADIUS_KM,
   toCoordArray, haversineKm, isVerified, pushNotification, toDriverCard,
   findAvailableDriver, computeFinalFare, fareForRide, enrichFallbackRide, autoAssign,
-  finalizeRide, recomputeDriverStatsFallback, reassignOrCancel,
+  finalizeRide, recomputeDriverStatsFallback, reassignOrCancel, driverShare,
 };

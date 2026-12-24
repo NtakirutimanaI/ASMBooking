@@ -22,6 +22,8 @@ const DOCS = [
 const LOOK = {
   pending: { icon: "timer-sand", color: "#B45309", bg: "#FFFBEB", title: "Application under review", text: "Our team is checking your documents. This usually takes 1–2 working days. We'll notify you as soon as there is a decision." },
   rejected: { icon: "close-octagon-outline", color: Colors.danger, bg: "#FEF2F2", title: "Application needs changes", text: "Your application was not approved yet. Fix the points below and submit it again." },
+  corrections_requested: { icon: "file-document-edit-outline", color: "#7E22CE", bg: "#F3E8FF", title: "Corrections needed", text: "Our team checked your application and needs a few changes. Fix the points below and submit it again." },
+  draft: { icon: "file-document-edit-outline", color: Colors.primary, bg: "#EFF8FA", title: "Application being prepared", text: "DIRECT RIDE is preparing your driver record. You will be notified when it is submitted for verification." },
   approved: { icon: "check-decagram", color: BRAND_GREEN, bg: "#F0FDF4", title: "You're approved!", text: "Opening your driver dashboard…" },
   not_applied: { icon: "file-document-edit-outline", color: Colors.primary, bg: "#EFF8FA", title: "Finish your application", text: "Complete your driver application to start receiving bookings." },
 };
@@ -62,7 +64,7 @@ export function DriverApplicationStatusScreen({ navigation }) {
 
   return (
     <SafeAreaView style={s.page} edges={["top", "bottom"]}>
-      <StatusBar style="light" backgroundColor={Colors.primary} />
+      <StatusBar style="light" backgroundColor={Colors.primaryDark} />
       <View style={s.header}>
         <Text style={s.hello}>Hi {String(user?.name || "driver").split(" ")[0]}</Text>
         <Text style={s.headerSub}>Driver application</Text>
@@ -76,6 +78,8 @@ export function DriverApplicationStatusScreen({ navigation }) {
             <Text style={s.title}>{look.title}</Text>
             <Text style={s.text}>{look.text}</Text>
             {status === "rejected" && data?.rejectionReason ? <Notice tone="error">Reason: {data.rejectionReason}</Notice> : null}
+            {status === "corrections_requested" && data?.correctionNote ? <Notice tone="error">To correct: {data.correctionNote}</Notice> : null}
+            {data?.driverStatus === "suspended" ? <Notice tone="error">Your driver account is suspended{data.statusReason ? `: ${data.statusReason}` : ""}.</Notice> : null}
             <Notice tone="error">{error}</Notice>
 
             <View style={s.meta}>
@@ -87,17 +91,25 @@ export function DriverApplicationStatusScreen({ navigation }) {
 
           <View style={s.card}>
             <Text style={s.section}>Documents</Text>
-            {DOCS.map(([key, label]) => (
-              <View key={key} style={s.docRow}>
-                {docs[key] ? <Image source={{ uri: docs[key] }} style={s.thumb} /> : <View style={[s.thumb, s.thumbEmpty]} />}
-                <Text style={s.docLabel}>{label}</Text>
-                <MaterialCommunityIcons name={docs[key] ? "check-circle" : "alert-circle-outline"} size={18} color={docs[key] ? BRAND_GREEN : Colors.danger} />
-              </View>
-            ))}
+            {DOCS.map(([key, label]) => {
+              const review = data?.documentReviews?.[key] || {};
+              const refused = review.status === "rejected";
+              const ok = docs[key] && !refused;
+              return (
+                <View key={key} style={s.docRow}>
+                  {docs[key] && review.kind !== "pdf" ? <Image source={{ uri: docs[key] }} style={s.thumb} /> : <View style={[s.thumb, s.thumbEmpty]}>{docs[key] ? <MaterialCommunityIcons name="file-pdf-box" size={18} color={Colors.textSecondary} /> : null}</View>}
+                  <View style={s.docText}>
+                    <Text style={s.docLabel}>{label}</Text>
+                    {refused ? <Text style={s.docNote}>Please replace{review.note ? `: ${review.note}` : ""}</Text> : null}
+                  </View>
+                  <MaterialCommunityIcons name={ok ? "check-circle" : "alert-circle-outline"} size={18} color={ok ? BRAND_GREEN : Colors.danger} />
+                </View>
+              );
+            })}
           </View>
 
-          {status === "rejected" || status === "not_applied" ? (
-            <Button title={status === "rejected" ? "Fix and resubmit" : "Continue application"} icon="pencil-outline" variant="outline" color={Colors.primary} onPress={() => navigation.navigate("DriverRegistration")} style={s.lightBtn} />
+          {status === "rejected" || status === "corrections_requested" || status === "not_applied" ? (
+            <Button title={status === "not_applied" ? "Continue application" : "Fix and resubmit"} icon="pencil-outline" variant="outline" color={Colors.primary} onPress={() => navigation.navigate("DriverRegistration")} style={s.lightBtn} />
           ) : (
             <Button title="Check status now" icon="refresh" variant="outline" onPress={onRefresh} loading={refreshing} style={s.lightBtn} />
           )}
@@ -119,7 +131,7 @@ function Meta({ label, value, strong }) {
 }
 
 const s = StyleSheet.create({
-  page: { flex: 1, backgroundColor: Colors.primary },
+  page: { flex: 1, backgroundColor: Colors.primaryDark },
   header: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 14 },
   hello: { color: Colors.white, fontSize: 20, fontWeight: "800" },
   headerSub: { color: "rgba(255,255,255,0.75)", fontSize: 13, marginTop: 2 },
@@ -138,6 +150,8 @@ const s = StyleSheet.create({
   docRow: { flexDirection: "row", alignItems: "center", paddingVertical: 6 },
   thumb: { width: 30, height: 30, borderRadius: 7, marginRight: 10, backgroundColor: "#E6F1F4" },
   thumbEmpty: { borderWidth: 1, borderColor: "#DFE6EA", borderStyle: "dashed", backgroundColor: "transparent" },
+  docText: { flex: 1 },
+  docNote: { fontSize: 11.5, color: Colors.danger, marginTop: 1 },
   docLabel: { flex: 1, fontSize: 13, color: Colors.textPrimary },
   lightBtn: { backgroundColor: "rgba(255,255,255,0.95)", borderColor: "transparent" },
   signOut: { marginTop: 0 },

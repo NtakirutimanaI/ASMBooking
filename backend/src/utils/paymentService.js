@@ -140,6 +140,16 @@ const unlockRide = async (ride, error = "") => {
 };
 
 const markRidePaid = async (ride, { method, discount, amountPaid, voucherCode, reference }) => {
+  const balancePayment = !!ride.prepaid;
+  // Paying the rest after waiting/parking were added: totals include the earlier payment.
+  if (ride.prepaid) {
+    const pre = ride.prepaid;
+    amountPaid = Number(pre.amount || 0) + Number(amountPaid || 0);
+    discount = Number(pre.discount || 0);
+    voucherCode = pre.voucherCode || ""; // kept on the ride; already redeemed with the first payment
+    ride.prepaid = { ...pre, balancePaid: true };
+    if (typeof ride.markModified === "function") ride.markModified("prepaid");
+  }
   Object.assign(ride, {
     paymentStatus: "paid", paymentMethod: method, discount, amountPaid,
     voucherCode: voucherCode || undefined, paymentReference: reference || undefined,
@@ -147,7 +157,7 @@ const markRidePaid = async (ride, { method, discount, amountPaid, voucherCode, r
   });
   await saveRide(ride);
   const passengerId = idOf(ride.passenger);
-  if (voucherCode) await vouchers.redeem(voucherCode, passengerId);
+  if (voucherCode && !balancePayment) await vouchers.redeem(voucherCode, passengerId);
   const how = LABELS[method] || method;
   const saved = discount ? ` (voucher ${voucherCode}: −${rwf(discount)})` : "";
   pushNotification(passengerId, "Payment received", `You paid ${rwf(amountPaid)} with ${how}${saved}. Thank you for riding with DIRECT RIDE.`, idOf(ride));
@@ -158,6 +168,11 @@ const markRidePaid = async (ride, { method, discount, amountPaid, voucherCode, r
 const priceRide = async (ride, userId, voucherCode) => {
   const fare = Math.round(Number(ride.fare) || 0);
   if (!(fare > 0)) throw httpError("The fare for this ride is not set yet. You can pay once the driver confirms the price.");
+  // Paid before waiting or parking were added: only the difference is due (no new voucher).
+  if (ride.prepaid) {
+    const already = Math.round(Number(ride.prepaid.amount || 0) + Number(ride.prepaid.discount || 0));
+    return { fare, discount: 0, amount: Math.max(0, fare - already), voucherCode: "", balance: true };
+  }
   const code = vouchers.cleanCode(voucherCode || ride.voucherCode);
   if (!code) return { fare, discount: 0, amount: fare, voucherCode: "" };
   const v = await vouchers.usableVoucher(code, userId);

@@ -44,6 +44,8 @@ function registerPolicyTests(ctx) {
   });
 
   test("registration: the current policies must be accepted, and acceptance is recorded", async () => {
+    // The terms step is on by default (an administrator can switch it off).
+    assert.equal((await ctx.api.put("/admin/signup-settings", { askTerms: true }, { token: T.admin })).status, 200);
     const base = { name: "New Rider", email: "new.rider@test.local", phone: "0788500200", password: randomPassword() };
     const none = await registerVerified(ctx.api, { ...base, phone: "0788500201" });
     assert.equal(none.status, 400);

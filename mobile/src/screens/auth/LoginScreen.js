@@ -1,10 +1,8 @@
-﻿import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "../../ui/native";
 import { useAuth } from "../../context/AuthContext";
-import { showAlert } from "../../utils/dialog";
-import { getAuthConfig } from "../../services/api";
 import { Colors } from "../../theme/colors";
-import { AuthScreen, Button, Check, Divider, Field, LinkText, Notice } from "../../components/auth/AuthUI";
+import { AuthScreen, Button, Field, Notice } from "../../components/auth/AuthUI";
 
 // One sign-in for passengers, drivers and administrators: the account's role
 // decides which part of the app opens afterwards.
@@ -12,18 +10,13 @@ export function LoginScreen({ navigation, route }) {
   const { login } = useAuth();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
-  const [remember, setRemember] = useState(true);
+  const remember = true; // stay signed in on this phone until logging out
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
   const [deactivated, setDeactivated] = useState(false);
-  const [googleEnabled, setGoogleEnabled] = useState(false);
   const passwordRef = useRef(null);
   const notice = route?.params?.notice;
-
-  useEffect(() => {
-    getAuthConfig().then((r) => setGoogleEnabled(!!r.data?.googleEnabled)).catch(() => {});
-  }, []);
 
   useEffect(() => {
     if (route?.params?.identifier) setIdentifier(route.params.identifier);
@@ -47,24 +40,10 @@ export function LoginScreen({ navigation, route }) {
     }
   };
 
-  const google = () => {
-    showAlert(
-      "Google sign-in",
-      googleEnabled
-        ? "Google sign-in needs the installed DIRECT RIDE app (it is not available in Expo Go). Use your email or phone for now."
-        : "Google sign-in is not set up yet. Use your email or phone number to sign in."
-    );
-  };
-
   return (
     <AuthScreen
-      title="Welcome back"
-      subtitle="Sign in with your email address or phone number."
-      footer={
-        <Text style={s.footer}>
-          Want to earn with us? <LinkText style={s.footerLink} onPress={() => navigation.navigate("DriverSignup")}>Become a driver</LinkText>
-        </Text>
-      }
+      title="Login"
+      onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
     >
       <Notice tone="success">{notice}</Notice>
       <Notice tone="error">{error}</Notice>
@@ -78,9 +57,9 @@ export function LoginScreen({ navigation, route }) {
       ) : null}
 
       <Field
-        label="Email or phone number"
+        label="Email or Phone number"
         icon="account-outline"
-        placeholder="you@example.com or 0788 123 456"
+        placeholder="Email or Phone number"
         value={identifier}
         onChangeText={(v) => { setIdentifier(v); setFieldErrors((p) => ({ ...p, identifier: "" })); setDeactivated(false); }}
         error={fieldErrors.identifier}
@@ -94,7 +73,7 @@ export function LoginScreen({ navigation, route }) {
       <Field
         label="Password"
         icon="lock-outline"
-        placeholder="Enter your password"
+        placeholder="Password"
         value={password}
         onChangeText={(v) => { setPassword(v); setFieldErrors((p) => ({ ...p, password: "" })); }}
         error={fieldErrors.password}
@@ -108,27 +87,20 @@ export function LoginScreen({ navigation, route }) {
       />
 
       <View style={s.row}>
-        <Check checked={remember} onToggle={() => setRemember((v) => !v)}>Remember me</Check>
-        <LinkText style={s.small} onPress={() => navigation.navigate("ForgotPassword", { identifier: identifier.trim() })}>Forgot password?</LinkText>
+        <Text style={s.forgot} onPress={() => navigation.navigate("ForgotPassword", { identifier: identifier.trim() })} accessibilityRole="link" suppressHighlighting>Forgot password?</Text>
       </View>
 
-      <Button title="Sign in" onPress={() => submit()} loading={loading && !deactivated} />
+      <Button title="LOGIN" onPress={() => submit()} loading={loading && !deactivated} testID="login-submit" />
 
-      <Divider text="OR" />
-      <Button title="Continue with Google" icon="google" variant="outline" onPress={google} />
+      <Text style={s.switch} onPress={() => navigation.navigate("Register")} accessibilityRole="link" suppressHighlighting>New? Sign up</Text>
 
-      <Text style={s.switch}>
-        New to DIRECT RIDE? <LinkText onPress={() => navigation.navigate("Register")}>Create an account</LinkText>
-      </Text>
     </AuthScreen>
   );
 }
 
 const s = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 2, marginBottom: 12 },
-  small: { fontSize: 12.5 },
+  row: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", marginTop: -6, marginBottom: 18 },
+  forgot: { fontSize: 13.5, color: Colors.textSecondary },
   reactivate: { marginTop: 8, height: 38 },
-  switch: { textAlign: "center", marginTop: 14, fontSize: 13, color: Colors.textSecondary },
-  footer: { color: "rgba(255,255,255,0.85)", fontSize: 13 },
-  footerLink: { color: Colors.accent },
+  switch: { textAlign: "center", marginTop: 24, marginBottom: 10, fontSize: 17, fontWeight: "800", color: "#1F2A30" },
 });

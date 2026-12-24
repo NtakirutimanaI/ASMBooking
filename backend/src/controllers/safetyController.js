@@ -18,11 +18,8 @@ const assertRideAccess = async (req, res, rideId) => {
 
 const dbReady = () => mongoose.connection.readyState === 1;
 
-const pushNotification = (userId, title, message, rideId) => {
-  if (!userId) return;
-  state.notifications.unshift({ _id: makeId("ntf"), user: String(userId), title, message, ride: rideId ? String(rideId) : null, read: false, createdAt: new Date().toISOString() });
-  state.notifications = state.notifications.slice(0, 100);
-};
+// Saved notification (database or offline file), also pushed live to the user's apps.
+const pushNotification = (userId, title, message, rideId) => require("../utils/notify").notifyUser(userId, title, message, rideId);
 
 const notifyAdmins = async (title, message, rideId) => {
   if (!dbReady()) {

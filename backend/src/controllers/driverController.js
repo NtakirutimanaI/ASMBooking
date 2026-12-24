@@ -5,6 +5,8 @@ const User = require("../models/User");
 const Driver = require("../models/Driver");
 const { state, makeId } = require("../utils/fallbackStore");
 const { storeImage, requestBaseUrl } = require("../utils/uploads");
+const { storePrivate } = require("../utils/privateFiles");
+const DR = require("../utils/driverRecords");
 const { finalizeRide, reassignOrCancel, enrichFallbackRide, isRideDriver, sanitizeRide, sanitizeRides } = require("../utils/rideOps");
 
 // Drivers never receive the trip code (OTP); sanitizeRide strips it for them.
@@ -17,11 +19,8 @@ const findRideDb = (id, withOtp = false) => {
 
 const dbReady = () => mongoose.connection.readyState === 1;
 
-const pushNotification = (userId, title, message, rideId) => {
-  if (!userId) return;
-  state.notifications.unshift({ _id: makeId("ntf"), user: String(userId), title, message, ride: rideId ? String(rideId) : null, read: false, createdAt: new Date().toISOString() });
-  state.notifications = state.notifications.slice(0, 100);
-};
+// Saved notification (database or offline file), also pushed live to the user's apps.
+const pushNotification = (userId, title, message, rideId) => require("../utils/notify").notifyUser(userId, title, message, rideId);
 
 const addHistoryDb = (ride, status, by, note) => {
   if (!ride.statusHistory) ride.statusHistory = [];
@@ -33,43 +32,60 @@ const addHistoryFallback = (ride, status, by, note) => {
   ride.statusHistory.push({ status, at: new Date().toISOString(), by, note: note || "" });
 };
 
+// Online status, working hours and the preferred service categories (car, van, bike, auto).
+// Anything not sent is left as it is.
+const SERVICES = ["car", "van", "bike", "auto"];
+const servicesOf = (u) => (Array.isArray(u?.preferredServices) && u.preferredServices.length ? u.preferredServices.filter((x) => SERVICES.includes(x)) : ["car"]);
+const availabilityOf = (u, online) => ({ isOnline: !!online, availabilityFrom: u?.availabilityFrom || "08:00", availabilityTo: u?.availabilityTo || "18:00", categories: servicesOf(u) });
+
 exports.toggleAvailability = asyncHandler(async (req, res) => {
-  const { isOnline, availabilityFrom, availabilityTo } = req.body || {};
+  const { isOnline, availabilityFrom, availabilityTo, categories } = req.body || {};
+  const services = Array.isArray(categories) ? [...new Set(categories.map(String))].filter((x) => SERVICES.includes(x)) : undefined;
+  if (services && !services.length) { res.status(400); throw new Error("Choose at least one service category"); }
+  if (isOnline !== undefined) require("../sockets").toAdmins("driver:status", { driverId: String(req.user.id), isOnline: !!isOnline });
   if (!dbReady()) {
     const u = state.users.find((x) => x._id === req.user.id) || { _id: req.user.id };
     if (isOnline !== undefined) { state.online[req.user.id] = !!isOnline; u.isOnline = !!isOnline; }
     if (availabilityFrom !== undefined) u.availabilityFrom = availabilityFrom;
     if (availabilityTo !== undefined) u.availabilityTo = availabilityTo;
-    return res.json({ success: true, data: { isOnline: !!(u.isOnline ?? state.online[req.user.id]), availabilityFrom: u.availabilityFrom || "08:00", availabilityTo: u.availabilityTo || "18:00", source: "fallback" } });
+    if (services) u.preferredServices = services;
+    return res.json({ success: true, data: { ...availabilityOf(u, u.isOnline ?? state.online[req.user.id]), source: "fallback" } });
   }
   const user = await User.findById(req.user.id);
   if (isOnline !== undefined) user.isOnline = !!isOnline;
   if (availabilityFrom !== undefined) user.availabilityFrom = availabilityFrom;
   if (availabilityTo !== undefined) user.availabilityTo = availabilityTo;
+  if (services) user.preferredServices = services;
   await user.save();
-  res.json({ success: true, data: { isOnline: user.isOnline, availabilityFrom: user.availabilityFrom, availabilityTo: user.availabilityTo } });
+  res.json({ success: true, data: availabilityOf(user, user.isOnline) });
 });
 
 exports.getAvailability = asyncHandler(async (req, res) => {
   if (!dbReady()) {
     const u = state.users.find((x) => x._id === req.user.id) || {};
-    return res.json({ success: true, data: { isOnline: !!(u.isOnline ?? state.online[req.user.id]), availabilityFrom: u.availabilityFrom || "08:00", availabilityTo: u.availabilityTo || "18:00" } });
+    return res.json({ success: true, data: availabilityOf(u, u.isOnline ?? state.online[req.user.id]) });
   }
-  const user = await User.findById(req.user.id).select("isOnline availabilityFrom availabilityTo");
-  res.json({ success: true, data: { isOnline: !!user?.isOnline, availabilityFrom: user?.availabilityFrom || "08:00", availabilityTo: user?.availabilityTo || "18:00" } });
+  const user = await User.findById(req.user.id).select("isOnline availabilityFrom availabilityTo preferredServices");
+  res.json({ success: true, data: availabilityOf(user, user?.isOnline) });
 });
 
 exports.updateLocation = asyncHandler(async (req, res) => {
   const { longitude, latitude } = req.body;
   const coords = [parseFloat(longitude), parseFloat(latitude)];
   if (coords.some((n) => Number.isNaN(n))) { res.status(400); throw new Error("Valid latitude and longitude are required"); }
+  // Optional direction from the phone's GPS (0-360 degrees); left out when unknown.
+  const h = Number(req.body.heading);
+  const heading = req.body.heading != null && Number.isFinite(h) && h >= 0 && h <= 360 ? Math.round(h) : undefined;
+  const point = { type: "Point", coordinates: coords, ...(heading != null ? { heading } : {}) };
+  // Live admin map: the new position goes straight to every signed-in administrator.
+  require("../sockets").toAdmins("driver:location", { driverId: String(req.user.id), name: req.user.name || "", lastLocation: { ...point, updatedAt: new Date().toISOString() } });
   if (!dbReady()) {
     const u = state.users.find((x) => x._id === req.user.id);
-    if (u) u.lastLocation = { type: "Point", coordinates: coords, updatedAt: new Date().toISOString() };
-    return res.json({ success: true, data: { lastLocation: { type: "Point", coordinates: coords }, source: "fallback" } });
+    if (u) u.lastLocation = { ...point, updatedAt: new Date().toISOString() };
+    return res.json({ success: true, data: { lastLocation: point, source: "fallback" } });
   }
   const user = await User.findById(req.user.id);
-  user.lastLocation = { type: "Point", coordinates: coords };
+  user.lastLocation = { ...point, updatedAt: new Date() };
   await user.save();
   res.json({ success: true, data: { lastLocation: user.lastLocation } });
 });
@@ -81,11 +97,11 @@ exports.getDriverRides = asyncHandler(async (req, res) => {
       .map((r) => {
         const passengerId = r.passenger?._id || r.passenger;
         const passenger = state.users.find((u) => String(u._id) === String(passengerId));
-        return { ...r, passenger: passenger ? { _id: passenger._id, name: passenger.name, phone: passenger.phone, profileImage: passenger.profileImage || "" } : r.passenger };
+        return { ...r, passenger: passenger ? { _id: passenger._id, name: passenger.name, phone: passenger.phone, profileImage: passenger.profileImage || "", allowDriverCalls: passenger.allowDriverCalls !== false } : r.passenger };
       });
     return res.json({ success: true, data: sanitizeRides(rides, req.user) });
   }
-  const rides = await Ride.find({ driver: req.user.id }).populate("passenger", "name phone profileImage").sort({ createdAt: -1 });
+  const rides = await Ride.find({ driver: req.user.id }).populate("passenger", "name phone profileImage allowDriverCalls").sort({ createdAt: -1 });
   res.json({ success: true, data: sanitizeRides(rides, req.user) });
 });
 
@@ -270,7 +286,11 @@ exports.registerDriver = asyncHandler(async (req, res) => {
     res.status(409); throw new Error("Your driver account is already approved.");
   }
   const existingDriver = dbReady() ? await Driver.findOne({ user: user._id }) : null;
-  const previousDocs = (dbReady() ? existingDriver?.documents?.toObject?.() : user.documents) || {};
+  if ((existingDriver?.driverStatus || user.driverStatus) === "suspended") {
+    res.status(403); throw new Error("Your driver account is suspended. Please contact DIRECT RIDE support.");
+  }
+  const docSource = dbReady() ? existingDriver : user;
+  const previousDocs = Object.fromEntries(DOCUMENTS.map((d) => [d.key, docSource?.documents?.[d.key]]).filter(([, v]) => v));
 
   // Every document must be present: newly uploaded now, or kept from an earlier application.
   const files = req.files || {};
@@ -279,10 +299,21 @@ exports.registerDriver = asyncHandler(async (req, res) => {
 
   const baseUrl = requestBaseUrl(req);
   const documents = { ...previousDocs };
+  // The profile photo is public (passengers see it); the other documents are stored privately.
+  const uploadedKeys = [];
   for (const d of DOCUMENTS) {
     const f = files[d.key]?.[0];
-    if (f) documents[d.key] = await storeImage(f, "drivers", baseUrl, d.label);
+    if (!f) continue;
+    documents[d.key] = d.key === "profileImage" ? await storeImage(f, "profiles", baseUrl, d.label) : await storePrivate(f, "drivers", d.label, { allowPdf: false });
+    uploadedKeys.push(d.key);
   }
+  const markSubmitted = (profile) => {
+    const at = dbReady() ? new Date() : new Date().toISOString();
+    uploadedKeys.forEach((k) => DR.setMeta(profile, k, { status: "pending", note: "", uploadedAt: at, uploadedBy: "driver", reviewedAt: null, reviewedByName: "" }));
+    profile.submittedAt = at;
+    profile.correctionNote = undefined;
+    DR.pushHistory(profile, { action: "submitted", status: "pending", note: "Submitted by the driver", changes: uploadedKeys.map((k) => `${DOCUMENTS.find((d) => d.key === k).label} (new file)`), by: String(user._id), byName: user.name || "", byRole: "driver" });
+  };
 
   if (!dbReady()) {
     if (name) user.name = name;
@@ -294,6 +325,8 @@ exports.registerDriver = asyncHandler(async (req, res) => {
     Object.assign(user, { licenseNumber, nationalId, vehicleType, vehicleModel, vehicleColor, plateNumber: vehicleNumber, serviceCategories, documents });
     user.profileImage = documents.profileImage || user.profileImage;
     user.applicationSubmittedAt = new Date().toISOString();
+    user.vehicleNumber = vehicleNumber;
+    markSubmitted(user);
     await notifyAdmins("New driver application", `${user.name} applied to drive (${vehicleModel}, ${vehicleNumber}). Review the documents in Driver Management.`);
     return res.status(201).json({ success: true, data: { driverId: user._id, driverCode: user.driverCode, verificationStatus: "pending" }, source: "fallback" });
   }
@@ -301,8 +334,10 @@ exports.registerDriver = asyncHandler(async (req, res) => {
   // Save the driver profile first: if it fails validation, the account is left unchanged.
   let driver = existingDriver;
   const fields = { licenseNumber, nationalId, vehicleType, vehicleModel, vehicleNumber, vehicleColor, serviceCategories, documents, isVerified: false, verificationStatus: "pending", rejectionReason: undefined };
-  if (!driver) driver = await Driver.create({ user: user._id, driverCode: user.driverCode || await uniqueDriverCode(), ...fields });
-  else { Object.assign(driver, fields); await driver.save(); }
+  if (!driver) driver = new Driver({ user: user._id, driverCode: user.driverCode || await uniqueDriverCode(), ...fields });
+  else Object.assign(driver, fields);
+  markSubmitted(driver);
+  await driver.save();
 
   if (name) user.name = name;
   user.role = "driver";
@@ -319,31 +354,9 @@ exports.registerDriver = asyncHandler(async (req, res) => {
   return res.status(201).json({ success: true, data: { driverId: driver._id, driverCode: driver.driverCode, verificationStatus: driver.verificationStatus } });
 });
 
+// The driver's own application: status, review notes per document and links to their files.
 exports.getVerificationStatus = asyncHandler(async (req, res) => {
-  if (!dbReady()) {
-    const u = state.users.find((x) => String(x._id) === String(req.user.id) && x.role === "driver");
-    if (!u) return res.json({ success: true, data: { verificationStatus: "not_applied", driverCode: "", rejectionReason: "" } });
-    return res.json({ success: true, data: {
-      verificationStatus: u.verificationStatus || "pending",
-      rejectionReason: u.rejectionReason || "",
-      isVerified: !!u.isVerified,
-      driverCode: u.driverCode || "",
-      vehicle: { model: u.vehicleModel || "", number: u.plateNumber || "", type: u.vehicleType || "" },
-      documents: u.documents || {},
-      submittedAt: u.applicationSubmittedAt || null,
-    }});
-  }
-  const driver = await Driver.findOne({ user: req.user.id });
-  if (!driver) return res.json({ success: true, data: { verificationStatus: "not_applied", driverCode: "", rejectionReason: "" } });
-  res.json({ success: true, data: {
-    verificationStatus: driver.verificationStatus,
-    rejectionReason: driver.rejectionReason || "",
-    isVerified: driver.isVerified,
-    driverCode: driver.driverCode,
-    vehicle: { model: driver.vehicleModel, number: driver.vehicleNumber, type: driver.vehicleType },
-    documents: driver.documents,
-    submittedAt: driver.updatedAt,
-  }});
+  res.json({ success: true, data: await DR.ownStatus(req) });
 });
 
 exports.rejectRide = asyncHandler(async (req, res) => {

@@ -4,7 +4,7 @@ const Ride = require("../models/Ride");
 const { state, makeId } = require("../utils/fallbackStore");
 
 const dbReady = () => mongoose.connection.readyState === 1;
-const { COMMISSION_RATE } = require("../utils/money");
+const { commissionOf } = require("../utils/money");
 const MIN_WITHDRAWAL = 1000;
 
 const buildSummary = (rides) => {
@@ -24,11 +24,11 @@ const buildSummary = (rides) => {
   const digital = completed.filter((r) => String(r.paymentMethod || "") !== "cash");
 
   const totalEarnings = sum(completed);
-  const commission = Math.round(totalEarnings * COMMISSION_RATE);
+  const commission = completed.reduce((s, r) => s + commissionOf(r), 0);
   const lastTrip = completed.slice().sort((a, b) => new Date(b.rideEndTime || b.createdAt) - new Date(a.rideEndTime || a.createdAt))[0];
 
   const recent = completed.slice(0, 50).map((r) => {
-    const rideCommission = Math.round(Number(r.fare || 0) * COMMISSION_RATE);
+    const rideCommission = commissionOf(r);
     return {
       id: r._id,
       bookingReference: String(r._id || r.id).slice(-8).toUpperCase(),

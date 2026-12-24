@@ -1,3 +1,5 @@
+import { Platform } from "react-native";
+import * as Location from "expo-location";
 import { API_BASE } from "./api";
 import { getToken } from "./storage";
 
@@ -89,6 +91,103 @@ const localSuggestions = (query) => {
     }));
 };
 
+// Sectors and well-known places in each district (data/rwandaLocations). Their position is
+// only the district centre (approx), so choosing one asks the phone for the exact spot.
+const localPlaceSuggestions = (query) => {
+  const q = String(query || "").trim().toLowerCase();
+  if (q.length < 2) return [];
+  let villages = {};
+  try { villages = require("../data/rwandaLocations").DISTRICT_VILLAGES || {}; } catch { villages = {}; }
+  const out = [];
+  Object.entries(villages).forEach(([district, names]) => {
+    const d = RW_DISTRICTS.find((x) => x.name === district);
+    (names || []).forEach((name) => {
+      if (!name.toLowerCase().includes(q) || name.toLowerCase() === district.toLowerCase()) return;
+      out.push({
+        id: `rwp-${district}-${name}`.toLowerCase().replace(/\s+/g, "-"),
+        description: `${name}, ${district}, ${d?.province || ""}, Rwanda`.replace(", ,", ","),
+        main: name,
+        secondary: `${district}, ${d?.province || "Rwanda"}`,
+        latitude: d?.latitude,
+        longitude: d?.longitude,
+        district,
+        province: d?.province || "",
+        village: name,
+        local: true,
+        approx: true,
+      });
+    });
+  });
+  // Names that start with the query first.
+  return out.sort((a, b) => Number(!a.main.toLowerCase().startsWith(q)) - Number(!b.main.toLowerCase().startsWith(q))).slice(0, 8);
+};
+
+// ---------- the phone's own geocoder (no API key needed; not on web) ----------
+const inRwanda = (c) => c && c.latitude > -2.9 && c.latitude < -1.0 && c.longitude > 28.8 && c.longitude < 31.0;
+const canUseDevice = () => Platform.OS !== "web" && typeof Location.geocodeAsync === "function";
+const withTimeout = (p, ms) => Promise.race([p, new Promise((resolve) => setTimeout(() => resolve(null), ms))]);
+
+const describeDevice = (a, latitude, longitude) => {
+  if (!a) return null;
+  const street = [a.streetNumber, a.street].filter(Boolean).join(" ");
+  const parts = [a.name && a.name !== a.streetNumber && a.name !== street ? a.name : "", street, a.district, a.city || a.subregion, a.region].filter(Boolean);
+  const uniq = parts.filter((p, i) => parts.findIndex((x) => String(x).toLowerCase() === String(p).toLowerCase()) === i);
+  const address = a.formattedAddress || [...uniq, a.country || "Rwanda"].join(", ");
+  const near = nearestDistrict(latitude, longitude);
+  const district = RW_DISTRICTS.find((d) => [a.subregion, a.city, a.district].some((v) => String(v || "").toLowerCase().includes(d.name.toLowerCase())))?.name || near?.name || "";
+  return {
+    address,
+    latitude,
+    longitude,
+    main: uniq[0] || address,
+    secondary: uniq.slice(1).join(", "),
+    district,
+    province: a.region || near?.province || "",
+    village: a.district || a.name || "",
+  };
+};
+
+export const deviceReverse = async (latitude, longitude) => {
+  if (!canUseDevice()) return null;
+  try {
+    const list = await withTimeout(Location.reverseGeocodeAsync({ latitude, longitude }), 6000);
+    return describeDevice(list?.[0], latitude, longitude);
+  } catch { return null; }
+};
+
+// "Nyamata" -> places in Rwanda the phone knows, with their address.
+export const deviceSearch = async (query, max = 4) => {
+  const q = String(query || "").trim();
+  if (q.length < 2 || !canUseDevice()) return [];
+  try {
+    const hits = await withTimeout(Location.geocodeAsync(/rwanda/i.test(q) ? q : `${q}, Rwanda`), 7000);
+    const coords = (hits || []).filter(inRwanda).slice(0, max);
+    const named = await Promise.all(coords.map(async (c, i) => {
+      const d = await deviceReverse(c.latitude, c.longitude);
+      const main = d?.main && d.main.toLowerCase().includes(q.toLowerCase()) ? d.main : q.replace(/,?\s*rwanda$/i, "");
+      return {
+        id: `dev-${c.latitude.toFixed(5)},${c.longitude.toFixed(5)}-${i}`,
+        description: d?.address || `${main}, Rwanda`,
+        main,
+        secondary: d?.secondary || d?.address || "Rwanda",
+        latitude: c.latitude,
+        longitude: c.longitude,
+        district: d?.district || "",
+        province: d?.province || "",
+        village: d?.village || "",
+      };
+    }));
+    return named;
+  } catch { return []; }
+};
+
+// A place from the built-in list has only its district's centre: ask the phone for the spot.
+export const refinePlace = async (item) => {
+  if (!item?.approx) return item;
+  const exact = (await deviceSearch(`${item.main}, ${item.district}, Rwanda`, 1))[0];
+  return exact ? { ...item, ...exact, main: item.main, approx: false } : item;
+};
+
 const mergeSuggestions = (primary, fallback) => {
   const seen = new Set();
   const out = [];
@@ -105,10 +204,11 @@ export const searchPlaces = async (query, options = {}) => {
   const q = String(query || "").trim();
   if (q.length < 2) return localSuggestions(q);
   const near = options.near;
+  const local = () => [...localPlaceSuggestions(q), ...localSuggestions(q)];
 
   const proxied = await fetchJson(`${API_BASE}/maps/places?input=${encodeURIComponent(q)}${near?.latitude ? `&lat=${near.latitude}&lng=${near.longitude}` : ""}`);
   const proxiedItems = Array.isArray(proxied?.data) ? proxied.data : [];
-  if (proxiedItems.length) return mergeSuggestions(proxiedItems, localSuggestions(q));
+  if (proxiedItems.length) return mergeSuggestions(proxiedItems, local());
 
   if (GOOGLE_KEY) {
     const bias = near?.latitude && near?.longitude ? `&location=${near.latitude},${near.longitude}&radius=50000` : "";
@@ -121,10 +221,13 @@ export const searchPlaces = async (query, options = {}) => {
         main: p.structured_formatting?.main_text || p.description,
         secondary: p.structured_formatting?.secondary_text || "",
       }));
-      return mergeSuggestions(items, localSuggestions(q));
+      return mergeSuggestions(items, local());
     }
   }
-  return localSuggestions(q);
+  // No Google key: the phone's geocoder finds towns, sectors, streets and landmarks; the
+  // built-in list of Rwandan places fills in (and answers when the phone finds nothing).
+  const fromPhone = await deviceSearch(q);
+  return mergeSuggestions(fromPhone, local());
 };
 
 const localVillageSuggestions = (district, province, query = "") => {
@@ -215,6 +318,10 @@ const nearestDistrict = (latitude, longitude) => {
 export const reverseGeocode = async (latitude, longitude) => {
   if (typeof latitude !== "number" || typeof longitude !== "number") return null;
   const proxied = await fetchJson(`${API_BASE}/maps/reverse?lat=${encodeURIComponent(latitude)}&lng=${encodeURIComponent(longitude)}`);
+  // The server answers "Near <district>" when it has no Google key: the phone can do better.
+  if (proxied?.data?.address && !/^Near /.test(proxied.data.address)) return proxied.data;
+  const fromPhone = await deviceReverse(latitude, longitude);
+  if (fromPhone?.address) return fromPhone;
   if (proxied?.data?.address) return proxied.data;
   if (!GOOGLE_KEY) {
     const d = nearestDistrict(latitude, longitude);
@@ -245,6 +352,23 @@ export const reverseGeocode = async (latitude, longitude) => {
   };
 };
 
+// Google's encoded polyline -> [{ latitude, longitude }], for drawing the road on a map.
+export const decodePolyline = (encoded) => {
+  const points = [];
+  let index = 0; let lat = 0; let lng = 0;
+  const str = String(encoded || "");
+  while (index < str.length) {
+    let shift = 0; let result = 0; let b;
+    do { b = str.charCodeAt(index++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20 && index < str.length);
+    lat += result & 1 ? ~(result >> 1) : result >> 1;
+    shift = 0; result = 0;
+    do { b = str.charCodeAt(index++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20 && index < str.length);
+    lng += result & 1 ? ~(result >> 1) : result >> 1;
+    points.push({ latitude: lat / 1e5, longitude: lng / 1e5 });
+  }
+  return points;
+};
+
 export const getDrivingRoute = async (origin, destination) => {
   if (!origin?.latitude || !destination?.latitude) return null;
 
@@ -261,6 +385,7 @@ export const getDrivingRoute = async (origin, destination) => {
       return {
         distanceKm: Math.max(0.1, Math.round((leg.distance.value / 1000) * 10) / 10),
         durationMin: Math.max(1, Math.round(leg.duration.value / 60)),
+        polyline: json.routes?.[0]?.overview_polyline?.points || "",
         source: "google",
       };
     }

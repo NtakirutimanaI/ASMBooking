@@ -1,23 +1,38 @@
-import React from "react";
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Image } from "../ui/native";
+// Passenger sidebar: photo, name and email on a dark band; the pages with icons; then
+// Settings (language, dark mode), About and Logout as plain text links.
+import React, { useState } from "react";
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Image, Modal, Pressable } from "../ui/native";
 import MaterialCommunityIcons from "../ui/icons";
 import { SafeAreaView } from "../ui/safeArea";
-import { Colors, spacing, radius } from "../theme/colors";
+import { Colors } from "../theme/colors";
 import { useAuth } from "../context/AuthContext";
+import { useChat } from "../context/ChatContext";
+import { UnreadBadge } from "../components/chat/UnreadBadge";
+import { MapLines } from "../components/BrandBackdrop";
+import { HeaderLogo } from "../components/BrandLogo";
 
+const APP_VERSION = require("../../app.json").expo?.version || "1.0.0";
+const LOGOUT = "#B91C1C";
+const ICON = "#5F6B71";
+
+// screen: a tab inside the passenger panel; root: a full page on the main stack.
 const items = [
-  { key: "Home", label: "Home", screen: "ClientHome", icon: "home-outline" },
-  { key: "Bookings", label: "Bookings", screen: "MyRides", icon: "calendar-outline" },
-  { key: "Wallet", label: "Wallet", screen: "Wallet", icon: "wallet-outline" },
-  { key: "Notifications", label: "Notifications", screen: "Notifications", icon: "bell-outline" },
-  { key: "Promotions", label: "Promotions", screen: "Promotions", icon: "gift-outline" },
-  { key: "Profile", label: "Profile", screen: "ClientProfile", icon: "account-outline" },
-  { key: "Bills", label: "Bills & receipts", screen: "MyBills", icon: "receipt-text-outline", root: true },
-  { key: "Policies", label: "Privacy & terms", screen: "Policies", icon: "file-document-outline", root: true },
+  { key: "Home", label: "Home", screen: "ClientHome", icon: "map-marker-radius" },
+  { key: "Shuttle", label: "Airport Shuttle", screen: "AirportShuttle", icon: "airplane", root: true },
+  { key: "Bookings", label: "My bookings", screen: "MyRides", icon: "calendar-check" },
+  { key: "Payments", label: "Payments", screen: "Wallet", icon: "credit-card-outline" },
+  { key: "History", label: "Trip history", screen: "TripHistory", icon: "history", root: true },
+  { key: "Bills", label: "Bills & receipts", screen: "MyBills", icon: "receipt", root: true },
+  { key: "Promotions", label: "Promotions", screen: "Promotions", icon: "star-circle" },
+  { key: "Messages", label: "Messages", screen: "Messages", icon: "message-text", root: true },
+  { key: "Account", label: "My account", screen: "ClientEditProfile", icon: "account-circle", root: true },
+  { key: "Safety", label: "Safety & support", screen: "ClientSafety", icon: "phone", root: true },
 ];
 
 export function ClientDrawerContent({ navigation, state }) {
   const { user, logout } = useAuth();
+  const { unread } = useChat();
+  const [sheet, setSheet] = useState(""); // "about" | ""
   // The passenger pages are tabs inside the sidebar's single "ClientHome" screen,
   // so links go to that tab and the highlight follows the visible tab.
   const panel = state.routes[state.index];
@@ -31,74 +46,120 @@ export function ClientDrawerContent({ navigation, state }) {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
-      <View style={styles.header}>
-        <View style={styles.logoWrap}>
-          <Image source={require("../../assets/direct_ride.png")} style={styles.logoImg} resizeMode="contain" />
+    <View style={styles.container}>
+      <SafeAreaView edges={["top"]} style={styles.header}>
+        <MapLines opacity={0.08} />
+        {/* App logo at the very top of the menu */}
+        <View style={styles.brandRow}>
+          <HeaderLogo size={30} />
+          <Text style={styles.brandText} keepColor>DIRECT RIDE</Text>
         </View>
-        <View style={styles.brandTexts}>
-          <Text style={styles.brand}>DIRECT RIDE</Text>
-          <Text style={styles.tagline}>Passenger panel</Text>
-        </View>
-      </View>
+        <TouchableOpacity onPress={() => open("ClientEditProfile", true)} activeOpacity={0.85} style={styles.who} accessibilityRole="button" accessibilityLabel="My account">
+          <View style={styles.avatar}>
+            {user?.profileImage
+              ? <Image source={{ uri: user.profileImage }} style={styles.avatarImg} />
+              : <MaterialCommunityIcons name="account" size={70} color="#C9CED1" />}
+          </View>
+          <Text style={styles.name} numberOfLines={1} keepColor>{user?.name || "Passenger"}</Text>
+          {user?.email ? <Text style={styles.email} numberOfLines={1} keepColor>{user.email}</Text> : null}
+        </TouchableOpacity>
+      </SafeAreaView>
 
       <ScrollView style={styles.list} contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
         {items.map((item) => {
-          const activeItem = item.screen === active;
+          const on = item.screen === active;
           return (
-            <TouchableOpacity
-              key={item.key}
-              style={[styles.item, activeItem && styles.activeItem]}
-              onPress={() => open(item.screen, item.root)}
-              accessibilityRole="button"
-            >
-              <MaterialCommunityIcons name={item.icon} size={21} color={activeItem ? Colors.primary : Colors.textSecondary} />
-              <Text style={[styles.itemText, activeItem && styles.activeItemText]}>{item.label}</Text>
+            <TouchableOpacity key={item.key} style={[styles.item, on && styles.itemOn]} onPress={() => open(item.screen, item.root)} accessibilityRole="button" accessibilityState={{ selected: on }}>
+              <MaterialCommunityIcons name={item.icon} size={24} color={on ? Colors.primary : ICON} />
+              <Text style={[styles.itemText, on && styles.itemTextOn]}>{item.label}</Text>
+              {item.key === "Messages" ? <UnreadBadge count={unread} /> : null}
             </TouchableOpacity>
           );
         })}
+
+        <View style={styles.divider} />
+
+        <TouchableOpacity style={styles.link} onPress={() => open("ClientSettings", true)} accessibilityRole="button">
+          <Text style={styles.linkText}>Settings</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.link} onPress={() => setSheet("about")} accessibilityRole="button">
+          <Text style={styles.linkText}>About</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.item} onPress={() => logout()} accessibilityRole="button" testID="drawer-logout">
+          <MaterialCommunityIcons name="logout" size={24} color={LOGOUT} />
+          <Text style={[styles.itemText, styles.logout]} keepColor>Logout</Text>
+        </TouchableOpacity>
       </ScrollView>
 
-      <View style={styles.footer}>
-        <View style={styles.userRow}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{user?.name?.charAt(0)?.toUpperCase() || "P"}</Text>
+      <AboutSheet visible={sheet === "about"} onClose={() => setSheet("")} onPolicies={() => { setSheet(""); open("Policies", true); }} />
+    </View>
+  );
+}
+
+function Sheet({ visible, onClose, title, children }) {
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close">
+        <Pressable style={styles.card} onPress={() => {}}>
+          <View style={styles.cardHead}>
+            <Text style={styles.cardTitle}>{title}</Text>
+            <TouchableOpacity onPress={onClose} accessibilityLabel="Close"><MaterialCommunityIcons name="close" size={22} color={ICON} /></TouchableOpacity>
           </View>
-          <View style={styles.userTexts}>
-            <Text style={styles.userName} numberOfLines={1}>{user?.name || "Passenger"}</Text>
-            <Text style={styles.userEmail} numberOfLines={1}>{user?.email || ""}</Text>
-          </View>
-        </View>
-        <TouchableOpacity style={styles.logoutButton} onPress={() => { logout(); }}>
-          <MaterialCommunityIcons name="logout" size={18} color={Colors.white} />
-          <Text style={styles.logoutText}>Logout</Text>
-        </TouchableOpacity>
+          {children}
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+function AboutSheet({ visible, onClose, onPolicies }) {
+  return (
+    <Sheet visible={visible} onClose={onClose} title="About">
+      <View style={styles.about}>
+        <Image source={require("../../assets/direct_ride.png")} style={styles.aboutLogo} resizeMode="contain" />
+        <Text style={styles.aboutName}>DIRECT RIDE</Text>
+        <Text style={styles.aboutText}>Fast, reliable rides</Text>
+        <Text style={styles.aboutText}>Version {APP_VERSION}</Text>
       </View>
-    </SafeAreaView>
+      <TouchableOpacity style={[styles.option, styles.optionTop]} onPress={onPolicies} accessibilityRole="button">
+        <Text style={styles.optionText}>Privacy & terms</Text>
+        <MaterialCommunityIcons name="chevron-right" size={22} color={ICON} />
+      </TouchableOpacity>
+    </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
+  brandRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 2 },
+  brandText: { color: "#FFFFFF", fontSize: 15, fontWeight: "900", letterSpacing: 1.2 },
   container: { flex: 1, backgroundColor: Colors.white },
-  header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: spacing.md, paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: Colors.border },
-  logoWrap: { width: 42, height: 42, borderRadius: 14 },
-  logoImg: { width: 42, height: 42, borderRadius: 14, resizeMode: "contain" },
-  brandTexts: { flex: 1 },
-  brand: { fontSize: 17, fontWeight: "800", color: Colors.textPrimary },
-  tagline: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
+  header: { backgroundColor: Colors.primaryDark, overflow: "hidden" },
+  who: { alignItems: "center", paddingTop: 18, paddingBottom: 26, paddingHorizontal: 16 },
+  avatar: { width: 96, height: 96, borderRadius: 48, backgroundColor: "#ECEFF1", alignItems: "center", justifyContent: "center", overflow: "hidden", marginBottom: 14 },
+  avatarImg: { width: 96, height: 96 },
+  name: { color: Colors.accent, fontSize: 19, fontWeight: "800", textAlign: "center" },
+  email: { color: "rgba(255,255,255,0.75)", fontSize: 13, marginTop: 4, textAlign: "center" },
   list: { flex: 1 },
-  listContent: { padding: spacing.sm },
-  item: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 13, borderRadius: radius.md, marginVertical: 2 },
-  activeItem: { backgroundColor: Colors.lightGrey },
-  itemText: { fontSize: 14, color: Colors.textSecondary, fontWeight: "600", flex: 1 },
-  activeItemText: { color: Colors.primary, fontWeight: "800" },
-  footer: { padding: spacing.md, borderTopWidth: 1, borderTopColor: Colors.border, gap: 10 },
-  userRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  avatar: { width: 38, height: 38, borderRadius: 19, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
-  avatarText: { color: Colors.white, fontWeight: "800" },
-  userTexts: { flex: 1 },
-  userName: { fontSize: 13, fontWeight: "700", color: Colors.textPrimary },
-  userEmail: { fontSize: 11, color: Colors.textSecondary, marginTop: 1 },
-  logoutButton: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: Colors.danger, borderRadius: radius.md, paddingVertical: 11 },
-  logoutText: { color: Colors.white, fontWeight: "800", fontSize: 13 },
+  listContent: { paddingVertical: 10, paddingBottom: 24 },
+  item: { flexDirection: "row", alignItems: "center", paddingHorizontal: 20, paddingVertical: 15 },
+  itemOn: { backgroundColor: Colors.lightGrey },
+  itemText: { flex: 1, marginLeft: 32, fontSize: 15, fontWeight: "600", color: ICON },
+  itemTextOn: { color: Colors.primary, fontWeight: "800" },
+  logout: { color: LOGOUT },
+  divider: { height: 1, backgroundColor: Colors.border, marginVertical: 10 },
+  link: { paddingHorizontal: 20, paddingVertical: 15 },
+  linkText: { fontSize: 15, fontWeight: "600", color: ICON },
+  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 24 },
+  card: { backgroundColor: Colors.white, borderRadius: 12, padding: 20 },
+  cardHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
+  cardTitle: { fontSize: 19, fontWeight: "800", color: Colors.textPrimary },
+  group: { fontSize: 12, fontWeight: "800", color: Colors.textSecondary, marginTop: 6, marginBottom: 2, textTransform: "uppercase" },
+  option: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  optionTop: { marginTop: 8, borderBottomWidth: 0 },
+  optionText: { fontSize: 15, color: Colors.textPrimary },
+  optionTextOn: { color: Colors.primary, fontWeight: "800" },
+  about: { alignItems: "center", paddingVertical: 10 },
+  aboutLogo: { width: 72, height: 72, marginBottom: 8 },
+  aboutName: { fontSize: 18, fontWeight: "800", color: Colors.textPrimary },
+  aboutText: { fontSize: 13, color: Colors.textSecondary, marginTop: 3 },
 });

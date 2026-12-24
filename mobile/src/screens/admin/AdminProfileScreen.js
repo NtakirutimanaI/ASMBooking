@@ -1,13 +1,17 @@
-﻿import React, { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { View, Text, TouchableOpacity, StyleSheet, TextInput, Alert, ActivityIndicator, Image, Platform, ScrollView } from "../../ui/native";
-import { StatusBar } from "../../ui/statusBar";
 import * as ImagePicker from "expo-image-picker";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { useAuth } from "../../context/AuthContext";
 import { updateProfile } from "../../services/api";
+import { ChangePassword } from "../../components/account/ChangePassword";
+import { useLanguage } from "../../components/LanguageContext";
 
-export function AdminProfileScreen({ navigation }) {
-  const { user, logout, setUser } = useAuth();
+// Admin > My account (tap the account in the menu): photo, name, phone and password.
+export function AdminProfileScreen() {
+  const { user, setUser } = useAuth();
+  const { t } = useLanguage();
+  const [pwOpen, setPwOpen] = useState(false);
   const [name, setName] = useState(user?.name || "");
   const [phone, setPhone] = useState(user?.phone || "");
   const [photo, setPhoto] = useState(null);
@@ -48,67 +52,61 @@ export function AdminProfileScreen({ navigation }) {
   };
 
   return (
-    <View style={styles.container}>
-      <StatusBar style="auto" backgroundColor={Colors.white} />
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.back} onPress={() => navigation.goBack()}><Text style={styles.backText}>{"<"}</Text></TouchableOpacity>
-        <Text style={styles.title}>Admin Profile</Text>
+    <ScrollView style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <View style={styles.band}>
+        <TouchableOpacity onPress={pickPhoto} style={styles.avatarWrap} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel={t("Change profile picture")}>
+          {avatarUri ? <Image source={{ uri: avatarUri }} style={styles.avatarImg} /> : <View style={styles.avatar}><Text style={styles.avatarText} keepColor>{initials}</Text></View>}
+          <View style={styles.cameraBadge}><Text style={styles.cameraBadgeText} keepColor>{t("Edit")}</Text></View>
+        </TouchableOpacity>
+        <Text style={styles.bandName} numberOfLines={1} keepColor>{user?.name || t("Admin")}</Text>
+        <Text style={styles.bandEmail} numberOfLines={1} keepColor>{user?.email || ""}</Text>
+        <Text style={styles.bandRole} keepColor>{t("ADMINISTRATOR")}</Text>
       </View>
-      <ScrollView contentContainerStyle={{ padding: spacing.md, paddingBottom: 30 }}>
-        <View style={styles.card}>
-          <View style={styles.avatarRow}>
-            <TouchableOpacity onPress={pickPhoto} style={styles.avatarWrap} activeOpacity={0.8}>
-              {avatarUri ? <Image source={{ uri: avatarUri }} style={styles.avatarImg} /> : <View style={styles.avatar}><Text style={styles.avatarText}>{initials}</Text></View>}
-              <View style={styles.cameraBadge}><Text style={styles.cameraBadgeText}>Edit</Text></View>
-            </TouchableOpacity>
-            <View style={styles.avatarInfo}>
-              <Text style={styles.avatarName}>{user?.name || "Admin"}</Text>
-              <Text style={styles.avatarEmail}>{user?.email || ""}</Text>
-              <TouchableOpacity onPress={pickPhoto}><Text style={styles.changePhoto}>Change profile picture</Text></TouchableOpacity>
-            </View>
-          </View>
-          <View style={styles.divider} />
-          <Text style={styles.label}>Full name</Text>
-          <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Your name" />
-          <Text style={styles.label}>Phone</Text>
-          <TextInput style={styles.input} value={phone} onChangeText={setPhone} placeholder="Phone number" keyboardType="phone-pad" />
-          <Text style={styles.label}>Email</Text>
-          <TextInput style={[styles.input, styles.readOnly]} value={user?.email || ""} editable={false} />
-          <TouchableOpacity style={[styles.saveBtn, saving && { opacity: 0.7 }]} onPress={save} disabled={saving}>
-            {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>Save Profile</Text>}
-          </TouchableOpacity>
-          <View style={styles.divider} />
-          <TouchableOpacity style={styles.logoutItem} onPress={logout}><Text style={styles.logoutText}>Log Out</Text></TouchableOpacity>
-        </View>
-      </ScrollView>
-    </View>
+
+      <Text style={styles.group}>{t("Profile")}</Text>
+      <View style={styles.card}>
+        <Text style={styles.label}>{t("Full name")}</Text>
+        <TextInput style={styles.input} value={name} onChangeText={setName} placeholder={t("Your name")} />
+        <Text style={styles.label}>{t("Phone")}</Text>
+        <TextInput style={styles.input} value={phone} onChangeText={setPhone} placeholder={t("Phone number")} keyboardType="phone-pad" />
+        <Text style={styles.label}>{t("Email")}</Text>
+        <TextInput style={[styles.input, styles.readOnly]} value={user?.email || ""} editable={false} />
+        <TouchableOpacity style={[styles.saveBtn, saving && { opacity: 0.7 }]} onPress={save} disabled={saving} testID="admin-profile-save">
+          {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText} keepColor>{t("SAVE")}</Text>}
+        </TouchableOpacity>
+      </View>
+
+      <Text style={styles.group}>{t("Security")}</Text>
+      <TouchableOpacity style={styles.row} onPress={() => setPwOpen(!pwOpen)} accessibilityRole="button" testID="admin-profile-password">
+        <Text style={styles.rowText}>{user?.hasPassword === false ? t("Set a password") : t("Edit password")}</Text>
+        <Text style={styles.chev}>{pwOpen ? "−" : "+"}</Text>
+      </TouchableOpacity>
+      {pwOpen ? <View style={styles.card}><ChangePassword user={user} setUser={setUser} done={() => setPwOpen(false)} /></View> : null}
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.background },
-  header: { flexDirection: "row", alignItems: "center", padding: spacing.lg, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
-  back: { padding: 8 },
-  backText: { fontSize: 24, color: Colors.textPrimary },
-  title: { fontSize: 20, fontWeight: "700", color: Colors.textPrimary, flex: 1 },
-  card: { backgroundColor: Colors.white, borderRadius: radius.lg, padding: spacing.lg },
-  avatarRow: { flexDirection: "row", alignItems: "center" },
+  container: { flex: 1, backgroundColor: "#F5F6F7" },
+  content: { paddingBottom: 30, width: "100%", maxWidth: 700, alignSelf: "center" },
+  band: { backgroundColor: Colors.primaryDark, alignItems: "center", paddingVertical: 20, paddingHorizontal: 16 },
   avatarWrap: { position: "relative" },
-  avatar: { width: 72, height: 72, borderRadius: 36, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
-  avatarImg: { width: 72, height: 72, borderRadius: 36, backgroundColor: "#e5e7eb" },
-  avatarText: { color: Colors.white, fontSize: 24, fontWeight: "700" },
-  cameraBadge: { position: "absolute", bottom: -2, right: -2, backgroundColor: Colors.accent, borderRadius: 10, paddingHorizontal: 6, paddingVertical: 2, borderWidth: 2, borderColor: "#fff" },
-  cameraBadgeText: { fontSize: 9, fontWeight: "800", color: "#111827" },
-  avatarInfo: { marginLeft: spacing.md, flex: 1 },
-  avatarName: { fontSize: 18, fontWeight: "700", color: Colors.textPrimary },
-  avatarEmail: { fontSize: 13, color: Colors.textSecondary, marginTop: 2 },
-  changePhoto: { marginTop: 8, color: Colors.primary, fontWeight: "700", fontSize: 13 },
-  divider: { height: 1, backgroundColor: Colors.divider, marginVertical: spacing.lg },
-  label: { fontSize: 13, color: Colors.textSecondary, marginBottom: 6, fontWeight: "600" },
-  input: { borderWidth: 1, borderColor: Colors.border, borderRadius: radius.md, padding: 12, marginBottom: 12, color: Colors.textPrimary, backgroundColor: "#fff" },
-  readOnly: { backgroundColor: "#f8fafc", color: Colors.textSecondary },
-  saveBtn: { backgroundColor: Colors.primary, padding: 14, borderRadius: radius.md, alignItems: "center", marginTop: 4 },
-  saveText: { color: "#fff", fontWeight: "700", fontSize: 15 },
-  logoutItem: { paddingVertical: 10 },
-  logoutText: { fontSize: 15, color: Colors.danger, fontWeight: "600" },
+  avatar: { width: 84, height: 84, borderRadius: 42, backgroundColor: Colors.accent, alignItems: "center", justifyContent: "center" },
+  avatarImg: { width: 84, height: 84, borderRadius: 42, backgroundColor: "#ECEFF1" },
+  avatarText: { color: Colors.primaryDark, fontSize: 28, fontWeight: "900" },
+  cameraBadge: { position: "absolute", bottom: -2, right: -6, backgroundColor: Colors.white, borderRadius: 10, paddingHorizontal: 7, paddingVertical: 2 },
+  cameraBadgeText: { fontSize: 10, fontWeight: "800", color: Colors.primary },
+  bandName: { marginTop: 10, color: Colors.accent, fontSize: 18, fontWeight: "800" },
+  bandEmail: { color: "rgba(255,255,255,0.75)", fontSize: 13, marginTop: 2 },
+  bandRole: { color: Colors.accent, fontSize: 10, fontWeight: "800", letterSpacing: 1.4, marginTop: 6 },
+  group: { backgroundColor: "#E4E4E4", paddingHorizontal: 20, paddingVertical: 9, fontSize: 13, fontWeight: "800", color: "#4B575D", textTransform: "uppercase", letterSpacing: 0.4 },
+  card: { backgroundColor: Colors.white, padding: spacing.md },
+  label: { fontSize: 12.5, color: "#7A868C", marginBottom: 5, fontWeight: "700" },
+  input: { borderWidth: 1, borderColor: "#ECEEEF", borderRadius: radius.md, padding: 11, marginBottom: 12, color: Colors.textPrimary, backgroundColor: "#F6F8F9" },
+  readOnly: { color: "#7A868C" },
+  saveBtn: { backgroundColor: Colors.primary, height: 46, borderRadius: 4, alignItems: "center", justifyContent: "center", marginTop: 2 },
+  saveText: { color: "#fff", fontWeight: "800", fontSize: 15, letterSpacing: 0.4 },
+  row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 52, paddingHorizontal: 20, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: "#ECEEEF" },
+  rowText: { fontSize: 15.5, color: Colors.textPrimary },
+  chev: { fontSize: 20, color: "#7A868C" },
 });

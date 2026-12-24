@@ -1,27 +1,26 @@
 import React, { useCallback, useState, useMemo } from "react";
-import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator,
-  FlatList, RefreshControl, TextInput, Alert, SafeAreaView, StatusBar,
-} from "../../ui/native";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, TextInput, Alert } from "../../ui/native";
 import { useFocusEffect } from "@react-navigation/native";
 import MaterialCommunityIcons from "../../ui/icons";
+import { PageHeader, SummaryBand } from "../../components/ui/Kit";
+import { useLanguage } from "../../components/LanguageContext";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { getMyEarnings, requestWithdrawal, getWithdrawals } from "../../services/api";
 import { methodLabel } from "../../constants/payments";
+import { Pager, usePaged } from "../../components/Pager";
 
-const NAVY = "#101C32";
-const GREEN = "#16A34A";
-const LIGHT_GREEN = "#ECFDF5";
-const BACKGROUND = "#F8FAFC";
-const MUTED = "#64748B";
-const BORDER = "#E2E8F0";
+const NAVY = "#003D50";
+const GREEN = "#00566C";
+const LIGHT_GREEN = "#E0F0F4";
+const BACKGROUND = "#F5F6F7";
+const MUTED = "#7A868C";
+const BORDER = "#ECEEEF";
 const WHITE = "#FFFFFF";
 const RED = "#DC2626";
-const ORANGE = "#D97706";
+const ORANGE = "#E09800";
 const LIGHT_ORANGE = "#FEF3C7";
-const DARK_ORANGE = "#92400E";
-const BLUE = "#2563EB";
-const LIGHT_BLUE = "#DBEAFE";
+const BLUE = "#00708A";
+const LIGHT_BLUE = "#E0F0F4";
 const GRAY = "#94A3B8";
 const LIGHT_GRAY = "#F1F5F9";
 
@@ -54,7 +53,55 @@ const STATUS_CONFIG = {
   in_progress: { label: "In Progress", color: BLUE, bg: LIGHT_BLUE },
 };
 
+// Payment status of a trip, grouped for the Transaction History filter.
+// "processing" (a mobile-money payment still being confirmed) counts as pending.
+const paymentGroup = (status) => {
+  const s = String(status || "pending").toLowerCase();
+  if (s === "paid") return "paid";
+  if (s === "failed") return "failed";
+  return "pending";
+};
+
+const PAYMENT_STATUS = {
+  paid: { label: "Paid", color: GREEN, bg: LIGHT_GREEN, icon: "check-circle-outline" },
+  pending: { label: "Pending", color: ORANGE, bg: LIGHT_ORANGE, icon: "clock-outline" },
+  processing: { label: "Processing", color: BLUE, bg: LIGHT_BLUE, icon: "progress-clock" },
+  failed: { label: "Failed", color: RED, bg: "#FEE2E2", icon: "alert-circle-outline" },
+};
+
+const TX_FILTERS = [
+  { key: "all", label: "All" },
+  { key: "paid", label: "Paid" },
+  { key: "pending", label: "Pending" },
+  { key: "failed", label: "Failed" },
+];
+
+// Amounts come from the server (commission is set there); the local fallback only covers older responses.
+const tripAmounts = (t) => {
+  const fare = Number(t.fare || 0);
+  const commission = t.commission != null ? Number(t.commission) : Math.round(fare * 0.2);
+  const net = t.netEarnings != null ? Number(t.netEarnings) : fare - commission;
+  return { fare, commission, net };
+};
+
+const methodIcon = (m) => (String(m || "cash") === "cash" ? "cash" : String(m) === "wallet" ? "wallet-outline" : "cellphone");
+
+
+// One page of rows (at most 20) drawn inside the screen's ScrollView. A FlatList here would be a
+// virtualized list nested in a ScrollView, which React Native warns about and can break scrolling.
+function StaticList({ data = [], renderItem, keyExtractor, ListFooterComponent, contentContainerStyle }) {
+  return (
+    <View style={contentContainerStyle}>
+      {data.map((item, index) => (
+        <React.Fragment key={keyExtractor ? keyExtractor(item, index) : index}>{renderItem({ item, index })}</React.Fragment>
+      ))}
+      {ListFooterComponent || null}
+    </View>
+  );
+}
+
 export function DriverEarningsScreen({ navigation }) {
+  const { t } = useLanguage();
   const [data, setData] = useState(null);
   const [withdrawals, setWithdrawals] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -116,17 +163,28 @@ export function DriverEarningsScreen({ navigation }) {
     }
   }, [data, period]);
 
-  const filteredTransactions = useMemo(() => {
-    if (!data || !data.recent) return [];
-    return data.recent.filter((t) => {
-      const matchesSearch = search === "" ||
-        String(t.bookingReference || "").toLowerCase().includes(search.toLowerCase()) ||
-        String(t.pickup?.address || "").toLowerCase().includes(search.toLowerCase()) ||
-        String(t.dropoff?.address || "").toLowerCase().includes(search.toLowerCase());
-      const matchesStatus = statusFilter === "all" || String(t.paymentStatus || "").toLowerCase() === statusFilter;
-      return matchesSearch && matchesStatus;
-    });
-  }, [data, search, statusFilter]);
+  // Trips that match the search box (before the payment-status filter), so each chip can show its count.
+  const searchedTransactions = useMemo(() => {
+    const list = Array.isArray(data?.recent) ? data.recent : [];
+    const q = search.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((t) =>
+      [t.bookingReference, t.pickup?.address, t.dropoff?.address, methodLabel(t.paymentMethod || "cash")]
+        .some((v) => String(v || "").toLowerCase().includes(q)));
+  }, [data, search]);
+
+  const txCounts = useMemo(() => {
+    const c = { all: searchedTransactions.length, paid: 0, pending: 0, failed: 0 };
+    searchedTransactions.forEach((t) => { c[paymentGroup(t.paymentStatus)] += 1; });
+    return c;
+  }, [searchedTransactions]);
+
+  const filteredTransactions = useMemo(
+    () => (statusFilter === "all" ? searchedTransactions : searchedTransactions.filter((t) => paymentGroup(t.paymentStatus) === statusFilter)),
+    [searchedTransactions, statusFilter],
+  );
+
+  const filteredNet = useMemo(() => filteredTransactions.reduce((s, t) => s + tripAmounts(t).net, 0), [filteredTransactions]);
 
   const periodLabel = useMemo(() => {
     switch (period) {
@@ -139,16 +197,19 @@ export function DriverEarningsScreen({ navigation }) {
 
   const netEarnings = data?.driverNetEarnings ?? 0;
 
+  const pagedWithdrawals = usePaged(withdrawals, { size: 5 });
+  const pagedTrips = usePaged(filteredTransactions, { resetKey: `${search}|${statusFilter}|${period}` });
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor={WHITE} />
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton} accessibilityLabel="Go back">
-          <MaterialCommunityIcons name="chevron-left" size={24} color={NAVY} />
-        </TouchableOpacity>
-        <Text style={styles.title}>Earnings</Text>
-        <View style={{ width: 44 }} />
-      </View>
+    <View style={styles.container}>
+      <PageHeader title={t("Earnings")} menu />
+      {data ? (
+        <SummaryBand items={[
+          { value: Math.round(Number(data.today?.earnings || 0)).toLocaleString(), label: t("Today RWF") },
+          { value: Math.round(Number(data.week?.earnings || 0)).toLocaleString(), label: t("This week") },
+          { value: Math.round(Number(data.month?.earnings || 0)).toLocaleString(), label: t("This month") },
+          { value: Math.round(Number(data.driverNetEarnings || 0)).toLocaleString(), label: t("Net RWF") },
+        ]} />
+      ) : null}
 
       {error ? (
         <View style={styles.errorBox}>
@@ -211,7 +272,7 @@ export function DriverEarningsScreen({ navigation }) {
 
                 <View style={styles.statCardLarge}>
                   <View style={styles.statIconWrapPurple}>
-                    <MaterialCommunityIcons name="cash-check" size={20} color="#7C3AED" />
+                    <MaterialCommunityIcons name="cash-check" size={20} color="#003D50" />
                   </View>
                   <Text style={styles.statLabel}>Net Earnings</Text>
                   <Text style={styles.statValueBig}>{formatMoney(netEarnings)}</Text>
@@ -273,8 +334,9 @@ export function DriverEarningsScreen({ navigation }) {
                     <Text style={styles.emptySubtitle}>Request a withdrawal to see it here.</Text>
                   </View>
                 ) : (
-                  <FlatList
-                    data={withdrawals}
+                  <StaticList
+                    data={pagedWithdrawals.rows}
+                    ListFooterComponent={<Pager paged={pagedWithdrawals} />}
                     keyExtractor={(item) => String(item._id || item.id)}
                     renderItem={({ item }) => {
                       const cfg = STATUS_CONFIG[String(item.status || "pending").toLowerCase()] || STATUS_CONFIG.pending;
@@ -298,51 +360,65 @@ export function DriverEarningsScreen({ navigation }) {
             </View>
 
             {/* TRANSACTION HISTORY */}
-            <View style={styles.section}>
+            <View style={styles.section} testID="tx-history">
               <View style={styles.sectionHeader}>
-                <View>
+                <View style={{ flex: 1 }}>
                   <Text style={styles.sectionTitle}>Transaction History</Text>
                   <Text style={styles.sectionSubtitle}>Completed trips and earnings breakdown</Text>
                 </View>
               </View>
 
-              <View style={styles.transactionFilters}>
-                <View style={styles.searchWrap}>
-                  <MaterialCommunityIcons name="magnify" size={18} color={MUTED} style={{ marginRight: 8 }} />
-                  <TextInput
-                    style={styles.searchInput}
-                    value={search}
-                    onChangeText={setSearch}
-                    placeholder="Search booking reference, pickup or destination..."
-                  />
-                </View>
-
-                <View style={styles.statusFilterWrap}>
-                  <Text style={styles.filterLabel}>Status</Text>
-                  <View style={styles.statusFilterRow}>
-                    {[
-                      { key: "all", label: "All" },
-                      { key: "pending", label: "Pending" },
-                      { key: "completed", label: "Completed" },
-                      { key: "cancelled", label: "Cancelled" },
-                    ].map((s) => (
-                      <TouchableOpacity
-                        key={s.key}
-                        style={[styles.statusFilterChip, statusFilter === s.key && styles.statusFilterChipActive]}
-                        onPress={() => setStatusFilter(s.key)}
-                      >
-                        <Text style={[styles.statusFilterChipText, statusFilter === s.key && styles.statusFilterChipTextActive]}>
-                          {s.label}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                </View>
+              <View style={styles.txSearchWrap}>
+                <MaterialCommunityIcons name="magnify" size={18} color={MUTED} />
+                <TextInput
+                  style={styles.txSearchInput}
+                  value={search}
+                  onChangeText={setSearch}
+                  placeholder="Search reference or place"
+                  placeholderTextColor={GRAY}
+                  autoCorrect={false}
+                  testID="tx-search"
+                />
+                {search ? (
+                  <TouchableOpacity onPress={() => setSearch("")} accessibilityLabel="Clear search" hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                    <MaterialCommunityIcons name="close-circle" size={18} color={GRAY} />
+                  </TouchableOpacity>
+                ) : null}
               </View>
 
-              {(filteredTransactions || []).length === 0 ? (
+              <View style={styles.txChipRow}>
+                {TX_FILTERS.map((f) => {
+                  const active = statusFilter === f.key;
+                  return (
+                    <TouchableOpacity
+                      key={f.key}
+                      style={[styles.txChip, active && styles.txChipActive]}
+                      onPress={() => setStatusFilter(f.key)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      testID={`tx-filter-${f.key}`}
+                    >
+                      <Text style={[styles.txChipText, active && styles.txChipTextActive]}>{f.label}</Text>
+                      <View style={[styles.txChipCount, active && styles.txChipCountActive]}>
+                        <Text style={[styles.txChipCountText, active && styles.txChipCountTextActive]}>{txCounts[f.key]}</Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {filteredTransactions.length > 0 ? (
+                <View style={styles.txSummary} testID="tx-summary">
+                  <Text style={styles.txSummaryText}>
+                    {filteredTransactions.length === 1 ? "1 trip" : `${filteredTransactions.length} trips`}
+                  </Text>
+                  <Text style={styles.txSummaryNet}>{`Net ${formatMoney(filteredNet)}`}</Text>
+                </View>
+              ) : null}
+
+              {filteredTransactions.length === 0 ? (
                 <View style={styles.emptyState}>
-                  <MaterialCommunityIcons name="map-marker-remove" size={40} color={GRAY} />
+                  <MaterialCommunityIcons name="receipt-text-outline" size={40} color={GRAY} />
                   <Text style={styles.emptyTitle}>No transactions found</Text>
                   <Text style={styles.emptySubtitle}>
                     {search || statusFilter !== "all"
@@ -351,51 +427,57 @@ export function DriverEarningsScreen({ navigation }) {
                   </Text>
                 </View>
               ) : (
-                <FlatList
-                  data={filteredTransactions}
+                <StaticList
+                  data={pagedTrips.rows}
+                  ListFooterComponent={<Pager paged={pagedTrips} />}
                   keyExtractor={(item) => String(item.id || item._id)}
                   contentContainerStyle={{ paddingBottom: 20 }}
                   renderItem={({ item }) => {
-                    const paymentCfg = STATUS_CONFIG[String(item.paymentStatus || "pending").toLowerCase()] || STATUS_CONFIG.pending;
-                    const commission = Math.round(Number(item.fare || 0) * 0.2);
-                    const net = Number(item.fare || 0) - commission;
+                    const pay = PAYMENT_STATUS[String(item.paymentStatus || "pending").toLowerCase()] || PAYMENT_STATUS.pending;
+                    const { fare, commission, net } = tripAmounts(item);
+                    const when = item.rideEndTime || item.createdAt;
                     return (
-                      <View key={String(item.id || item._id)} style={styles.transactionRow}>
-                        <View style={styles.transactionInfo}>
-                          <View style={styles.transactionRefWrap}>
-                            <Text style={styles.transactionRef}>#{item.bookingReference}</Text>
-                            <Text style={styles.transactionDate}>
-                              {formatDate(item.rideEndTime || item.createdAt)} � {formatTime(item.rideEndTime || item.createdAt)}
-                            </Text>
+                      <View style={styles.txCard} testID="tx-row">
+                        <View style={styles.txTopRow}>
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text style={styles.txRef} numberOfLines={1}>#{item.bookingReference}</Text>
+                            <Text style={styles.txDate}>{formatDate(when)} · {formatTime(when)}</Text>
                           </View>
-                          <View style={styles.transactionRoute}>
-                            <Text style={styles.transactionPickup}>{item.pickup?.address || "Pickup location"}</Text>
-                            <View style={styles.transactionArrow}>
-                              <MaterialCommunityIcons name="arrow-right" size={14} color={GRAY} />
-                            </View>
-                            <Text style={styles.transactionDropoff}>{item.dropoff?.address || "Destination"}</Text>
-                          </View>
-                          <View style={styles.transactionMetaRow}>
-                            <View style={[styles.paymentBadge, { backgroundColor: paymentCfg.bg }]}>
-                              <Text style={[styles.paymentBadgeText, { color: paymentCfg.color }]}>{paymentCfg.label}</Text>
-                            </View>
-                            <Text style={styles.paymentMethod}>
-                              {methodLabel(item.paymentMethod || "cash")}
-                            </Text>
+                          <View style={[styles.txBadge, { backgroundColor: pay.bg }]}>
+                            <MaterialCommunityIcons name={pay.icon} size={12} color={pay.color} />
+                            <Text style={[styles.txBadgeText, { color: pay.color }]}>{pay.label}</Text>
                           </View>
                         </View>
-                        <View style={styles.transactionAmounts}>
-                          <View style={styles.amountColumn}>
-                            <Text style={styles.amountLabel}>Gross Fare</Text>
-                            <Text style={styles.amountValue}>{formatMoney(item.fare)}</Text>
+
+                        <View style={styles.txRoute}>
+                          <View style={styles.txRouteRail}>
+                            <View style={[styles.txDot, { backgroundColor: GREEN }]} />
+                            <View style={styles.txRailLine} />
+                            <View style={[styles.txDot, { backgroundColor: RED }]} />
                           </View>
-                          <View style={styles.amountColumn}>
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text style={styles.txPlace} numberOfLines={2}>{item.pickup?.address || "Pickup location"}</Text>
+                            <Text style={[styles.txPlace, { marginTop: 8 }]} numberOfLines={2}>{item.dropoff?.address || "Destination"}</Text>
+                          </View>
+                        </View>
+
+                        <View style={styles.txMethod}>
+                          <MaterialCommunityIcons name={methodIcon(item.paymentMethod)} size={14} color={MUTED} />
+                          <Text style={styles.txMethodText}>{methodLabel(item.paymentMethod || "cash")}</Text>
+                        </View>
+
+                        <View style={styles.txAmounts}>
+                          <View style={styles.txAmountCol}>
+                            <Text style={styles.amountLabel}>Gross fare</Text>
+                            <Text style={styles.amountValue} numberOfLines={1} adjustsFontSizeToFit>{formatMoney(fare)}</Text>
+                          </View>
+                          <View style={[styles.txAmountCol, styles.txAmountMid]}>
                             <Text style={styles.amountLabel}>Commission</Text>
-                            <Text style={styles.amountValueDeducted}>{`-${formatMoney(commission)}`}</Text>
+                            <Text style={styles.amountValueDeducted} numberOfLines={1} adjustsFontSizeToFit>-{formatMoney(commission)}</Text>
                           </View>
-                          <View style={styles.amountColumn}>
-                            <Text style={styles.amountLabel}>Net to Driver</Text>
-                            <Text style={styles.amountValueNet}>{formatMoney(net)}</Text>
+                          <View style={[styles.txAmountCol, { alignItems: "flex-end" }]}>
+                            <Text style={styles.amountLabel}>Net to you</Text>
+                            <Text style={styles.amountValueNet} numberOfLines={1} adjustsFontSizeToFit>{formatMoney(net)}</Text>
                           </View>
                         </View>
                       </View>
@@ -407,7 +489,7 @@ export function DriverEarningsScreen({ navigation }) {
           </>
         ) : null}
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -415,27 +497,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: BACKGROUND,
-  },
-
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    padding: spacing.md,
-    backgroundColor: WHITE,
-    borderBottomWidth: 1,
-    borderBottomColor: BORDER,
-  },
-
-  backButton: {
-    padding: 6,
-  },
-
-  title: {
-    fontSize: 18,
-    fontWeight: "800",
-    color: NAVY,
-    fontFamily: "sans-serif",
   },
 
   errorBox: {
@@ -569,7 +630,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 8,
-    backgroundColor: "#EDE9FE",
+    backgroundColor: "#E0F0F4",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 8,
@@ -720,171 +781,219 @@ const styles = StyleSheet.create({
     fontFamily: "sans-serif",
   },
 
-  transactionFilters: {
-    flexDirection: "row",
-    gap: 10,
-    marginBottom: 12,
-  },
-
-  searchWrap: {
-    flex: 2,
+  txSearchWrap: {
     flexDirection: "row",
     alignItems: "center",
+    gap: 8,
     backgroundColor: WHITE,
     borderWidth: 1,
     borderColor: BORDER,
     borderRadius: radius.md,
-    paddingHorizontal: 10,
-    height: 40,
+    paddingHorizontal: 12,
+    height: 44,
   },
 
-  searchInput: {
+  txSearchInput: {
     flex: 1,
-    fontSize: 12,
+    minWidth: 0,
+    fontSize: 13,
     color: NAVY,
     fontFamily: "sans-serif",
+    paddingVertical: 0,
   },
 
-  statusFilterWrap: {
-    flex: 1,
-  },
-
-  filterLabel: {
-    fontSize: 10,
-    color: MUTED,
-    fontWeight: "700",
-    fontFamily: "sans-serif",
-    marginBottom: 6,
-  },
-
-  statusFilterRow: {
+  txChipRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: 6,
+    paddingVertical: 12,
   },
 
-  statusFilterChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 5,
+  txChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingLeft: 10,
+    paddingRight: 5,
+    height: 32,
     backgroundColor: WHITE,
     borderWidth: 1,
     borderColor: BORDER,
-    borderRadius: radius.sm,
+    borderRadius: 16,
   },
 
-  statusFilterChipActive: {
-    backgroundColor: LIGHT_BLUE,
-    borderColor: BLUE,
+  txChipActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
   },
 
-  statusFilterChipText: {
-    fontSize: 10,
-    color: MUTED,
+  txChipText: {
+    fontSize: 11.5,
+    color: NAVY,
     fontWeight: "700",
     fontFamily: "sans-serif",
   },
 
-  statusFilterChipTextActive: {
-    color: BLUE,
+  txChipTextActive: {
+    color: WHITE,
   },
 
-  transactionRow: {
-    backgroundColor: WHITE,
-    padding: 12,
-    borderRadius: radius.md,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: BORDER,
+  txChipCount: {
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: 5,
+    borderRadius: 10,
+    backgroundColor: LIGHT_GRAY,
+    alignItems: "center",
+    justifyContent: "center",
   },
 
-  transactionInfo: {
-    flex: 1,
-    marginRight: 8,
+  txChipCountActive: {
+    backgroundColor: "rgba(255,255,255,0.22)",
   },
 
-  transactionRefWrap: {
+  txChipCountText: {
+    fontSize: 11,
+    fontWeight: "800",
+    color: MUTED,
+    fontFamily: "sans-serif",
+  },
+
+  txChipCountTextActive: {
+    color: WHITE,
+  },
+
+  txSummary: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 4,
+    marginBottom: 10,
+    paddingHorizontal: 2,
   },
 
-  transactionRef: {
-    fontSize: 13,
+  txSummaryText: {
+    fontSize: 12,
+    color: MUTED,
+    fontWeight: "700",
+    fontFamily: "sans-serif",
+  },
+
+  txSummaryNet: {
+    fontSize: 12,
+    color: GREEN,
+    fontWeight: "800",
+    fontFamily: "sans-serif",
+  },
+
+  txCard: {
+    backgroundColor: WHITE,
+    padding: 14,
+    borderRadius: radius.md,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+
+  txTopRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+  },
+
+  txRef: {
+    fontSize: 14,
     fontWeight: "900",
     color: NAVY,
     fontFamily: "sans-serif",
   },
 
-  transactionDate: {
-    fontSize: 10,
+  txDate: {
+    fontSize: 11,
     color: MUTED,
     fontFamily: "sans-serif",
+    marginTop: 2,
   },
 
-  transactionRoute: {
+  txBadge: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 6,
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
   },
 
-  transactionPickup: {
-    fontSize: 12,
+  txBadgeText: {
+    fontSize: 11,
     fontWeight: "800",
-    color: NAVY,
     fontFamily: "sans-serif",
-    flex: 1,
   },
 
-  transactionArrow: {
-    marginHorizontal: 4,
-  },
-
-  transactionDropoff: {
-    fontSize: 12,
-    fontWeight: "800",
-    color: NAVY,
-    fontFamily: "sans-serif",
-    flex: 1,
-  },
-
-  transactionMetaRow: {
+  txRoute: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginTop: 6,
-  },
-
-  paymentBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 6,
-    paddingVertical: 3,
+    gap: 10,
+    marginTop: 12,
+    padding: 10,
+    backgroundColor: LIGHT_GRAY,
     borderRadius: radius.sm,
   },
 
-  paymentBadgeText: {
-    fontSize: 9,
-    fontWeight: "800",
-    fontFamily: "sans-serif",
+  txRouteRail: {
+    alignItems: "center",
+    paddingTop: 5,
+    paddingBottom: 5,
   },
 
-  paymentMethod: {
-    fontSize: 10,
+  txDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+
+  txRailLine: {
+    flex: 1,
+    width: 2,
+    minHeight: 14,
+    backgroundColor: BORDER,
+    marginVertical: 3,
+  },
+
+  txPlace: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: NAVY,
+    fontFamily: "sans-serif",
+    lineHeight: 17,
+  },
+
+  txMethod: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 10,
+  },
+
+  txMethodText: {
+    fontSize: 12,
     color: MUTED,
     fontWeight: "600",
     fontFamily: "sans-serif",
   },
 
-  transactionAmounts: {
+  txAmounts: {
     flexDirection: "row",
-    justifyContent: "space-between",
-    marginTop: 8,
-    paddingTop: 8,
+    marginTop: 10,
+    paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: LIGHT_GRAY,
   },
 
-  amountColumn: {
+  txAmountCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+
+  txAmountMid: {
     alignItems: "center",
   },
 

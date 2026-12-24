@@ -1,4 +1,4 @@
-// Six-digit one-time codes sent by SMS.
+// Six-digit one-time codes sent by SMS (phone) or email (sign-up).
 // - valid for 10 minutes, at most 5 wrong guesses per code,
 // - a new code can be requested after 60 seconds, at most 5 per phone per hour,
 // - only an HMAC of the code is stored (MongoDB, or memory in offline mode).
@@ -6,6 +6,7 @@ const crypto = require("crypto");
 const mongoose = require("mongoose");
 const OtpCode = require("../models/OtpCode");
 const { sendSms } = require("./sms");
+const { sendEmail } = require("./mailer");
 
 const CODE_TTL_MS = 10 * 60 * 1000;
 const RESEND_AFTER_MS = 60 * 1000;
@@ -23,6 +24,7 @@ const httpError = (message, status, extra = {}) => Object.assign(new Error(messa
 
 const MESSAGES = {
   verify_phone: (code) => `DIRECT RIDE: your verification code is ${code}. It expires in 10 minutes. Never share this code.`,
+  verify_email: (code) => `Your DIRECT RIDE verification code is ${code}. Type it in the app to continue. It expires in 10 minutes. Never share this code.`,
   reset_password: (code) => `DIRECT RIDE: your password reset code is ${code}. It expires in 10 minutes. If you did not ask for it, ignore this message.`,
 };
 
@@ -34,7 +36,7 @@ const checkSendLimits = (phone, purpose) => {
     const wait = Math.ceil((RESEND_AFTER_MS - (now - recent[recent.length - 1])) / 1000);
     throw httpError(`Please wait ${wait} seconds before requesting a new code.`, 429, { retryAfter: wait });
   }
-  if (recent.length >= MAX_PER_HOUR) throw httpError("Too many codes requested for this number. Try again in an hour.", 429);
+  if (recent.length >= MAX_PER_HOUR) throw httpError(`Too many codes requested for this ${purpose === "verify_email" ? "email" : "number"}. Try again in an hour.`, 429);
   recent.push(now);
   sentLog.set(key, recent);
 };
@@ -52,7 +54,10 @@ const issueOtp = async (phone, purpose) => {
     for (let i = memory.length - 1; i >= 0; i--) if (memory[i].phone === phone && memory[i].purpose === purpose) memory.splice(i, 1);
     memory.push({ phone, purpose, codeHash, attempts: 0, expiresAt });
   }
-  const delivery = await sendSms(phone, MESSAGES[purpose](code));
+  // `phone` is the address: a phone number, or an email for "verify_email".
+  const delivery = purpose === "verify_email"
+    ? await sendEmail(phone, "Your DIRECT RIDE verification code", MESSAGES[purpose](code))
+    : await sendSms(phone, MESSAGES[purpose](code));
   return { delivery, expiresInSeconds: CODE_TTL_MS / 1000, resendAfterSeconds: RESEND_AFTER_MS / 1000 };
 };
 

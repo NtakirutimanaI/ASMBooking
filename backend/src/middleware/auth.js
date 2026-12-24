@@ -13,13 +13,14 @@ const dbReady = () => mongoose.connection.readyState === 1;
 const isApproved = (u) => u.isVerified === true || u.verificationStatus === "approved";
 const toAccount = (u) => {
   if (!u || (u.accountStatus && u.accountStatus !== "active")) return null;
-  return { id: String(u._id), role: u.role, name: u.name || "", approvedDriver: u.role === "driver" && isApproved(u) };
+  const suspended = u.role === "driver" && u.driverStatus === "suspended";
+  return { id: String(u._id), role: u.role, name: u.name || "", approvedDriver: u.role === "driver" && isApproved(u) && !suspended, suspended };
 };
 const loadAccount = async (id) => {
   if (!id) return null;
   if (!dbReady()) return toAccount(state.users.find((x) => String(x._id) === String(id)));
   if (!mongoose.isValidObjectId(id)) return null;
-  return toAccount(await User.findById(id).select("role name accountStatus isVerified verificationStatus"));
+  return toAccount(await User.findById(id).select("role name accountStatus isVerified verificationStatus driverStatus"));
 };
 
 const verifyToken = (token) => jwt.verify(token, process.env.JWT_SECRET, { algorithms: ["HS256"] });
@@ -58,6 +59,7 @@ const authorize = (...roles) => (req, res, next) => {
 const requireApprovedDriver = (req, res, next) => {
   if (req.user?.role === "driver" && !req.user.approvedDriver) {
     res.status(403);
+    if (req.user.suspended) throw new Error("Your driver account is suspended. Please contact DIRECT RIDE support.");
     throw new Error("Your driver application is still waiting for approval.");
   }
   next();

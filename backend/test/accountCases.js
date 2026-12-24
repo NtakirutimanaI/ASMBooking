@@ -171,7 +171,11 @@ const registerAccountTests = (ctx) => {
     assert.match(ok.body.data.driverCode, /^DR-[0-9A-F]{6}$/);
     const status = await ctx.api.get("/drivers/verification-status", { token: A.jean.token });
     assert.equal(status.body.data.verificationStatus, "pending");
-    for (const k of DOC_KEYS) assert.match(String(status.body.data.documents[k]), /\/uploads\/drivers\//, `${k} stored`);
+    // The profile photo is public; licences, IDs and vehicle papers are private (signed, expiring links).
+    for (const k of DOC_KEYS) assert.match(String(status.body.data.documents[k]), k === "profileImage" ? /\/uploads\/profiles\// : /\/api\/files\//, `${k} stored`);
+    const licence = await fetch(status.body.data.documents.licenseImage);
+    assert.equal(licence.status, 200);
+    assert.equal(licence.headers.get("content-type"), "image/png");
     const me = await ctx.api.get("/auth/profile", { token: A.jean.token });
     assert.equal(me.body.data.role, "driver");
     assert.equal(me.body.data.verificationStatus, "pending");
@@ -199,6 +203,16 @@ const registerAccountTests = (ctx) => {
     notes = (await ctx.api.get("/rides/notifications", { token: A.jean.token })).body.data || [];
     assert.ok(notes.some((n) => /approved/i.test(n.title) && !/not/i.test(n.title)), JSON.stringify(notes));
     assert.equal((await ctx.api.put("/drivers/availability", { isOnline: true }, { token: A.jean.token })).status, 200, "approved drivers can go online");
+
+    // Preferred service categories are kept on the account; anything not sent stays as it is.
+    assert.deepEqual((await ctx.api.get("/drivers/availability", { token: A.jean.token })).body.data.categories, ["car"], "car until chosen");
+    assert.equal((await ctx.api.put("/drivers/availability", { categories: [] }, { token: A.jean.token })).status, 400, "at least one");
+    assert.equal((await ctx.api.put("/drivers/availability", { categories: ["boat"] }, { token: A.jean.token })).status, 400, "known ones only");
+    const picked = await ctx.api.put("/drivers/availability", { categories: ["van", "bike", "van"] }, { token: A.jean.token });
+    assert.equal(picked.status, 200, JSON.stringify(picked.body));
+    const now = (await ctx.api.get("/drivers/availability", { token: A.jean.token })).body.data;
+    assert.deepEqual(now.categories, ["van", "bike"]);
+    assert.equal(now.isOnline, true, "saving categories does not change the online status");
     assert.equal((await applyDriver(ctx.baseUrl, A.jean.token, { licenseNumber: "X", nationalId: "1", vehicleType: "car", vehicleModel: "M", vehicleNumber: "N", vehicleColor: "C" })).status, 409, "approved drivers do not re-apply");
   });
 

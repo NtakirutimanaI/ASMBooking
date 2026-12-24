@@ -2,6 +2,7 @@
 import Constants from "expo-constants";
 import { Platform, setUploadOrigin } from "../ui/native";
 import { getToken } from "./storage";
+import { accountOf, configureOffline, isNetworkError, markOnline, queueChange, savedRead, saveRead, setOnline, startOfflineWatch } from "./offline";
 
 const trimSlash = (v) => String(v || "").replace(/\/$/, "");
 
@@ -57,28 +58,53 @@ setUploadOrigin(API_BASE.replace(/\/api$/, ""));
 
 const friendlyNetworkError = (err) => {
   const msg = String(err?.message || err || "");
-  if (/Network request failed|Failed to fetch|NetworkError|fetch failed|ConnectException|SocketTimeout|UnknownHost|timed out/i.test(msg)) {
-    return `Cannot reach API at ${API_BASE}. Make sure backend is running, phone and PC are on same Wi-Fi, and port 5000 is allowed.`;
+  if (isNetworkError(msg)) {
+    return typeof __DEV__ !== "undefined" && __DEV__
+      ? `No connection to the server (${API_BASE}). This needs the internet; try again when you are back online.`
+      : "No internet connection. This needs the internet; try again when you are back online.";
   }
   return msg || "Request failed";
 };
 
-const api = async (endpoint, options = {}) => {
+// One request to the server, with the signed-in token.
+const send = async (endpoint, options = {}) => {
   const token = await getToken();
   const headers = {
     "Content-Type": "application/json",
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(options.headers || {}),
   };
+  return fetch(`${API_BASE}${endpoint}`, { ...options, headers });
+};
+configureOffline({ send, getToken });
+// Started once by the offline banner: checks the server while offline and sends queued changes.
+export const watchConnection = () => startOfflineWatch(async () => { await send("/health"); markOnline(); });
 
+// Every JSON call goes through here. Without internet, saved reads are shown and changes that
+// can wait are queued (see services/offline.js); anything else fails with a clear message.
+const api = async (endpoint, options = {}) => {
+  const method = String(options.method || "GET").toUpperCase();
+  const account = accountOf(await getToken());
   let res;
   try {
-    res = await fetch(`${API_BASE}${endpoint}`, { ...options, headers });
+    res = await send(endpoint, options);
   } catch (e) {
+    if (isNetworkError(e)) {
+      setOnline(false);
+      if (method === "GET") {
+        const saved = await savedRead(account, endpoint);
+        if (saved) return Array.isArray(saved) ? saved : { ...saved, offline: true };
+      } else {
+        const queued = await queueChange(account, endpoint, options);
+        if (queued) return queued;
+      }
+    }
     throw new Error(friendlyNetworkError(e));
   }
+  markOnline();
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw apiError(res, data);
+  if (method === "GET") saveRead(account, endpoint, data);
   return data;
 };
 
@@ -113,8 +139,10 @@ const sendForm = async (endpoint, method, form) => {
   try {
     res = await fetch(`${API_BASE}${endpoint}`, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: form });
   } catch (e) {
+    if (isNetworkError(e)) setOnline(false);
     throw new Error(friendlyNetworkError(e));
   }
+  markOnline();
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw apiError(res, json);
   return json;
@@ -125,6 +153,9 @@ const post = (endpoint, body) => api(endpoint, { method: "POST", body: JSON.stri
 // ---------- sign-in, sign-up and account recovery ----------
 export const getAuthConfig = async () => api("/auth/config");
 export const sendPhoneCode = async (phone) => post("/auth/phone/send-code", { phone });
+// Sign-up email check: a 6-digit code is sent to the email, then exchanged for a proof token.
+export const sendEmailCode = async (email) => post("/auth/email/send-code", { email });
+export const verifyEmailCode = async (email, code) => post("/auth/email/verify", { email, code });
 export const verifyPhoneCode = async (phone, code) => post("/auth/phone/verify", { phone, code });
 export const login = async (identifier, password, reactivate = false) =>
   post("/auth/login", { identifier, password, ...(reactivate ? { reactivate: true } : {}) });
@@ -157,6 +188,8 @@ export const updateProfile = async (data) => {
 export const requestRide = async (rideData) => api("/rides", { method: "POST", body: JSON.stringify(rideData) });
 export const getMyRides = async () => api("/rides/my");
 export const getNearbyDrivers = async (lat, lng, radius = 3) => api(`/rides/nearby-drivers?lat=${lat}&lng=${lng}&radius=${radius}`);
+// One ride of the signed-in account (ride details page).
+export const getRideById = async (rideId) => api(`/rides/${encodeURIComponent(String(rideId || ""))}`);
 export const cancelRide = async (rideId) => api(`/rides/${rideId}/cancel`, { method: "PUT" });
 export const getNotifications = async () => api("/rides/notifications");
 export const markNotificationsRead = async () => api("/rides/notifications/read", { method: "PUT" });
@@ -183,8 +216,23 @@ export const getDriverRides = async () => api("/drivers/my-rides");
 export const acceptRide = async (rideId, note) => api(`/drivers/rides/${rideId}/accept`, { method: "PUT", body: JSON.stringify({ note }) });
 export const proposeRideTime = async (rideId, proposedTime, note) => api(`/drivers/rides/${rideId}/propose-time`, { method: "PUT", body: JSON.stringify({ proposedTime, note }) });
 export const arriveRide = async (rideId) => api(`/drivers/rides/${rideId}/arrive`, { method: "PUT" });
-export const startTrip = async (rideId) => api(`/drivers/rides/${rideId}/start`, { method: "PUT" });
+// The passenger's start code (OTP) is required by the server.
+export const startTrip = async (rideId, otp) => api(`/drivers/rides/${rideId}/start`, { method: "PUT", body: JSON.stringify({ otp }) });
 export const completeRide = async (rideId) => api(`/drivers/rides/${rideId}/complete`, { method: "PUT" });
+// Waiting at stops and parking paid during a trip (rules set by admins).
+export const waitStop = async (rideId, action) => api(`/drivers/rides/${rideId}/wait`, { method: "PUT", body: JSON.stringify({ action }) });
+export const addParkingFee = async (rideId, { amount, note, receipt }) => {
+  const form = new FormData();
+  form.append("amount", String(amount));
+  if (note) form.append("note", note);
+  if (receipt?.uri) await appendImage(form, "receipt", receipt);
+  return sendForm(`/drivers/rides/${rideId}/parking`, "POST", form);
+};
+export const removeParkingFee = async (rideId, entryId) => api(`/drivers/rides/${rideId}/parking/${entryId}`, { method: "DELETE" });
+export const getRideCharges = async (rideId) => api(`/rides/${rideId}/charges`);
+export const getChargePolicy = async (category) => api(`/rides/charge-policy${category ? `?category=${encodeURIComponent(category)}` : ""}`);
+export const getTripChargeSettings = async () => api("/admin/trip-charges");
+export const saveTripChargeSettings = async (body) => api("/admin/trip-charges", { method: "PUT", body: JSON.stringify(body) });
 
 export const getAdminStats = async () => api("/admin/stats");
 export const getAdminUsers = async () => api("/admin/users");
@@ -194,8 +242,30 @@ export const updateUserRole = async (userId, role) => api(`/admin/users/${userId
 export const updateAdminUser = async (userId, payload) => api(`/admin/users/${userId}`, { method: "PUT", body: JSON.stringify(payload) });
 export const deleteAdminUser = async (userId) => api(`/admin/users/${userId}`, { method: "DELETE" });
 export const assignRideDriver = async (rideId, payload) => api(`/admin/rides/${rideId}/assign`, { method: "PUT", body: JSON.stringify(payload) });
+export const cancelRideAdmin = async (rideId, reason) => api(`/admin/rides/${rideId}/cancel`, { method: "PUT", body: JSON.stringify({ reason }) });
+// Removes a parking fee from a trip (reason sent to the passenger and driver); the trip's charges come back.
+export const removeRideParkingAdmin = async (rideId, entryId, reason) => post(`/admin/rides/${rideId}/parking/${entryId}/remove`, { reason });
 export const approveDriver = async (driverId) => api(`/admin/drivers/${driverId}/approve`, { method: "PUT" });
 export const rejectDriver = async (driverId, reason) => api(`/admin/drivers/${driverId}/reject`, { method: "PUT", body: JSON.stringify({ reason }) });
+// Driver management (same records as the web portal). Photos go as multipart files.
+const driverForm = async (fields = {}, documents = {}) => {
+  const form = new FormData();
+  Object.entries(fields).forEach(([k, v]) => { if (v !== undefined && v !== null) form.append(k, String(v)); });
+  for (const [key, image] of Object.entries(documents)) if (image?.uri) await appendImage(form, key, image);
+  return form;
+};
+export const getAdminDriver = async (id) => api(`/admin/drivers/${id}`);
+export const getAdminDriverOptions = async () => api("/admin/drivers/options");
+export const createAdminDriver = async (fields, documents) => sendForm("/admin/drivers", "POST", await driverForm(fields, documents));
+export const updateAdminDriver = async (id, fields, documents) => sendForm(`/admin/drivers/${id}`, "PUT", await driverForm(fields, documents));
+export const uploadAdminDriverDocument = async (id, key, image) => {
+  const form = new FormData();
+  await appendImage(form, "file", image);
+  return sendForm(`/admin/drivers/${id}/documents/${key}`, "POST", form);
+};
+export const submitAdminDriver = async (id) => api(`/admin/drivers/${id}/submit`, { method: "POST" });
+export const reviewAdminDriver = async (id, body) => api(`/admin/drivers/${id}/review`, { method: "POST", body: JSON.stringify(body) });
+export const setAdminDriverStatus = async (id, status, reason) => api(`/admin/drivers/${id}/status`, { method: "PUT", body: JSON.stringify({ status, reason }) });
 export const getAdminWithdrawals = async () => api("/admin/withdrawals");
 export const decideWithdrawal = async (id, status) => api(`/admin/withdrawals/${id}`, { method: "PUT", body: JSON.stringify({ status }) });
 export const getAdminSettings = async () => api("/admin/settings");
@@ -218,6 +288,28 @@ export const deleteTrustedContact = async (id) => api(`/safety/trusted-contacts/
 
 export const getRideChatMessages = async (rideId) => api(`/chat/ride/${rideId}`);
 export const sendRideChatMessage = async (rideId, text) => api(`/chat/ride/${rideId}`, { method: "POST", body: JSON.stringify({ text }) });
+
+// ---------- messaging (ride chats and support conversations, all roles) ----------
+// The live part (new messages, typing, receipts, online status) goes over the socket: see context/ChatContext.js.
+export const chatApi = {
+  conversations: () => api("/chat/conversations"),
+  unreadCount: () => api("/chat/unread-count"),
+  openRide: (rideId) => post(`/chat/conversations/ride/${encodeURIComponent(rideId)}`),
+  // Passengers and drivers open their own support chat; administrators open a given user's.
+  openSupport: (userId) => post(userId ? `/chat/conversations/support/${encodeURIComponent(userId)}` : "/chat/conversations/support"),
+  get: (id) => api(`/chat/conversations/${encodeURIComponent(id)}`),
+  messages: (id, before) => api(`/chat/conversations/${encodeURIComponent(id)}/messages?limit=40${before ? `&before=${encodeURIComponent(before)}` : ""}`),
+  send: (id, body) => post(`/chat/conversations/${encodeURIComponent(id)}/messages`, body),
+  markRead: (id) => post(`/chat/conversations/${encodeURIComponent(id)}/read`),
+  markDelivered: (messageIds) => post("/chat/delivered", { messageIds }),
+  // An email to DIRECT RIDE support (passengers, drivers) or, for administrators, to userId.
+  sendEmail: (subject, message, userId) => post("/chat/email", { subject, message, ...(userId ? { userId } : {}) }),
+  uploadPhoto: async (id, image) => {
+    const form = new FormData();
+    await appendImage(form, "photo", image);
+    return sendForm(`/chat/conversations/${encodeURIComponent(id)}/attachments`, "POST", form);
+  },
+};
 
 export const getMyEarnings = async () => api("/earnings/me");
 export const requestWithdrawal = async (amount, method, account) => api("/earnings/withdraw", { method: "POST", body: JSON.stringify({ amount, method, account }) });
@@ -265,8 +357,11 @@ export const getMyBills = async () => api("/documents/mine");
 const query = (params = {}) => Object.entries(params).filter(([, v]) => v !== "" && v != null).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
 export const getVehicleCategories = async () => api("/vehicle-categories");
 // Fares and arrival times for a trip; pickup { latitude, longitude } is optional.
-export const estimateVehicleCategories = async ({ pickup, distanceKm, durationMin, passengers } = {}) =>
-  post("/vehicle-categories/estimate", { pickup, distanceKm, durationMin, passengers });
+// With a dropoff, fares come from the server's pricing engine (route, zone, time, road) and
+// meta.quoteId keeps that price for booking.
+export const estimateVehicleCategories = async ({ pickup, dropoff, distanceKm, durationMin, passengers } = {}) =>
+  post("/vehicle-categories/estimate", { pickup, dropoff, distanceKm, durationMin, passengers });
+export const getFareQuote = async (body) => post("/pricing/quote", body);
 export const getMyVehicleCategories = async () => api("/vehicle-categories/mine");
 export const getAdminVehicleCategoryOptions = async () => api("/vehicle-categories/admin/options");
 export const getAdminVehicleCategories = async (params = {}) => api(`/vehicle-categories/admin?${query(params)}`);
@@ -284,3 +379,32 @@ export const removeVehicleCategoryImage = async (id) => api(`/vehicle-categories
 export const createFleetVehicle = async (body) => post("/vehicle-categories/admin/vehicles", body);
 export const updateFleetVehicle = async (id, body) => api(`/vehicle-categories/admin/vehicles/${id}`, { method: "PUT", body: JSON.stringify(body || {}) });
 export const removeFleetVehicle = async (id) => api(`/vehicle-categories/admin/vehicles/${id}`, { method: "DELETE" });
+
+// ---------- location-based pricing (administrators) ----------
+export const getPricingOverview = async () => api("/pricing/admin/overview");
+export const getPricingZones = async () => api("/pricing/admin/zones");
+export const getPricingRules = async () => api("/pricing/admin/rules");
+export const createPricingRule = async (body) => post("/pricing/admin/rules", body);
+export const updatePricingRule = async (id, body) => api(`/pricing/admin/rules/${id}`, { method: "PUT", body: JSON.stringify(body || {}) });
+export const editPricingRule = async (id) => post(`/pricing/admin/rules/${id}/edit`);
+export const publishPricingRule = async (id) => post(`/pricing/admin/rules/${id}/publish`);
+export const deactivatePricingRule = async (id) => post(`/pricing/admin/rules/${id}/deactivate`);
+export const deletePricingRule = async (id) => api(`/pricing/admin/rules/${id}`, { method: "DELETE" });
+export const simulateFare = async (body) => post("/pricing/admin/simulate", body);
+const put = (path, body) => api(path, { method: "PUT", body: JSON.stringify(body || {}) });
+export const createPricingZone = async (body) => post("/pricing/admin/zones", body);
+export const updatePricingZone = async (id, body) => put(`/pricing/admin/zones/${id}`, body);
+export const getRoadSections = async () => api("/pricing/admin/roads");
+export const createRoadSection = async (body) => post("/pricing/admin/roads", body);
+export const updateRoadSection = async (id, body) => put(`/pricing/admin/roads/${id}`, body);
+export const verifyRoadSection = async (id) => post(`/pricing/admin/roads/${id}/verify`);
+export const updatePricingSettings = async (body) => put("/pricing/admin/settings", body);
+export const getPricingHistory = async () => api("/pricing/admin/history");
+// What passengers see and are asked at sign-up (same settings as the web console).
+export const getSignupSettings = async () => api("/admin/signup-settings");
+export const saveSignupSettings = async (body) => put("/admin/signup-settings", body);
+export const getContactSettings = async () => api("/admin/contact-settings");
+export const saveContactSettings = async (body) => put("/admin/contact-settings", body);
+// Share links of a stored document, and taking one back.
+export const getDocumentShares = async (id) => api(`/documents/${id}/shares`);
+export const revokeDocumentShare = async (shareId) => api(`/documents/shares/${shareId}`, { method: "DELETE" });

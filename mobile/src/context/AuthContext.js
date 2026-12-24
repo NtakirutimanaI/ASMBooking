@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { Platform } from "../ui/native";
 import { getProfile, login as apiLogin, register as apiRegister } from "../services/api";
 import { clearToken, getToken, setToken } from "../services/storage";
+import { accountOf, forgetReads } from "../services/offline";
 
 const AuthContext = createContext(null);
 
@@ -66,7 +67,9 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const logout = async () => {
+    const account = accountOf(await getToken());
     await clearToken();
+    if (account) forgetReads(account);
     setUser(null);
   };
 

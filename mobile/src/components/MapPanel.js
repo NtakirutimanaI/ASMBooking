@@ -1,5 +1,5 @@
-﻿import React, { useEffect, useState } from "react";
-import { View, Text, StyleSheet, Platform, Linking, TouchableOpacity, Image } from "../ui/native";
+import React, { useEffect, useRef, useState } from "react";
+import { View, Text, StyleSheet, Platform } from "../ui/native";
 import { Colors, radius, spacing } from "../theme/colors";
 
 let MapView;
@@ -15,6 +15,10 @@ if (Platform.OS !== "web") {
     MapView = null;
   }
 }
+
+// A dark car seen from above, nose up; each marker is turned to the way its car is heading.
+// 1x / 2x / 3x files so it stays sharp on every screen.
+const CAR_ICON = require("../../assets/map-car.png");
 
 const KIGALI = { latitude: -1.9441, longitude: 30.0619, latitudeDelta: 0.12, longitudeDelta: 0.12 };
 
@@ -45,10 +49,18 @@ const generateNearbyCoords = (nearbyDrivers) => {
     vehicle: d.vehicleNumber || d.vehicle || "",
     plate: d.plateNumber || d.plate || "",
     distance: d.distance || "",
+    id: d.id || d._id || "",
+    heading: Number(d.heading ?? d.lastLocation?.heading) || 0,
   }));
 };
 
-export function MapPanel({ pickup, dropoff, driver, nearbyDrivers, height, style }) {
+// bare: the passenger home map. No badge or pickup pin (the blue "you are here" dot shows
+// instead), the passenger can move the map freely, and changing centerKey re-centres it.
+// fit: the admin live map. Moves freely and zooms to show every marker (or, with a pickup or
+// dropoff, that trip) when it first has markers and whenever centerKey changes.
+export function MapPanel({ pickup, dropoff, driver, nearbyDrivers, height, style, bare = false, fit = false, centerKey }) {
+  const mapRef = useRef(null);
+  const fittedFor = useRef(null);
   // Only show the "my location" dot once location permission is granted;
   // asking Google Maps for it without permission closes the app on Android.
   const [canShowMe, setCanShowMe] = useState(false);
@@ -66,6 +78,23 @@ export function MapPanel({ pickup, dropoff, driver, nearbyDrivers, height, style
     })();
     return () => { active = false; };
   }, [pickup?.latitude, pickup?.longitude]);
+
+  useEffect(() => {
+    if (!bare || !mapRef.current) return;
+    const c = toCoord(pickup);
+    if (c) mapRef.current.animateToRegion({ ...c, latitudeDelta: 0.025, longitudeDelta: 0.025 }, 500);
+  }, [bare, centerKey, pickup?.latitude, pickup?.longitude]);
+
+  // fit: frame the chosen trip, or every car, once per centerKey (later refreshes keep the view).
+  const fitCoords = fit
+    ? ((toCoord(pickup) || toCoord(dropoff)) ? [toCoord(pickup), toCoord(dropoff), toCoord(driver)] : generateNearbyCoords(nearbyDrivers)).filter(Boolean)
+    : [];
+  useEffect(() => {
+    if (!fit || !mapRef.current || !fitCoords.length || fittedFor.current === String(centerKey)) return;
+    fittedFor.current = String(centerKey);
+    if (fitCoords.length === 1) mapRef.current.animateToRegion({ ...fitCoords[0], latitudeDelta: 0.03, longitudeDelta: 0.03 }, 500);
+    else mapRef.current.fitToCoordinates(fitCoords, { edgePadding: { top: 80, right: 60, bottom: 120, left: 60 }, animated: true });
+  }, [fit, centerKey, fitCoords.length]);
 
   if (Platform.OS === "web") {
     return (
@@ -96,36 +125,46 @@ export function MapPanel({ pickup, dropoff, driver, nearbyDrivers, height, style
   const nearbyDriverList = generateNearbyCoords(nearbyDrivers);
   const allCoords = [pickupCoord, dropoffCoord, driverCoord, ...nearbyDriverList].filter(Boolean);
   const center = allCoords[0] || KIGALI;
-  const region = { latitude: center.latitude, longitude: center.longitude, latitudeDelta: 0.15, longitudeDelta: 0.15 };
+  const zoom = bare ? 0.025 : 0.15;
+  const region = { latitude: center.latitude, longitude: center.longitude, latitudeDelta: zoom, longitudeDelta: zoom };
 
   return (
-    <View style={[styles.wrap, style, height ? { height } : null]}>
+    <View style={[styles.wrap, style, height ? { height } : null, bare ? styles.bareWrap : null]}>
       <MapView
+        ref={mapRef}
         style={StyleSheet.absoluteFill}
         initialRegion={region}
-        region={region}
+        region={bare || fit ? undefined : region}
         provider={Platform.OS === "android" ? PROVIDER_GOOGLE : undefined}
         showsUserLocation={canShowMe}
-        showsMyLocationButton={canShowMe}
+        showsMyLocationButton={canShowMe && !bare}
+        toolbarEnabled={!bare}
       >
-        {pickupCoord ? <Marker coordinate={pickupCoord} title="Pickup" description={pickup?.address || "Pickup"} pinColor={Colors.primary} /> : null}
+        {pickupCoord && !bare ? <Marker coordinate={pickupCoord} title="Pickup" description={pickup?.address || "Pickup"} pinColor={Colors.primary} /> : null}
         {dropoffCoord ? <Marker coordinate={dropoffCoord} title="Dropoff" description={dropoff?.address || "Dropoff"} pinColor={Colors.accentDark} /> : null}
         {driverCoord ? <Marker coordinate={driverCoord} title="Driver" description={driver?.address || "Driver location"} pinColor="#16a34a" /> : null}
         {nearbyDriverList.map((d, index) => (
-          <Marker key={`nearby-${d.name || ""}-${index}`} coordinate={{ latitude: d.latitude, longitude: d.longitude }} title={d.name || "Driver"} description={`${d.vehicle} · ${d.plate}`} tracksViewChanges={false}>
-            <View style={styles.carMarker}>
-              <Text style={styles.carIcon}>🚗</Text>
-            </View>
-          </Marker>
+          <Marker
+            key={`nearby-${d.id || d.name || ""}-${index}`}
+            coordinate={{ latitude: d.latitude, longitude: d.longitude }}
+            title={d.name || "Driver"}
+            description={`${d.vehicle} · ${d.plate}`}
+            image={CAR_ICON}
+            anchor={{ x: 0.5, y: 0.5 }}
+            flat
+            rotation={d.heading}
+            tracksViewChanges={false}
+          />
         ))}
       </MapView>
-      <View style={styles.badge}><Text style={styles.badgeText}>DIRECT RIDE Live Map</Text></View>
+      {bare || fit ? null : <View style={styles.badge}><Text style={styles.badgeText}>DIRECT RIDE Live Map</Text></View>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   wrap: { borderRadius: radius.lg, overflow: "hidden" },
+  bareWrap: { borderRadius: 0 },
   badge: { position: "absolute", top: 10, left: 10, backgroundColor: "rgba(255,255,255,0.95)", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999 },
   badgeText: { fontSize: 11, fontWeight: "700", color: Colors.primary },
   fallback: { borderRadius: radius.lg, backgroundColor: "#e2e8f0", alignItems: "center", justifyContent: "center", padding: spacing.lg, borderWidth: 1, borderColor: "#cbd5e1" },
@@ -133,8 +172,6 @@ const styles = StyleSheet.create({
   fallbackText: { fontSize: 12, color: Colors.textSecondary, marginTop: 2, textAlign: "center" },
   fallbackHint: { fontSize: 12, color: Colors.textLight, marginTop: 10, textAlign: "center" },
   link: { marginTop: 10, color: Colors.primary, fontWeight: "700", fontSize: 12 },
-  carMarker: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
-  carIcon: { fontSize: 24 },
 });
 
 export default MapPanel;

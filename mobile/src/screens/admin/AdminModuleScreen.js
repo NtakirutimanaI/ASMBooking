@@ -1,6 +1,6 @@
-// Admin sections opened from the drawer: Payments & Finance, Pricing & Promotions,
-// Customer Support, Notifications, Reports & Analytics, Security & Permissions and
-// System Settings. Every figure comes from the backend admin API (no sample data).
+// Admin sections opened from the drawer (same names as the web console): Payments & Financials,
+// Pricing & Commission, Promotions & Marketing, Support & Complaints, Notifications,
+// Reports & Analytics and Settings & Security. Every figure comes from the backend admin API (no sample data).
 import React, { useCallback, useMemo, useState } from "react";
 import { View, Text, TextInput, ScrollView, TouchableOpacity, StyleSheet, Alert, RefreshControl, ActivityIndicator, Switch, Image, Platform, useWindowDimensions } from "../../ui/native";
 import * as ImagePicker from "expo-image-picker";
@@ -17,17 +17,25 @@ import {
   getAdminVehicleCategoryOptions, getAdminVehicleCategories, getAdminVehicleCategory, createVehicleCategory, updateVehicleCategory,
   setVehicleCategoryStatus, deleteVehicleCategory, uploadVehicleCategoryImage, removeVehicleCategoryImage,
   createFleetVehicle, updateFleetVehicle, removeFleetVehicle,
+  getPricingOverview, getPricingZones, getPricingRules, createPricingRule, updatePricingRule, editPricingRule,
+  publishPricingRule, deactivatePricingRule, deletePricingRule, simulateFare,
+  getTripChargeSettings, saveTripChargeSettings, updateAdminSettings,
+  createPricingZone, updatePricingZone, getRoadSections, createRoadSection, updateRoadSection, verifyRoadSection,
+  updatePricingSettings, getPricingHistory, getSignupSettings, saveSignupSettings, getContactSettings, saveContactSettings,
+  getAdminPolicyAcceptances, getAdminActionLog, getDocumentShares, revokeDocumentShare,
 } from "../../services/api";
 import { shareDocumentFile, shareLinkText } from "../../utils/documents";
 import { PolicyText } from "../../components/policies/PolicyUI";
+import { Pager, usePaged } from "../../components/Pager";
+import { AppPreferences } from "../../components/AppPreferences";
 
-const GREEN = "#078743";
-const TEXT = "#17212B";
-const MUTED = "#78858D";
-const BLUE = "#1976D2";
-const AMBER = "#D68A00";
-const RED = "#DC4444";
-const PURPLE = "#7C3AED";
+const GREEN = "#00566C";
+const TEXT = "#1F2A30";
+const MUTED = "#7A868C";
+const BLUE = "#00708A";
+const AMBER = "#B45309";
+const RED = "#B91C1C";
+const PURPLE = "#003D50";
 
 const STATUS_COLORS = {
   completed: GREEN, paid: GREEN, approved: GREEN, resolved: GREEN, active: GREEN, connected: GREEN,
@@ -96,11 +104,11 @@ function Stats({ items }) {
       {items.map((it) => (
         <View key={it.label} style={[s.cell, { width: cardWidth }]}>
         <View style={s.stat}>
-          <View style={[s.statIcon, { backgroundColor: (it.color || GREEN) + "1A" }]}>
-            <MaterialCommunityIcons name={it.icon} size={18} color={it.color || GREEN} />
+          <View style={s.statIcon}>
+            <MaterialCommunityIcons name={it.icon} size={17} color="#C9DCE2" />
           </View>
           <View style={s.statBody}>
-            <Text style={[s.statValue, { color: it.color || GREEN, fontSize: valueSize(it.value) }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{it.value}</Text>
+            <Text style={[s.statValue, { color: "#F5A800", fontSize: valueSize(it.value) }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{it.value}</Text>
             <Text style={s.statLabel} numberOfLines={2}>{it.label}</Text>
           </View>
         </View>
@@ -162,9 +170,9 @@ const Chips = ({ options, value, onChange, testID }) => (
   </ScrollView>
 );
 
-const SmallButton = ({ label, onPress, color = GREEN, outline, disabled, testID }) => (
-  <TouchableOpacity testID={testID} disabled={disabled} onPress={onPress} style={[s.smallBtn, outline ? { borderColor: color, borderWidth: 1 } : { backgroundColor: color }, disabled && { opacity: 0.5 }]}>
-    <Text style={[s.smallBtnText, { color: outline ? color : "#FFFFFF" }]}>{label}</Text>
+const SmallButton = ({ label, onPress, color = GREEN, outline, disabled, testID, compact }) => (
+  <TouchableOpacity testID={testID} disabled={disabled} onPress={onPress} style={[s.smallBtn, compact && s.smallBtnCompact, outline ? { borderColor: color, borderWidth: 1 } : { backgroundColor: color }, disabled && { opacity: 0.5 }]}>
+    <Text style={[s.smallBtnText, compact && s.smallBtnTextCompact, { color: outline ? color : "#FFFFFF" }]}>{label}</Text>
   </TouchableOpacity>
 );
 
@@ -174,10 +182,6 @@ const Field = ({ label, ...props }) => (
     <TextInput placeholderTextColor="#9AA5AB" style={[s.input, props.multiline && { height: 90, textAlignVertical: "top" }]} {...props} />
   </View>
 );
-
-const ShowMore = ({ total, shown, onPress }) => (total > shown ? (
-  <TouchableOpacity style={s.more} onPress={onPress}><Text style={s.moreText}>Show more ({total - shown})</Text></TouchableOpacity>
-) : null);
 
 // ---------- Payments & Finance ----------
 const loadFinance = async () => {
@@ -189,7 +193,6 @@ export function AdminFinanceScreen() {
   const state = useAdminData(loadFinance);
   const [busy, setBusy] = useState("");
   const [tab, setTab] = useState("withdrawals");
-  const [limit, setLimit] = useState(15);
   const { stats = {}, rides = [], withdrawals = [] } = state.data || {};
 
   const payments = useMemo(() => rides
@@ -220,6 +223,8 @@ export function AdminFinanceScreen() {
   };
 
   const pendingCount = withdrawals.filter((w) => w.status === "pending").length;
+  const pagedWithdrawals = usePaged(withdrawals, { resetKey: tab });
+  const pagedPayments = usePaged(payments, { resetKey: tab });
   return (
     <Page state={state} intro="Payments received, platform commission and driver payouts.">
       <Stats items={[
@@ -240,14 +245,14 @@ export function AdminFinanceScreen() {
           </View>
         </Section>
       ) : null}
-      <Chips value={tab} onChange={(v) => { setTab(v); setLimit(15); }} options={[
+      <Chips value={tab} onChange={setTab} options={[
         { value: "withdrawals", label: `Withdrawals (${pendingCount} pending)` },
         { value: "payments", label: `Ride payments (${payments.length})` },
       ]} />
       {tab === "withdrawals" ? (
         withdrawals.length ? (
           <>
-            {withdrawals.slice(0, limit).map((w) => (
+            {pagedWithdrawals.rows.map((w) => (
               <Row key={idOf(w)} icon="bank-transfer-out" title={`${rwf(w.amount)} · ${nameOf(w.driver) || w.driverName || "Driver"}`} sub={[methodLabel(w.method), w.account].filter(Boolean).join(" · ")} meta={when(w.createdAt)} status={w.status}>
                 {w.status === "pending" ? (
                   <View style={s.actions}>
@@ -257,22 +262,22 @@ export function AdminFinanceScreen() {
                 ) : null}
               </Row>
             ))}
-            <ShowMore total={withdrawals.length} shown={limit} onPress={() => setLimit((l) => l + 15)} />
+            <Pager paged={pagedWithdrawals} />
           </>
         ) : <Empty text="No withdrawal requests yet." />
       ) : payments.length ? (
         <>
-          {payments.slice(0, limit).map((r) => (
+          {pagedPayments.rows.map((r) => (
             <Row key={idOf(r)} icon="receipt" color={BLUE} title={`${rwf(r.amountPaid ?? r.fare)} · ${methodLabel(r.paymentMethod)}`} sub={[nameOf(r.passenger), nameOf(r.driver)].filter(Boolean).join(" → ")} meta={when(r.paidAt || r.updatedAt || r.createdAt)} status={r.paymentStatus} />
           ))}
-          <ShowMore total={payments.length} shown={limit} onPress={() => setLimit((l) => l + 15)} />
+          <Pager paged={pagedPayments} />
         </>
       ) : <Empty text="No ride payments yet." />}
     </Page>
   );
 }
 
-// ---------- Pricing & Promotions ----------
+// ---------- Pricing & Commission / Promotions & Marketing ----------
 const loadPromotions = async () => {
   const [promos, settings] = await Promise.all([getAdminPromotions(), getAdminSettings().catch(() => ({ data: null }))]);
   return { promos: promos.data || [], pricing: settings.data };
@@ -286,7 +291,13 @@ const promoStatus = (p) => {
   return "active";
 };
 
-export function AdminPromotionsScreen() {
+// Pricing & Commission: fares by location and the platform commission (web console: /pricing).
+export function AdminPricingScreen() {
+  return <AdminPromotionsScreen part="pricing" />;
+}
+
+// Promotions & Marketing: discount vouchers (web console: /promotions).
+export function AdminPromotionsScreen({ part = "promotions" }) {
   const state = useAdminData(loadPromotions);
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -318,13 +329,18 @@ export function AdminPromotionsScreen() {
 
   const activeCount = promos.filter((p) => promoStatus(p) === "active").length;
   const totalUses = promos.reduce((sum, p) => sum + Number(p.uses || 0), 0);
+  const pagedPromos = usePaged(promos);
+  const commission = pricing ? `${Math.round(Number(pricing.commissionRate || 0) * 100)}%` : "-";
+  if (part === "pricing") {
+    return <PricingTabs state={state} commission={commission} />;
+  }
   return (
-    <Page state={state} intro="Discount vouchers passengers can use, and the stored fare table.">
+    <Page state={state} intro="Discount vouchers for passengers.">
       <Stats items={[
         { label: "Vouchers", value: count(promos.length), icon: "ticket-percent-outline" },
         { label: "Active", value: count(activeCount), icon: "check-circle-outline", color: BLUE },
         { label: "Times used", value: count(totalUses), icon: "account-check-outline", color: PURPLE },
-        { label: "Commission", value: pricing ? `${Math.round(Number(pricing.commissionRate || 0) * 100)}%` : "-", icon: "percent-outline", color: AMBER },
+        { label: "Expired", value: count(promos.filter((p) => promoStatus(p) === "expired").length), icon: "calendar-remove-outline", color: AMBER },
       ]} />
       <Section title="Vouchers" right={form ? null : undefined}>
         {form ? (
@@ -347,30 +363,220 @@ export function AdminPromotionsScreen() {
             <Text style={s.addBtnText}>New voucher</Text>
           </TouchableOpacity>
         )}
-        {promos.length ? promos.map((p) => (
+        {promos.length ? pagedPromos.rows.map((p) => (
           <Row key={idOf(p) || p.code} icon="ticket-percent-outline" title={`${p.code} · ${promoText(p)}`} sub={p.title || p.campaign || ""}
             meta={[`Used ${count(p.uses)}${p.maxUses ? ` / ${count(p.maxUses)}` : ""}`, p.expiresAt ? `Valid until ${new Date(p.expiresAt).toLocaleDateString()}` : "No expiry date"].join(" · ")}
             status={promoStatus(p)} />
         )) : <Empty text="No vouchers yet." />}
+        <Pager paged={pagedPromos} />
       </Section>
-      {pricing?.categories?.length ? (
-        <Section title="Stored fare table">
-          <View style={s.card}>
-            {pricing.categories.map((c, i) => (
-              <View key={c.category} style={[s.kv, i > 0 && s.divider]}>
-                <Text style={[s.kvLabel, { textTransform: "capitalize" }]}>{c.category}</Text>
-                <Text style={s.kvValue} numberOfLines={1}>{rwf(c.baseFare)} + {rwf(c.pricePerKm)}/km</Text>
-              </View>
-            ))}
-            <Text style={s.note}>Minimum fare and extra fees are stored per category. Booking fares are still worked out by the app's own fare rules.</Text>
-          </View>
-        </Section>
-      ) : null}
     </Page>
   );
 }
 
-// ---------- Customer Support ----------
+// Waiting time and parking fees (same rules as the web console: Pricing & Commission > Waiting & parking).
+const WP_PARTS = [
+  { key: "pickupWaiting", title: "Waiting at pickup", text: "From the driver's “Arrived” until the trip starts.", fields: [["freeMinutes", "Free minutes"], ["feePerMinute", "Fee per minute (RWF)"], ["maxMinutes", "Most minutes charged"]] },
+  { key: "stopWaiting", title: "Waiting at stops", text: "Stops the driver times during the trip. Each stop has its own free minutes.", fields: [["freeMinutes", "Free minutes per stop"], ["feePerMinute", "Fee per minute (RWF)"], ["maxMinutes", "Most minutes charged"]] },
+  { key: "parking", title: "Parking fees", text: "Paid by the driver, added to the fare at cost. No commission is taken on parking.", fields: [["maxPerTrip", "Most per trip (RWF)"], ["maxEntries", "Most fees per trip"], ["receiptRequiredAbove", "Receipt photo above (RWF)"]] },
+];
+function WaitingParkingSettings() {
+  const [v, setV] = useState(null);
+  const [saved, setSaved] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useFocusEffect(useCallback(() => {
+    getTripChargeSettings().then((r) => { setV(r.data); setSaved(r.data); setError(""); }).catch((e) => setError(e.message || "Could not load"));
+  }, []));
+  const changed = v && JSON.stringify(v) !== JSON.stringify(saved);
+  const set = (part, key, val) => setV((x) => ({ ...x, [part]: { ...x[part], [key]: val } }));
+  const save = async () => {
+    setBusy(true);
+    try {
+      const body = {};
+      for (const p of WP_PARTS) {
+        body[p.key] = { ...v[p.key] };
+        for (const [f] of p.fields) body[p.key][f] = Number(String(v[p.key][f]).replace(",", "."));
+      }
+      const r = await saveTripChargeSettings({ ...body, categories: v.categories });
+      setV(r.data); setSaved(r.data);
+      Alert.alert("Saved", "Waiting & parking rules apply to new bookings.");
+    } catch (e) {
+      Alert.alert("Could not save", e.message || "Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Section title="Waiting & parking" right={v ? WP_PARTS.filter((p) => v[p.key]?.enabled).length ? "On" : "Off" : ""}>
+      {error ? <Text style={s.errorText}>{error}</Text> : null}
+      {!v ? (!error ? <ActivityIndicator color={GREEN} /> : null) : (
+        <View style={s.card}>
+          {WP_PARTS.map((p, i) => (
+            <View key={p.key} style={i > 0 && [s.divider, { paddingTop: 10, marginTop: 6 }]}>
+              <View style={s.switchRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.kvValue}>{p.title}</Text>
+                  <Text style={s.note}>{p.text}</Text>
+                </View>
+                <Switch value={!!v[p.key].enabled} onValueChange={(on) => set(p.key, "enabled", on)} testID={`wp-${p.key}`} />
+              </View>
+              {v[p.key].enabled ? p.fields.map(([f, label]) => (
+                <Field key={f} label={label} value={String(v[p.key][f] ?? "")} onChangeText={(t) => set(p.key, f, t.replace(/[^\d.]/g, ""))} keyboardType="numeric" placeholder="0" />
+              )) : null}
+            </View>
+          ))}
+          <Text style={s.note}>Rides keep the rules shown when they were booked. Fees per vehicle category can be set on the web console.</Text>
+          <View style={s.actions}>
+            <SmallButton label={busy ? "Saving..." : "Save rules"} disabled={busy || !changed} onPress={save} testID="wp-save" />
+            {changed ? <SmallButton label="Undo" color={MUTED} outline onPress={() => setV(saved)} /> : null}
+          </View>
+        </View>
+      )}
+    </Section>
+  );
+}
+
+// Location-based pricing: the same zones, versioned rules and engine as the web console.
+// Prices for Kigali City and the four provinces; drafts are published with a confirmation.
+const P_FIELDS = [["baseFare", "Base fare (RWF)"], ["pricePerKm", "Price per km (RWF)"], ["pricePerMinute", "Price per minute (RWF)"], ["minimumFare", "Minimum fare (RWF)"]];
+const PERIOD = { day: "Daytime", night: "Night", lateNight: "Late night" };
+function LocationPricing() {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const [region, setRegion] = useState("kigali");
+  const [form, setForm] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [sim, setSim] = useState({ from: "Nyarugenge", to: "Gasabo", result: null, loading: false, error: "" });
+  const load = useCallback(async () => {
+    try {
+      const [o, z, r] = await Promise.all([getPricingOverview(), getPricingZones(), getPricingRules()]);
+      setData({ ov: o.data, zones: z.data || [], rules: r.data || [] }); setError("");
+    } catch (e) { setError(e.message || "Could not load pricing."); }
+  }, []);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+  const pagedRules = usePaged(useMemo(() => {
+    if (!data) return [];
+    const ids = new Set(data.zones.filter((z) => z.region === region).map((z) => z._id));
+    return data.rules.filter((r) => ids.has(r.zone) && r.status !== "inactive").sort((a, b) => (a.status === b.status ? a.name.localeCompare(b.name) : a.status === "published" ? -1 : 1));
+  }, [data, region]));
+  if (error) return <Section title="Location pricing"><View style={s.card}><Text style={s.note}>{error}</Text><SmallButton label="Try again" onPress={load} /></View></Section>;
+  if (!data) return <Section title="Location pricing"><ActivityIndicator color={GREEN} /></Section>;
+  const { ov, zones } = data;
+  const reg = ov.regions.find((r) => r.key === region) || ov.regions[0];
+  const zoneName = (id) => zones.find((z) => z._id === id)?.name || "";
+  const run = async (key, fn, done) => { setBusy(key); try { await fn(); await load(); if (done) Alert.alert(done); } catch (e) { Alert.alert("Could not save", e.message || "Please try again."); } finally { setBusy(""); } };
+
+  const save = async (publish) => {
+    const prices = {};
+    for (const [k, label] of P_FIELDS) {
+      const v = String(form.prices[k] ?? "").trim();
+      const n = v === "" ? 0 : Number(v);
+      if (!Number.isFinite(n) || n < 0) { Alert.alert("Check the prices", `${label} must be a number.`); return; }
+      prices[k] = n;
+    }
+    const night = Number(form.nightPercent || 0);
+    const body = { name: form.name.trim(), zone: form.zone, category: form.category || "*", prices: { ...(form.base?.prices || {}), ...prices }, time: { ...(form.base?.time || {}), night: { ...(form.base?.time?.night || { start: "21:00", end: "05:00", fixed: 0 }), enabled: night > 0, percent: night } } };
+    const go = () => run("save", async () => {
+      const saved = form._id ? await updatePricingRule(form._id, body) : await createPricingRule(body);
+      if (publish) await publishPricingRule(saved.data._id);
+      setForm(null);
+    }, publish ? "Prices published" : "Draft saved");
+    if (publish) confirmAsk("Publish prices", `New bookings in ${zoneName(form.zone)} will use these prices. Bookings already made keep their price.`, "Publish", go);
+    else go();
+  };
+  const openEditor = (r) => setForm({ _id: r._id, base: r, name: r.name, zone: r.zone, category: r.category, prices: Object.fromEntries(P_FIELDS.map(([k]) => [k, String(r.prices?.[k] ?? "")])), nightPercent: r.time?.night?.enabled ? String(r.time.night.percent || 0) : "" });
+  const newVersion = (r) => run(`edit:${r._id}`, async () => { const d = await editPricingRule(r._id); openEditor(d.data); });
+
+  const simulate = async () => {
+    const a = ov.districts.find((d) => d.name === sim.from); const b = ov.districts.find((d) => d.name === sim.to);
+    if (!a || !b || a.name === b.name) { Alert.alert("Choose two districts", "Pick a different pickup and destination."); return; }
+    setSim((x) => ({ ...x, loading: true, error: "", result: null }));
+    const date = new Date(Date.now() + 2 * 3600000).toISOString().slice(0, 10);
+    try {
+      const r = await simulateFare({ pickup: { address: a.name, latitude: a.latitude, longitude: a.longitude }, dropoff: { address: b.name, latitude: b.latitude, longitude: b.longitude }, variants: [{ label: "Day", at: `${date}T12:00:00+02:00` }, { label: "Night", at: `${date}T22:30:00+02:00` }] });
+      setSim((x) => ({ ...x, loading: false, result: r.data }));
+    } catch (e) { setSim((x) => ({ ...x, loading: false, error: e.message || "Could not calculate." })); }
+  };
+  const districtsIn = (key) => ov.districts.filter((d) => d.region === key).map((d) => ({ value: d.name, label: d.name }));
+
+  return (
+    <>
+      <Section title="Location pricing" right={ov.status === "live" ? "Zone prices in use" : "Category prices in use"}>
+        <View style={s.card} testID="pricing-summary">
+          <View style={s.kv}><Text style={s.kvLabel}>Active price rules</Text><Text style={s.kvValue}>{count(ov.activeRules)}</Text></View>
+          <View style={[s.kv, s.divider]}><Text style={s.kvLabel}>Drafts</Text><Text style={s.kvValue}>{count(ov.draftRules)}</Text></View>
+          <View style={[s.kv, s.divider]}><Text style={s.kvLabel}>Zones / road sections</Text><Text style={s.kvValue}>{count(ov.zones)} / {count(ov.roadSections)}</Text></View>
+          <View style={[s.kv, s.divider]}><Text style={s.kvLabel}>Route service</Text><Text style={s.kvValue} numberOfLines={1}>{ov.routing?.provider === "none" ? "Not configured" : ov.routing?.provider === "google" ? "Google" : "OSRM"}</Text></View>
+          {ov.routing?.provider === "none" ? <Text style={[s.note, { color: AMBER }]}>No route service on the server: distances are estimated and shown to passengers as approximate{ov.routing.allowApproximateRoutes ? "" : ", and bookings are refused"}.</Text> : null}
+          <Text style={s.note}>Zones, road sections, history and commission are in the tabs above. The web console uses the same prices.</Text>
+        </View>
+        <Chips testID="pricing-region" value={region} onChange={(v) => { setRegion(v); setForm(null); }} options={ov.regions.map((r) => ({ value: r.key, label: `${r.name} (${r.rules})` }))} />
+        {form ? (
+          <View style={s.card} testID="pricing-form">
+            <Field label="Rule name" value={form.name} onChangeText={(v) => setForm((f) => ({ ...f, name: v }))} placeholder={`e.g. ${reg.name} – standard`} testID="pricing-name" />
+            <Text style={s.fieldLabel}>Zone</Text>
+            <Chips value={form.zone} onChange={(v) => setForm((f) => ({ ...f, zone: v }))} options={zones.filter((z) => z.region === region && z.active !== false).map((z) => ({ value: z._id, label: z.name }))} />
+            {P_FIELDS.map(([k, label]) => <Field key={k} label={label} value={form.prices[k]} onChangeText={(v) => setForm((f) => ({ ...f, prices: { ...f.prices, [k]: v } }))} keyboardType="numeric" placeholder="0" testID={`pricing-${k}`} />)}
+            <Field label="Night increase 21:00–05:00 (%)" value={form.nightPercent} onChangeText={(v) => setForm((f) => ({ ...f, nightPercent: v }))} keyboardType="numeric" placeholder="0 = no night charge" />
+            <Text style={s.note}>{form.base?.replaces ? "New version: the published prices stay in use until you publish this one." : "Applies to all vehicle categories. Category-specific rules can be added in the web console."}</Text>
+            <View style={s.actions}>
+              <SmallButton label={busy === "save" ? "Saving..." : "Publish"} disabled={!!busy} onPress={() => save(true)} testID="pricing-publish" />
+              <SmallButton label="Save draft" color={BLUE} outline disabled={!!busy} onPress={() => save(false)} testID="pricing-draft" />
+              <SmallButton label="Cancel" color={MUTED} outline onPress={() => setForm(null)} />
+            </View>
+          </View>
+        ) : (
+          <TouchableOpacity style={s.addBtn} onPress={() => setForm({ name: "", zone: reg.zoneId, category: "*", prices: { baseFare: "", pricePerKm: "", pricePerMinute: "0", minimumFare: "" }, nightPercent: "" })} testID="pricing-new">
+            <MaterialCommunityIcons name="plus" size={18} color="#FFFFFF" />
+            <Text style={s.addBtnText}>Add prices for {reg.name}</Text>
+          </TouchableOpacity>
+        )}
+        {pagedRules.rows.length ? pagedRules.rows.map((r) => (
+          <Row key={r._id} icon="tag-outline" title={r.name} status={r.status}
+            sub={`${zoneName(r.zone)} · ${r.category === "*" ? "All categories" : r.category}${r.version ? ` · v${r.version}` : ""}`}
+            meta={`${rwf(r.prices?.baseFare)} + ${rwf(r.prices?.pricePerKm)}/km · min ${rwf(r.prices?.minimumFare)}${r.time?.night?.enabled ? ` · night +${r.time.night.percent}%` : ""}`}>
+            <View style={s.actions}>
+              {r.status === "draft" ? <>
+                <SmallButton compact label="Edit" color={BLUE} outline onPress={() => openEditor(r)} />
+                <SmallButton compact label="Publish" disabled={!!busy} onPress={() => confirmAsk("Publish prices", `Publish “${r.name}”? Bookings already made keep their price.`, "Publish", () => run(`pub:${r._id}`, () => publishPricingRule(r._id), "Prices published"))} />
+                <SmallButton compact label="Delete" color={RED} outline disabled={!!busy} onPress={() => confirmAsk("Delete draft", `Delete the draft “${r.name}”?`, "Delete", () => run(`del:${r._id}`, () => deletePricingRule(r._id), "Draft deleted"), true)} />
+              </> : <>
+                <SmallButton compact label="Edit (new version)" color={BLUE} outline disabled={!!busy} onPress={() => newVersion(r)} />
+                <SmallButton compact label="Deactivate" color={RED} outline disabled={!!busy} onPress={() => confirmAsk("Deactivate prices", `Deactivate “${r.name}”? New bookings will use the category prices. Existing bookings do not change.`, "Deactivate", () => run(`off:${r._id}`, () => deactivatePricingRule(r._id), "Prices deactivated"), true)} />
+              </>}
+            </View>
+          </Row>
+        )) : <Empty text={`No prices set for ${reg.name}. Each vehicle category's own prices are used.`} />}
+        <Pager paged={pagedRules} />
+      </Section>
+
+      <Section title="Fare simulator">
+        <View style={s.card}>
+          <Text style={s.fieldLabel}>Pickup district</Text>
+          <Chips value={sim.from} onChange={(v) => setSim((x) => ({ ...x, from: v }))} options={districtsIn(region).concat(ov.districts.filter((d) => d.region !== region).map((d) => ({ value: d.name, label: d.name })))} />
+          <Text style={s.fieldLabel}>Destination district</Text>
+          <Chips value={sim.to} onChange={(v) => setSim((x) => ({ ...x, to: v }))} options={ov.districts.map((d) => ({ value: d.name, label: d.name }))} />
+          <View style={s.actions}><SmallButton label={sim.loading ? "Calculating..." : "Calculate day and night fares"} disabled={sim.loading} onPress={simulate} testID="pricing-simulate" /></View>
+          {sim.error ? <Text style={[s.note, { color: RED }]}>{sim.error}</Text> : null}
+          {sim.result ? (
+            <View testID="pricing-sim-result">
+              <Text style={s.note}>{sim.result[0].route.distanceKm} km · about {sim.result[0].route.durationMin} min{sim.result[0].route.approximate ? " · approximate distance" : ""}</Text>
+              {sim.result[0].fares.map((f, i) => (
+                <View key={f.category.key} style={[{ paddingVertical: 8 }, i > 0 && s.divider]}>
+                  <Text style={[s.kvLabel, { fontWeight: "700", color: TEXT }]} numberOfLines={1}>{f.category.name}</Text>
+                  <Text style={[s.kvLabel, { marginTop: 2 }]} numberOfLines={2}>{sim.result.map((v) => `${PERIOD[v.fares[i]?.period] || v.label}: ${rwf(v.fares[i]?.total)}`).join("  ·  ")}</Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      </Section>
+    </>
+  );
+}
+
+// ---------- Support & Complaints ----------
 const loadSupport = async () => (await getAdminComplaints()).data || [];
 const SUPPORT_FILTERS = ["all", "open", "investigating", "escalated", "resolved"];
 
@@ -398,6 +604,7 @@ export function AdminSupportScreen() {
   };
 
   const by = (st) => list.filter((c) => c.status === st).length;
+  const pagedTickets = usePaged(shown, { resetKey: filter });
   return (
     <Page state={state} intro="Complaints, lost items and payment disputes from passengers and drivers.">
       <Stats items={[
@@ -407,7 +614,7 @@ export function AdminSupportScreen() {
         { label: "Resolved", value: count(by("resolved")), icon: "check-circle-outline" },
       ]} />
       <Chips value={filter} onChange={setFilter} options={SUPPORT_FILTERS.map((f) => ({ value: f, label: f === "all" ? `All (${list.length})` : f.charAt(0).toUpperCase() + f.slice(1) }))} />
-      {shown.length ? shown.map((c) => (
+      {shown.length ? pagedTickets.rows.map((c) => (
         <Row key={idOf(c)} icon="headset" color={BLUE} title={`${String(c.type || "complaint").replace(/-/g, " ")} · ${c.reportedByName || "User"}`} sub={c.description} meta={when(c.createdAt)} status={c.status}>
           {c.resolution ? <Text style={s.resolution}>Resolution: {c.resolution}</Text> : null}
           {c.status !== "resolved" ? (
@@ -422,6 +629,7 @@ export function AdminSupportScreen() {
           ) : null}
         </Row>
       )) : <Empty text="No support requests here." />}
+      <Pager paged={pagedTickets} />
     </Page>
   );
 }
@@ -465,6 +673,7 @@ export function AdminNotificationsScreen() {
     ]);
   };
 
+  const pagedSent = usePaged(sent, { size: 5 });
   return (
     <Page state={state} intro="Send an in-app notification to passengers, drivers or everyone.">
       <View style={s.card}>
@@ -483,86 +692,28 @@ export function AdminNotificationsScreen() {
       </View>
       {sent.length ? (
         <Section title="Sent in this session">
-          {sent.map((n) => <Row key={n.id} icon="bell-check-outline" title={n.title} sub={`${n.audience} · ${n.recipients} account(s)`} meta={when(n.at)} />)}
+          {pagedSent.rows.map((n) => <Row key={n.id} icon="bell-check-outline" title={n.title} sub={`${n.audience} · ${n.recipients} account(s)`} meta={when(n.at)} />)}
+          <Pager paged={pagedSent} />
         </Section>
       ) : null}
     </Page>
   );
 }
 
-// ---------- Reports & Analytics ----------
-const loadReports = async () => {
-  const [stats, rides] = await Promise.all([getAdminStats(), getAdminRides()]);
-  return { stats: stats.data || {}, rides: rides.data || [] };
-};
+// ---------- Reports ----------
 
+// Reports: download any report as PDF or Excel, with filters. The charts are on Home > Performance.
 export function AdminReportsScreen() {
-  const state = useAdminData(loadReports);
-  const { stats = {}, rides = [] } = state.data || {};
-  const total = stats.totalBookings || 0;
-  const pct = (n) => (total ? `${Math.round((n / total) * 100)}%` : "0%");
-  const statusRows = useMemo(() => {
-    const m = {};
-    rides.forEach((r) => { m[r.status] = (m[r.status] || 0) + 1; });
-    return Object.entries(m).sort((a, b) => b[1] - a[1]);
-  }, [rides]);
-  const categoryRows = useMemo(() => {
-    const m = {};
-    rides.forEach((r) => { const k = r.vehicleType || r.category || "car"; m[k] = (m[k] || 0) + 1; });
-    return Object.entries(m).sort((a, b) => b[1] - a[1]);
-  }, [rides]);
-  const months = (stats.monthlyRevenue || []).slice(-12).reverse();
-  const maxMonth = Math.max(...months.map((m) => m.revenue || 0), 1);
-  const avgFare = stats.completedRides ? Math.round((stats.totalRevenue || 0) / stats.completedRides) : 0;
-
-  return (
-    <Page state={state} intro="Bookings, revenue and usage worked out from the live data.">
-      <Stats items={[
-        { label: "Total Bookings", value: count(total), icon: "calendar-check-outline", color: BLUE },
-        { label: "Completion rate", value: pct(stats.completedRides || 0), icon: "flag-checkered" },
-        { label: "Cancellation rate", value: pct(stats.cancelledRides || 0), icon: "close-circle-outline", color: RED },
-        { label: "Average fare", value: rwf(avgFare), icon: "cash", color: PURPLE },
-        { label: "Passengers", value: count(stats.totalPassengers), icon: "account-group-outline" },
-        { label: "Drivers", value: count(stats.totalDrivers), icon: "card-account-details-outline", color: BLUE },
-      ]} />
-      <Section title="Revenue by month">
-        <View style={s.card}>
-          {months.length ? months.map((m, i) => (
-            <View key={m.label} style={[s.barRow, i > 0 && s.divider]}>
-              <Text style={s.barLabel}>{m.label}</Text>
-              <View style={s.barTrack}><View style={[s.barFill, { width: `${Math.max(((m.revenue || 0) / maxMonth) * 100, 2)}%` }]} /></View>
-              <Text style={s.barValue} numberOfLines={1}>{rwf(m.revenue)}</Text>
-            </View>
-          )) : <Text style={s.note}>No completed rides with revenue yet.</Text>}
-        </View>
-      </Section>
-      <Section title="Rides by status">
-        <View style={s.card}>
-          {statusRows.length ? statusRows.map(([st, n], i) => (
-            <View key={st} style={[s.kv, i > 0 && s.divider]}>
-              <Badge status={st} />
-              <Text style={s.kvValue}>{count(n)}</Text>
-            </View>
-          )) : <Text style={s.note}>No rides yet.</Text>}
-        </View>
-      </Section>
-      {categoryRows.length ? (
-        <Section title="Rides by vehicle type">
-          <View style={s.card}>
-            {categoryRows.map(([k, n], i) => (
-              <View key={k} style={[s.kv, i > 0 && s.divider]}>
-                <Text style={[s.kvLabel, { textTransform: "capitalize" }]}>{k}</Text>
-                <Text style={s.kvValue}>{count(n)}</Text>
-              </View>
-            ))}
-          </View>
-        </Section>
-      ) : null}
-    </Page>
-  );
+  return <ReportsDownload />;
 }
 
-// ---------- Security & Permissions ----------
+const loadReportOptions = async () => ({ options: (await getDocumentOptions()).data });
+function ReportsDownload() {
+  const state = useAdminData(loadReportOptions);
+  return <Page state={state} intro="Download any report as PDF or Excel. Files are kept in Bills & statements.">{state.data?.options ? <ReportsPanel options={state.data.options} /> : null}</Page>;
+}
+
+// ---------- Settings & Security: security tab ----------
 const loadSecurity = async () => {
   const [users, logs] = await Promise.all([getAdminUsers(), getAdminAuditLogs().catch(() => ({ data: [] }))]);
   return { users: users.data || [], logs: logs.data || [] };
@@ -570,7 +721,6 @@ const loadSecurity = async () => {
 
 export function AdminSecurityScreen() {
   const state = useAdminData(loadSecurity);
-  const [limit, setLimit] = useState(20);
   const { users = [], logs = [] } = state.data || {};
   const admins = users.filter((u) => u.role === "admin");
   const roleCount = (r) => users.filter((u) => u.role === r).length;
@@ -579,6 +729,8 @@ export function AdminSecurityScreen() {
     return history.map((h, i) => ({ key: `${idOf(r)}-${i}`, ride: idOf(r).slice(-6), status: h.status, by: h.by || "system", at: h.at, note: h.note }));
   }).sort((a, b) => new Date(b.at) - new Date(a.at)), [logs]);
 
+  const pagedAdmins = usePaged(admins);
+  const pagedEvents = usePaged(events);
   return (
     <Page state={state} intro="Who can do what, and a log of recent ride status changes.">
       <Stats items={[
@@ -588,7 +740,8 @@ export function AdminSecurityScreen() {
         { label: "Unverified drivers", value: count(users.filter((u) => u.role === "driver" && !u.isVerified).length), icon: "account-alert-outline", color: AMBER },
       ]} />
       <Section title="Administrator accounts">
-        {admins.length ? admins.map((a) => <Row key={idOf(a)} icon="shield-account-outline" color={RED} title={a.name || "Admin"} sub={[a.email, a.phone].filter(Boolean).join(" · ")} meta={a.createdAt ? `Since ${new Date(a.createdAt).toLocaleDateString()}` : ""} />) : <Empty text="No admin accounts found." />}
+        {admins.length ? pagedAdmins.rows.map((a) => <Row key={idOf(a)} icon="shield-account-outline" color={RED} title={a.name || "Admin"} sub={[a.email, a.phone].filter(Boolean).join(" · ")} meta={a.createdAt ? `Since ${new Date(a.createdAt).toLocaleDateString()}` : ""} />) : <Empty text="No admin accounts found." />}
+        <Pager paged={pagedAdmins} />
       </Section>
       <Section title="Role permissions">
         <View style={s.card}>
@@ -608,8 +761,8 @@ export function AdminSecurityScreen() {
       <Section title="Activity log" right={`${events.length}`}>
         {events.length ? (
           <>
-            {events.slice(0, limit).map((e) => <Row key={e.key} icon="history" color={MUTED} title={`Ride …${e.ride}`} sub={[`by ${e.by}`, e.note].filter(Boolean).join(" · ")} meta={when(e.at)} status={e.status} />)}
-            <ShowMore total={events.length} shown={limit} onPress={() => setLimit((l) => l + 20)} />
+            {pagedEvents.rows.map((e) => <Row key={e.key} icon="history" color={MUTED} title={`Ride …${e.ride}`} sub={[`by ${e.by}`, e.note].filter(Boolean).join(" · ")} meta={when(e.at)} status={e.status} />)}
+            <Pager paged={pagedEvents} />
           </>
         ) : <Empty text="No activity yet." />}
       </Section>
@@ -617,7 +770,7 @@ export function AdminSecurityScreen() {
   );
 }
 
-// ---------- System Settings ----------
+// ---------- Settings & Security: settings tab ----------
 const loadSettings = async () => {
   const [stats, config, pricing] = await Promise.all([
     getAdminStats(),
@@ -637,6 +790,8 @@ export function AdminSettingsScreen() {
 
   return (
     <Page state={state} intro="How the platform is connected and configured right now.">
+      <ContactSettingsPanel />
+      <SignupSettingsPanel />
       <Section title="Server">
         <View style={s.card}>
           {[
@@ -690,6 +845,19 @@ export function AdminSettingsScreen() {
   );
 }
 
+// ---------- Settings & Security (one section, as on the web console) ----------
+export function AdminSettingsSecurityScreen() {
+  const [tab, setTab] = useState("app");
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={s.tabBar}>
+        <Chips value={tab} onChange={setTab} testID="settings-tab" options={[{ value: "app", label: "Language & display" }, { value: "settings", label: "Settings" }, { value: "security", label: "Security" }]} />
+      </View>
+      {tab === "app" ? <ScrollView><AppPreferences /></ScrollView> : tab === "settings" ? <AdminSettingsScreen /> : <AdminSecurityScreen />}
+    </View>
+  );
+}
+
 // ---------- Policies & Rules ----------
 const loadPolicies = async () => (await getAdminPolicies()).data || [];
 const POLICY_TYPES = [
@@ -706,6 +874,7 @@ export function AdminPoliciesScreen() {
   const state = useAdminData(loadPolicies);
   const [type, setType] = useState("privacy");
   const [form, setForm] = useState(null); // { ...fields, _id? }
+  const [accepts, setAccepts] = useState(null);
   const [preview, setPreview] = useState(null);
   const [busy, setBusy] = useState("");
   const policies = state.data || [];
@@ -758,6 +927,7 @@ export function AdminPoliciesScreen() {
 
   const edit = (p) => setForm({ _id: p._id, type: p.type, title: p.title || "", summary: p.summary || "", body: p.body || "", audience: p.audience || "all", requiresAcceptance: p.requiresAcceptance !== false });
 
+  const pagedPolicies = usePaged(ofType, { resetKey: type });
   if (preview) {
     return (
       <ScrollView style={s.page} contentContainerStyle={s.pageContent}>
@@ -819,9 +989,10 @@ export function AdminPoliciesScreen() {
         </TouchableOpacity>
       )}
 
+      {accepts ? <PolicyAcceptances policy={accepts} onClose={() => setAccepts(null)} /> : null}
       <Chips value={type} onChange={setType} options={POLICY_TYPES} />
       <Section title={POLICY_TYPES.find((t) => t.value === type)?.label} right={`${ofType.length} version${ofType.length === 1 ? "" : "s"}`}>
-        {ofType.length ? ofType.map((p) => (
+        {ofType.length ? pagedPolicies.rows.map((p) => (
           <Row key={p._id} icon={POLICY_TYPES.find((t) => t.value === p.type)?.icon} title={p.title}
             sub={p.status === "draft" ? `Draft · updated ${when(p.updatedAt)}` : `Version ${p.version} · published ${when(p.publishedAt)}`}
             meta={`${AUDIENCE_LABEL[p.audience] || "Everyone"} · ${p.requiresAcceptance !== false ? "acceptance required" : "for information"}${p.status !== "draft" ? ` · accepted by ${count(p.acceptances)}` : ""}`}
@@ -835,14 +1006,374 @@ export function AdminPoliciesScreen() {
                   <SmallButton label="Delete" color={RED} outline onPress={() => remove(p)} disabled={!!busy} />
                 </>
               ) : (
-                <SmallButton label="New version from this" outline disabled={!!busy}
-                  onPress={() => run(`dup-${p._id}`, async () => { const r = await duplicateAdminPolicy(p._id); edit(r.data); })} />
+                <>
+                  <SmallButton label="New version from this" outline disabled={!!busy}
+                    onPress={() => run(`dup-${p._id}`, async () => { const r = await duplicateAdminPolicy(p._id); edit(r.data); })} />
+                  <SmallButton label={`Accepted (${count(p.acceptances)})`} color={BLUE} outline onPress={() => setAccepts(p)} />
+                </>
               )}
             </View>
           </Row>
         )) : <Empty text="Nothing written yet. Tap New draft to start." />}
+        <Pager paged={pagedPolicies} />
       </Section>
+      <PolicyChangeLog />
     </Page>
+  );
+}
+
+// ---------- Pricing & commission: the same parts as the web console ----------
+const PRICING_TABS = [{ value: "prices", label: "Prices" }, { value: "zones", label: "Zones" }, { value: "roads", label: "Roads" }, { value: "history", label: "History" }, { value: "settings", label: "Settings" }];
+function PricingTabs({ state, commission }) {
+  const [tab, setTab] = useState("prices");
+  return (
+    <Page state={state} intro={`Fares by location, zones, road conditions and commission (${commission}). Same prices as the web console.`}>
+      <Chips value={tab} onChange={setTab} options={PRICING_TABS} testID="pricing-tab" />
+      {tab === "prices" ? <><WaitingParkingSettings /><LocationPricing /></> : null}
+      {tab === "zones" ? <ZonesPanel /> : null}
+      {tab === "roads" ? <RoadsPanel /> : null}
+      {tab === "history" ? <PricingHistoryPanel /> : null}
+      {tab === "settings" ? <PricingSettingsPanel onSaved={state.reload} /> : null}
+    </Page>
+  );
+}
+
+// Loads once, with a retry; `reload` refreshes after a change.
+function usePart(fn) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const reload = useCallback(async () => { try { setData(await fn()); setError(""); } catch (e) { setError(e.message || "Could not load."); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { reload(); }, [reload]);
+  return { data, error, reload };
+}
+const PartState = ({ part, title }) => (part.error
+  ? <Section title={title}><View style={s.card}><Text style={s.note}>{part.error}</Text><SmallButton label="Try again" onPress={part.reload} /></View></Section>
+  : <Section title={title}><ActivityIndicator color={GREEN} /></Section>);
+const parsePoints = (text) => String(text || "").split(/\n+/).map((l) => l.trim()).filter(Boolean).map((l) => { const [lat, lng] = l.split(/[\s,;]+/).map(Number); return [lng, lat]; });
+const pointsText = (pts) => (pts || []).map(([lng, lat]) => `${lat}, ${lng}`).join("\n");
+const LEVELS = [{ value: "district", label: "District" }, { value: "sector", label: "Sector" }, { value: "custom", label: "Custom area" }];
+const LEVEL_NAME = { region: "Province / City", district: "District", sector: "Sector", custom: "Custom area" };
+
+function ZonesPanel() {
+  const part = usePart(async () => { const [o, z, r] = await Promise.all([getPricingOverview(), getPricingZones(), getPricingRules()]); return { ov: o.data, zones: z.data || [], rules: r.data || [] }; });
+  const [region, setRegion] = useState("");
+  const [form, setForm] = useState(null);
+  const [busy, setBusy] = useState("");
+  const list = useMemo(() => (part.data?.zones || []).filter((z) => !region || z.region === region)
+    .sort((a, b) => a.region.localeCompare(b.region) || (a.level === "region" ? -1 : b.level === "region" ? 1 : a.name.localeCompare(b.name))), [part.data, region]);
+  const paged = usePaged(list, { resetKey: region });
+  if (!part.data) return <PartState part={part} title="Zones" />;
+  const { ov, rules } = part.data;
+  const published = (id) => rules.filter((r) => r.zone === id && r.status === "published").length;
+  const area = (z) => (z.shape?.type === "circle" ? `Circle of ${z.shape.radiusKm} km` : z.shape?.type === "polygon" ? `Drawn area (${z.shape.points?.length || 0} points)` : [z.sector, z.district, ov.regions.find((r) => r.key === z.region)?.name].filter(Boolean).join(", "));
+  const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
+  const open = (z = {}) => setForm({ _id: z._id, name: z.name || "", nameRw: z.nameRw || "", level: z.level || "district", region: z.region || region || "kigali", district: z.district || "", sector: z.sector || "", priority: String(z.priority || 0), shapeType: z.shape?.type || "admin", lat: String(z.shape?.center?.[1] ?? ""), lng: String(z.shape?.center?.[0] ?? ""), radiusKm: String(z.shape?.radiusKm ?? 1), points: pointsText(z.shape?.points) });
+  const save = async () => {
+    const f = form;
+    if (f.name.trim().length < 2) { Alert.alert("Name", "Give the zone a name."); return; }
+    const shape = f.shapeType === "circle" ? { type: "circle", center: [Number(f.lng), Number(f.lat)], radiusKm: Number(f.radiusKm) } : f.shapeType === "polygon" ? { type: "polygon", points: parsePoints(f.points) } : { type: "admin" };
+    const body = { name: f.name.trim(), nameRw: f.nameRw.trim(), level: f.level, region: f.region, district: f.level === "custom" ? "" : f.district, sector: f.level === "sector" ? f.sector.trim() : "", priority: Number(f.priority) || 0, shape };
+    setBusy("save");
+    try { if (f._id) await updatePricingZone(f._id, body); else await createPricingZone(body); setForm(null); await part.reload(); Alert.alert("Zone saved"); }
+    catch (e) { Alert.alert("Could not save the zone", e.message || "Please try again."); } finally { setBusy(""); }
+  };
+  const toggle = (z) => confirmAsk(z.active === false ? "Switch zone on" : "Switch zone off",
+    `${z.active === false ? "Switch on" : "Switch off"} “${z.name}”? ${z.active === false ? "Its published prices apply again." : "Trips there will use the district or province prices instead."}`,
+    z.active === false ? "Switch on" : "Switch off",
+    async () => { setBusy(z._id); try { await updatePricingZone(z._id, { active: z.active === false }); await part.reload(); } catch (e) { Alert.alert("Could not update", e.message || "Please try again."); } finally { setBusy(""); } }, z.active !== false);
+  return (
+    <Section title="Zones" right={`${list.length}`}>
+      <Chips value={region} onChange={setRegion} options={[{ value: "", label: "All" }, ...ov.regions.map((r) => ({ value: r.key, label: r.name }))]} />
+      <Text style={s.note}>The most specific zone wins: custom areas, then sectors, districts and the province or Kigali City.</Text>
+      {form ? (
+        <View style={s.card} testID="zone-form">
+          <Field label="Name" value={form.name} onChangeText={set("name")} placeholder="e.g. Kigali Airport area" />
+          <Field label="Name in Kinyarwanda (optional)" value={form.nameRw} onChangeText={set("nameRw")} />
+          <Text style={s.fieldLabel}>Level</Text>
+          <Chips value={form.level} onChange={(v) => setForm((f) => ({ ...f, level: v, shapeType: v === "custom" && f.shapeType === "admin" ? "circle" : f.shapeType }))} options={LEVELS} />
+          <Text style={s.fieldLabel}>Province / City</Text>
+          <Chips value={form.region} onChange={(v) => setForm((f) => ({ ...f, region: v, district: "" }))} options={ov.regions.map((r) => ({ value: r.key, label: r.name }))} />
+          {form.level !== "custom" ? <>
+            <Text style={s.fieldLabel}>District</Text>
+            <Chips value={form.district} onChange={set("district")} options={(ov.districts || []).filter((d) => d.region === form.region).map((d) => ({ value: d.name, label: d.name }))} />
+          </> : null}
+          {form.level === "sector" ? <Field label="Sector" value={form.sector} onChangeText={set("sector")} placeholder="e.g. Kimironko" /> : null}
+          <Text style={s.fieldLabel}>Area on the map</Text>
+          <Chips value={form.shapeType} onChange={set("shapeType")} options={[...(form.level !== "custom" ? [{ value: "admin", label: "From the address" }] : []), { value: "circle", label: "Circle" }, { value: "polygon", label: "Points" }]} />
+          {form.shapeType === "circle" ? <View style={s.twoCol}>
+            <View style={s.flex1}><Field label="Latitude" value={form.lat} onChangeText={set("lat")} keyboardType="numeric" placeholder="-1.9686" /></View>
+            <View style={s.flex1}><Field label="Longitude" value={form.lng} onChangeText={set("lng")} keyboardType="numeric" placeholder="30.1395" /></View>
+            <View style={s.flex1}><Field label="Radius km" value={form.radiusKm} onChangeText={set("radiusKm")} keyboardType="numeric" /></View>
+          </View> : null}
+          {form.shapeType === "polygon" ? <Field label="Points: one “latitude, longitude” per line (3 or more)" value={form.points} onChangeText={set("points")} multiline placeholder={"-1.95, 30.05\n-1.95, 30.10\n-1.99, 30.08"} /> : null}
+          <Field label="Priority (higher wins on overlap)" value={form.priority} onChangeText={set("priority")} keyboardType="numeric" />
+          <View style={s.actions}>
+            <SmallButton label={busy === "save" ? "Saving..." : "Save zone"} disabled={!!busy} onPress={save} testID="zone-save" />
+            <SmallButton label="Cancel" color={MUTED} outline onPress={() => setForm(null)} />
+          </View>
+        </View>
+      ) : (
+        <TouchableOpacity style={s.addBtn} onPress={() => open()} testID="zone-add">
+          <MaterialCommunityIcons name="plus" size={18} color="#FFFFFF" />
+          <Text style={s.addBtnText}>Add zone</Text>
+        </TouchableOpacity>
+      )}
+      {paged.rows.map((z) => (
+        <Row key={z._id} icon="map-marker-radius-outline" title={z.name} status={z.active === false ? "off" : "on"} color={z.active === false ? MUTED : GREEN}
+          sub={`${LEVEL_NAME[z.level] || z.level} · ${area(z)}`} meta={`${published(z._id)} published price rule${published(z._id) === 1 ? "" : "s"}${z.nameRw ? ` · ${z.nameRw}` : ""}`}>
+          {z.level === "region" ? <Text style={s.note}>Always on</Text> : (
+            <View style={s.actions}>
+              <SmallButton compact label="Edit" color={BLUE} outline onPress={() => open(z)} />
+              <SmallButton compact label={z.active === false ? "Switch on" : "Switch off"} color={z.active === false ? GREEN : RED} outline disabled={!!busy} onPress={() => toggle(z)} />
+            </View>
+          )}
+        </Row>
+      ))}
+      <Pager paged={paged} />
+    </Section>
+  );
+}
+
+const SURFACES = [{ value: "paved", label: "Paved" }, { value: "unpaved", label: "Unpaved" }];
+const CONDITIONS = [{ value: "good", label: "Good" }, { value: "poor", label: "Poor" }, { value: "rough", label: "Rough" }, { value: "very_difficult", label: "Very difficult" }];
+function RoadsPanel() {
+  const part = usePart(async () => { const [o, r] = await Promise.all([getPricingOverview(), getRoadSections()]); return { ov: o.data, roads: r.data || [] }; });
+  const [q, setQ] = useState("");
+  const [form, setForm] = useState(null);
+  const [busy, setBusy] = useState("");
+  const list = useMemo(() => (part.data?.roads || []).filter((r) => !q || r.name.toLowerCase().includes(q.toLowerCase())), [part.data, q]);
+  const paged = usePaged(list, { resetKey: q });
+  if (!part.data) return <PartState part={part} title="Road sections" />;
+  const cls = (k) => (part.data.ov.roadClasses || []).find((r) => r.key === k)?.label || k;
+  const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
+  const act = async (key, fn, done) => { setBusy(key); try { await fn(); await part.reload(); if (done) Alert.alert(done); } catch (e) { Alert.alert("Could not save", e.message || "Please try again."); } finally { setBusy(""); } };
+  const save = () => {
+    if (form.name.trim().length < 2) { Alert.alert("Name", "Give the road section a name."); return; }
+    const body = { name: form.name.trim(), surface: form.surface, condition: form.condition, widthMeters: form.widthMeters === "" ? undefined : Number(form.widthMeters), notes: form.notes.trim(), points: parsePoints(form.points) };
+    act("save", async () => { if (form._id) await updateRoadSection(form._id, body); else await createRoadSection(body); setForm(null); }, "Road section saved");
+  };
+  return (
+    <Section title="Road sections" right={`${list.length}`}>
+      <Text style={s.note}>Surface and condition are recorded separately. Only recorded sections that a route passes over are charged.</Text>
+      {form ? (
+        <View style={s.card} testID="road-form">
+          <Field label="Name" value={form.name} onChangeText={set("name")} placeholder="e.g. Nyamata – Ruhuha feeder road" />
+          <Text style={s.fieldLabel}>Surface</Text>
+          <Chips value={form.surface} onChange={set("surface")} options={SURFACES} />
+          <Text style={s.fieldLabel}>Condition</Text>
+          <Chips value={form.condition} onChange={set("condition")} options={CONDITIONS} />
+          <Field label="Width in metres (optional)" value={form.widthMeters} onChangeText={set("widthMeters")} keyboardType="numeric" />
+          <Field label="Notes (optional)" value={form.notes} onChangeText={set("notes")} placeholder="e.g. potholes after km 3" />
+          <Field label="Road line: one “latitude, longitude” per line (2 or more)" value={form.points} onChangeText={set("points")} multiline placeholder={"-2.1500, 30.0900\n-2.1700, 30.1200"} />
+          <Text style={s.note}>Saving records the condition as confirmed today, in your name.</Text>
+          <View style={s.actions}>
+            <SmallButton label={busy === "save" ? "Saving..." : "Save road section"} disabled={!!busy} onPress={save} testID="road-save" />
+            <SmallButton label="Cancel" color={MUTED} outline onPress={() => setForm(null)} />
+          </View>
+        </View>
+      ) : (
+        <>
+          <Field label="Search" value={q} onChangeText={setQ} placeholder="Road section name" />
+          <TouchableOpacity style={s.addBtn} onPress={() => setForm({ name: "", surface: "paved", condition: "good", widthMeters: "", notes: "", points: "" })} testID="road-add">
+            <MaterialCommunityIcons name="plus" size={18} color="#FFFFFF" />
+            <Text style={s.addBtnText}>Record road section</Text>
+          </TouchableOpacity>
+        </>
+      )}
+      {paged.rows.length ? paged.rows.map((r) => (
+        <Row key={r._id} icon="road-variant" title={r.name} status={r.active === false ? "not used" : "used"} color={r.active === false ? MUTED : GREEN}
+          sub={`${r.surface} · ${String(r.condition).replace("_", " ")} · ${cls(r.classification)}`} meta={`Confirmed ${when(r.verifiedAt)} · ${(r.points || []).length} points${r.notes ? ` · ${r.notes}` : ""}`}>
+          <View style={s.actions}>
+            <SmallButton compact label="Edit" color={BLUE} outline onPress={() => setForm({ _id: r._id, name: r.name, surface: r.surface, condition: r.condition, widthMeters: r.widthMeters == null ? "" : String(r.widthMeters), notes: r.notes || "", points: pointsText(r.points) })} />
+            <SmallButton compact label="Confirm" outline disabled={!!busy} onPress={() => confirmAsk("Confirm road condition", `Confirm that “${r.name}” is still ${r.surface} and in ${String(r.condition).replace("_", " ")} condition today?`, "Confirm", () => act(r._id, () => verifyRoadSection(r._id), "Road condition confirmed"))} />
+            <SmallButton compact label={r.active === false ? "Use" : "Stop"} color={r.active === false ? GREEN : RED} outline disabled={!!busy} onPress={() => confirmAsk(r.active === false ? "Use road section" : "Stop using road section", `${r.active === false ? "Use" : "Stop using"} “${r.name}” for road surcharges?`, r.active === false ? "Use it" : "Stop using", () => act(r._id, () => updateRoadSection(r._id, { active: r.active === false })), r.active !== false)} />
+          </View>
+        </Row>
+      )) : <Empty text="No road sections recorded yet, so no trip has a road surcharge." />}
+      <Pager paged={paged} />
+    </Section>
+  );
+}
+
+function PricingHistoryPanel() {
+  const part = usePart(async () => (await getPricingHistory()).data || []);
+  const paged = usePaged(part.data || []);
+  if (!part.data) return <PartState part={part} title="Pricing changes" />;
+  return (
+    <Section title="Pricing changes" right={`${part.data.length}`}>
+      {part.data.length ? paged.rows.map((a, i) => <Row key={a._id || i} icon="history" title={a.summary} sub={a.actorName || a.actor?.name || "Administrator"} meta={when(a.createdAt || a.at)} />) : <Empty text="No pricing changes yet." />}
+      <Pager paged={paged} />
+    </Section>
+  );
+}
+
+function PricingSettingsPanel({ onSaved }) {
+  const part = usePart(async () => { const [o, st] = await Promise.all([getPricingOverview(), getAdminSettings()]); return { ov: o.data, settings: st.data || {} }; });
+  const [rate, setRate] = useState(null);
+  const [engine, setEngine] = useState(null);
+  const [busy, setBusy] = useState("");
+  React.useEffect(() => {
+    if (!part.data) return;
+    setRate(String(Math.round(Number(part.data.settings.commissionRate || 0) * 1000) / 10));
+    setEngine({ allowApproximateRoutes: !!part.data.ov.settings?.allowApproximateRoutes, quoteMinutes: String(part.data.ov.settings?.quoteMinutes || 30) });
+  }, [part.data]);
+  if (!part.data || rate === null || !engine) return <PartState part={part} title="Commission" />;
+  const { ov, settings } = part.data;
+  const saveRate = async () => {
+    const n = Number(rate);
+    if (!Number.isFinite(n) || n < 0 || n > 100) { Alert.alert("Commission", "Enter a percentage between 0 and 100."); return; }
+    setBusy("rate");
+    try { await updateAdminSettings({ ...settings, commissionRate: n / 100 }); await part.reload(); onSaved?.(); Alert.alert("Commission saved"); }
+    catch (e) { Alert.alert("Could not save", e.message || "Please try again."); } finally { setBusy(""); }
+  };
+  const saveEngine = async () => {
+    const m = Number(engine.quoteMinutes);
+    if (!Number.isFinite(m) || m < 5 || m > 240) { Alert.alert("Quote time", "Use 5 to 240 minutes."); return; }
+    setBusy("engine");
+    try { await updatePricingSettings({ allowApproximateRoutes: engine.allowApproximateRoutes, quoteMinutes: m }); await part.reload(); Alert.alert("Pricing settings saved"); }
+    catch (e) { Alert.alert("Could not save", e.message || "Please try again."); } finally { setBusy(""); }
+  };
+  const provider = { google: "Google Directions", osrm: "OSRM" }[ov.routing?.provider] || "Not configured";
+  return (
+    <>
+      <Section title="Commission">
+        <View style={s.card}>
+          <Field label="Platform commission per completed trip (%)" value={rate} onChangeText={setRate} keyboardType="numeric" placeholder="e.g. 20" testID="commission-rate" />
+          <Text style={s.note}>Drivers keep the rest of the fare and see the commission on every trip. Each category's own prices are set in Vehicle categories.</Text>
+          <View style={s.actions}><SmallButton label={busy === "rate" ? "Saving..." : "Save commission"} disabled={!!busy} onPress={saveRate} testID="commission-save" /></View>
+        </View>
+      </Section>
+      <Section title="Route service and quotes">
+        <View style={s.card}>
+          <View style={s.kv}><Text style={s.kvLabel}>Route service</Text><Text style={s.kvValue}>{provider}</Text></View>
+          <View style={[s.kv, s.divider]}><Text style={s.kvLabel}>District detection</Text><Text style={s.kvValue} numberOfLines={1}>{ov.routing?.googleGeocoding ? "Google geocoding" : "Nearest district"}</Text></View>
+          <View style={[s.kv, s.divider]}>
+            <Text style={[s.kvLabel, { flex: 1 }]}>Allow approximate distances when the route service is down</Text>
+            <Switch value={engine.allowApproximateRoutes} trackColor={{ true: GREEN }} onValueChange={(v) => (v
+              ? confirmAsk("Allow approximate distances", "Prices will use estimated distances whenever the route service is unavailable. Passengers see that the distance is approximate.", "Allow", () => setEngine((e) => ({ ...e, allowApproximateRoutes: true })))
+              : setEngine((e) => ({ ...e, allowApproximateRoutes: false })))} />
+          </View>
+          <Field label="A price shown to a passenger stays valid for (minutes)" value={engine.quoteMinutes} onChangeText={(v) => setEngine((e) => ({ ...e, quoteMinutes: v }))} keyboardType="numeric" />
+          <View style={s.actions}><SmallButton label={busy === "engine" ? "Saving..." : "Save settings"} disabled={!!busy} onPress={saveEngine} /></View>
+        </View>
+      </Section>
+    </>
+  );
+}
+
+// ---------- Settings: what passengers see (contact) and are asked (sign-up) ----------
+const CONTACT_FIELDS = [["website", "Website", "https://directride.rw"], ["email", "Contact email", "help@directride.rw"], ["phone", "Contact phone", "+250788000000"]];
+function ContactSettingsPanel() {
+  const part = usePart(async () => (await getContactSettings()).data || {});
+  const [v, setV] = useState(null);
+  const [busy, setBusy] = useState(false);
+  React.useEffect(() => { if (part.data) setV(part.data); }, [part.data]);
+  if (!v) return <PartState part={part} title="Contact details for passengers" />;
+  const changed = JSON.stringify(v) !== JSON.stringify(part.data);
+  const save = async () => {
+    setBusy(true);
+    try { await saveContactSettings(v); await part.reload(); Alert.alert("Saved", "Passengers see these under Settings → Reach us."); }
+    catch (e) { Alert.alert("Could not save", e.message || "Please try again."); } finally { setBusy(false); }
+  };
+  return (
+    <Section title="Contact details for passengers">
+      <View style={s.card}>
+        {CONTACT_FIELDS.map(([k, label, ph]) => <Field key={k} label={label} value={v[k] || ""} onChangeText={(t) => setV((x) => ({ ...x, [k]: t }))} placeholder={ph} autoCapitalize="none" testID={`contact-${k}`} />)}
+        <Text style={s.note}>Shown in the app under Settings → Reach us. Leave a field empty to hide it; support chat is always offered.</Text>
+        <View style={s.actions}><SmallButton label={busy ? "Saving..." : "Save contact details"} disabled={busy || !changed} onPress={save} testID="contact-save" /></View>
+      </View>
+    </Section>
+  );
+}
+const SIGNUP_STEPS = [
+  ["askName", "First and last name", "When off, the name is taken from the email address."],
+  ["askPhone", "Country and phone number", "When off, passengers add their number later."],
+  ["verifyPhone", "Confirm the phone by SMS code", "Needs the phone number step."],
+  ["askTerms", "Terms and privacy checkboxes", "When off, passengers accept them at first sign-in."],
+];
+function SignupSettingsPanel() {
+  const part = usePart(async () => (await getSignupSettings()).data || {});
+  const [v, setV] = useState(null);
+  const [busy, setBusy] = useState(false);
+  React.useEffect(() => { if (part.data) setV(part.data); }, [part.data]);
+  if (!v) return <PartState part={part} title="Passenger sign-up steps" />;
+  const changed = JSON.stringify(v) !== JSON.stringify(part.data);
+  const save = async () => {
+    setBusy(true);
+    try { await saveSignupSettings(v); await part.reload(); Alert.alert("Saved", "New sign-ups use these steps."); }
+    catch (e) { Alert.alert("Could not save", e.message || "Please try again."); } finally { setBusy(false); }
+  };
+  return (
+    <Section title="Passenger sign-up steps">
+      <View style={s.card}>
+        <Text style={s.note}>Always: email → code sent to that email → sign-up page with a password. Choose what else it asks.</Text>
+        {SIGNUP_STEPS.map(([k, label, hint], i) => {
+          const locked = k === "verifyPhone" && !v.askPhone;
+          return (
+            <View key={k} style={[s.kv, i > 0 && s.divider, locked && { opacity: 0.5 }]}>
+              <View style={{ flex: 1, minWidth: 0 }}><Text style={[s.kvLabel, { color: TEXT, fontWeight: "700" }]}>{label}</Text><Text style={s.note}>{hint}</Text></View>
+              <Switch value={!!v[k]} disabled={locked} trackColor={{ true: GREEN }} onValueChange={(on) => setV((x) => ({ ...x, [k]: on, ...(k === "askPhone" && !on ? { verifyPhone: false } : {}) }))} testID={`signup-${k}`} />
+            </View>
+          );
+        })}
+        <View style={s.actions}><SmallButton label={busy ? "Saving..." : "Save sign-up steps"} disabled={busy || !changed} onPress={save} testID="signup-save" /></View>
+      </View>
+    </Section>
+  );
+}
+
+// ---------- Policies: who accepted a version, and the change log ----------
+function PolicyAcceptances({ policy, onClose }) {
+  const part = usePart(async () => (await getAdminPolicyAcceptances(policy._id)).data || {});
+  const paged = usePaged(part.data?.recent || []);
+  return (
+    <Section title={`Accepted · ${policy.title} v${policy.version}`} right={part.data ? `${count(part.data.total)}` : ""}>
+      {!part.data ? <ActivityIndicator color={GREEN} /> : part.data.recent?.length
+        ? paged.rows.map((a) => <Row key={`${a.user}-${a.policy}`} icon="account-check-outline" title={a.userName || a.name || String(a.user).slice(-8).toUpperCase()} sub={`v${a.version}${a.channel ? ` · ${a.channel}` : ""}`} meta={when(a.acceptedAt)} />)
+        : <Empty text="No one has accepted this version yet." />}
+      <Pager paged={paged} />
+      <SmallButton label="Close" color={MUTED} outline onPress={onClose} />
+    </Section>
+  );
+}
+function PolicyChangeLog() {
+  const part = usePart(async () => (await getAdminActionLog({ targetType: "policy", limit: 30 })).data || []);
+  const paged = usePaged(part.data || []);
+  if (!part.data) return null;
+  return (
+    <Section title="Policy change log" right={`${part.data.length}`}>
+      {part.data.length ? paged.rows.map((l, i) => <Row key={l._id || i} icon="history" title={l.summary || l.action} sub={l.actorName || "Admin"} meta={when(l.createdAt)} />) : <Empty text="No policy changes recorded yet." />}
+      <Pager paged={paged} />
+    </Section>
+  );
+}
+
+// ---------- Documents: share links and taking them back ----------
+function DocumentShares({ doc, onClose }) {
+  const part = usePart(async () => (await getDocumentShares(idOf(doc))).data || []);
+  const [busy, setBusy] = useState("");
+  const list = Array.isArray(part.data) ? part.data : part.data?.shares || [];
+  const revoke = (sh) => confirmAsk("Stop this link", "Anyone holding this link will no longer be able to open the document.", "Stop link", async () => {
+    setBusy(sh._id);
+    try { await revokeDocumentShare(sh._id); await part.reload(); } catch (e) { Alert.alert("Could not stop the link", e.message || "Please try again."); } finally { setBusy(""); }
+  }, true);
+  return (
+    <View style={s.card}>
+      <Text style={s.rowTitle}>Share links · {doc.number}</Text>
+      {!part.data ? <ActivityIndicator color={GREEN} /> : list.length ? list.map((sh) => {
+        const live = !sh.revokedAt && new Date(sh.expiresAt) > new Date();
+        return (
+          <View key={sh._id} style={[s.kv, s.divider]}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[s.kvLabel, { color: TEXT }]} numberOfLines={1}>{sh.note || "Link"}</Text>
+              <Text style={s.note}>{live ? `Until ${when(sh.expiresAt)}` : sh.revokedAt ? "Stopped" : "Expired"} · opened {sh.accessCount || 0}×{sh.createdByName ? ` · ${sh.createdByName}` : ""}</Text>
+            </View>
+            {live ? <SmallButton compact label={busy === sh._id ? "..." : "Stop"} color={RED} outline disabled={!!busy} onPress={() => revoke(sh)} /> : null}
+          </View>
+        );
+      }) : <Text style={s.note}>No links made for this document.</Text>}
+      <View style={s.actions}><SmallButton label="Close" color={MUTED} outline onPress={onClose} /></View>
+    </View>
   );
 }
 
@@ -851,20 +1382,22 @@ const loadBilling = async () => {
   const [options, rides] = await Promise.all([getDocumentOptions(), getAdminRides()]);
   return { options: options.data, completed: (rides.data || []).filter((r) => r.status === "completed") };
 };
-const BILL_TABS = [{ value: "reports", label: "Reports" }, { value: "bills", label: "Bills" }, { value: "archive", label: "Archive" }];
+// Every bill and report issued (share, void). Reports are made in Reports > Download;
+// a trip's bill is made from Trips (BILL on a completed trip), which opens the bill form here.
 const DOC_STATUS = { issued: "issued", void: "void", superseded: "superseded" };
 const shortRef = (id) => String(id || "").slice(-8).toUpperCase();
 const isDay = (v) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v.trim());
 
-export function AdminBillingScreen() {
+// Trips > Bill opens this page on Bills with that trip chosen (params: { tab: "bills", ride }).
+export function AdminBillingScreen({ route, navigation }) {
   const state = useAdminData(loadBilling);
-  const [tab, setTab] = useState("reports");
+  const [tab, setTab] = useState("archive");
+  const startRide = route?.params?.ride || "";
+  React.useEffect(() => { if (route?.params?.tab) setTab(route.params.tab); }, [route?.params?.tab, startRide]);
   const { options, completed = [] } = state.data || {};
   return (
-    <Page state={state} intro="Trip bills and PDF or Excel reports from live records. Every document is numbered and kept in the archive.">
-      <Chips value={tab} onChange={setTab} options={BILL_TABS} testID="billing-tab" />
-      {options && tab === "reports" ? <ReportsPanel options={options} /> : null}
-      {options && tab === "bills" ? <BillsPanel rides={completed} /> : null}
+    <Page state={state} intro="Every bill and report issued. To bill a trip, open it in Trips and tap BILL. Reports are made in Reports.">
+      {options && tab === "bills" ? <BillsPanel rides={completed} startId={startRide} onStarted={() => navigation?.setParams({ ride: undefined, tab: undefined })} onBack={() => setTab("archive")} /> : null}
       {options && tab === "archive" ? <ArchivePanel /> : null}
     </Page>
   );
@@ -884,22 +1417,77 @@ const shareLink = async (d) => {
     if (r.copied) Alert.alert("Link copied", "A download link valid for 24 hours was copied. Anyone with the link can open the document until it expires.");
   } catch (e) { Alert.alert("Could not create a link", e.message || "Please try again."); }
 };
-const DocActions = ({ d, onVoid }) => (
+const DocActions = ({ d, onVoid, onLinks }) => (
   <View style={s.actions}>
     <SmallButton label="Share / save file" onPress={() => shareFile(d)} testID="doc-share-file" />
     {d.status === "issued" ? <SmallButton label="Send link (24 h)" color={BLUE} outline onPress={() => shareLink(d)} /> : null}
+    {onLinks ? <SmallButton label="Links" color={BLUE} outline onPress={() => onLinks(d)} /> : null}
     {onVoid && d.kind === "invoice" && d.status === "issued" ? <SmallButton label="Void" color={RED} outline onPress={() => onVoid(d)} /> : null}
   </View>
 );
 
+// Report filters: values offered for each filter key. A report shows only the filters it accepts.
+const STATUS_CHOICES = {
+  status: ["requested", "assigned", "accepted", "in_progress", "completed", "cancelled"],
+  paymentStatus: ["paid", "pending", "processing", "failed"],
+  accountStatus: ["active", "deactivated", "suspended"],
+  verification: ["approved", "pending", "corrections_requested", "rejected"],
+  stars: ["5", "4", "3", "2", "1"],
+};
+const RECORD_STATUS = {
+  complaints: ["open", "investigating", "resolved", "escalated"],
+  promotions: ["active", "inactive", "expired"],
+  safety: ["sos", "share_trip", "incident"],
+};
+const FILTER_TITLES = { status: "Trip status", paymentStatus: "Payment status", paymentMethod: "Payment method", accountStatus: "Account", verification: "Verification", stars: "Stars", recordStatus: "Status", category: "Vehicle category" };
+const pretty = (v) => String(v).replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const PERIODS = [
+  ["all", "All time", () => ["", ""]],
+  ["today", "Today", (n) => [ymd(n), ymd(n)]],
+  ["7d", "7 days", (n) => [ymd(new Date(n.getFullYear(), n.getMonth(), n.getDate() - 6)), ymd(n)]],
+  ["30d", "30 days", (n) => [ymd(new Date(n.getFullYear(), n.getMonth(), n.getDate() - 29)), ymd(n)]],
+  ["month", "This month", (n) => [ymd(new Date(n.getFullYear(), n.getMonth(), 1)), ymd(n)]],
+  ["lastMonth", "Last month", (n) => [ymd(new Date(n.getFullYear(), n.getMonth() - 1, 1)), ymd(new Date(n.getFullYear(), n.getMonth(), 0))]],
+  ["year", "This year", (n) => [ymd(new Date(n.getFullYear(), 0, 1)), ymd(n)]],
+];
+const EMPTY_FILTERS = { from: "", to: "", driver: "", passenger: "", booking: "", location: "", vehicle: "", search: "", paymentStatus: "", paymentMethod: "", status: "", category: "", accountStatus: "", verification: "", stars: "", recordStatus: "" };
+
+// Pick one person: type to narrow the list, tap a name.
+function PersonFilter({ label, people, value, onChange }) {
+  const [q, setQ] = useState("");
+  const picked = people.find((p) => p._id === value);
+  const t = q.trim().toLowerCase();
+  const matches = people.filter((p) => !t || [p.name, p.plateNumber].some((v) => String(v || "").toLowerCase().includes(t))).slice(0, 12);
+  return (
+    <>
+      <Text style={s.fieldLabel}>{label}</Text>
+      {picked ? (
+        <Chips value={value} onChange={() => onChange("")} options={[{ value, label: `${picked.name}  ✕` }]} />
+      ) : (
+        <>
+          <TextInput value={q} onChangeText={setQ} placeholder={`Search ${label.toLowerCase()}`} placeholderTextColor={MUTED} style={s.input} />
+          <Chips value="" onChange={onChange} options={[{ value: "", label: "All" }, ...matches.map((p) => ({ value: p._id, label: p.name }))]} />
+        </>
+      )}
+    </>
+  );
+}
+
+// Every report on the platform, with only the filters that apply to it. Preview on screen, then PDF or Excel.
 function ReportsPanel({ options }) {
   const [category, setCategory] = useState("summary");
-  const [f, setF] = useState({ from: "", to: "", driver: "", passenger: "", booking: "", location: "", paymentStatus: "", status: "", category: "" });
+  const [f, setF] = useState(EMPTY_FILTERS);
+  const [period, setPeriod] = useState("all");
   const [preview, setPreview] = useState(null);
   const [made, setMade] = useState(null);
   const [busy, setBusy] = useState("");
-  const set = (k) => (v) => { setF((x) => ({ ...x, [k]: v })); setPreview(null); };
-  const filters = () => Object.fromEntries(Object.entries(f).map(([k, v]) => [k, String(v).trim()]).filter(([, v]) => v));
+  const cat = options.categories.find((c) => c.value === category) || options.categories[0];
+  const has = (k) => (cat?.filters || []).includes(k);
+  const set = (k) => (v) => { setF((x) => ({ ...x, [k]: v })); setPreview(null); if (k === "from" || k === "to") setPeriod(""); };
+  const pickPeriod = (key) => { const [from, to] = PERIODS.find((p) => p[0] === key)[2](new Date()); setF((x) => ({ ...x, from, to })); setPeriod(key); setPreview(null); };
+  const filters = () => Object.fromEntries(Object.entries(f).filter(([k]) => has(k)).map(([k, v]) => [k, String(v).trim()]).filter(([, v]) => v));
+  const used = Object.keys(filters()).filter((k) => k !== "from" && k !== "to").length;
   const run = async (kind) => {
     if (!isDay(f.from) || !isDay(f.to)) { Alert.alert("Check the dates", "Use the format YYYY-MM-DD, or leave the date empty."); return; }
     setBusy(kind);
@@ -909,43 +1497,56 @@ function ReportsPanel({ options }) {
     } catch (e) { Alert.alert("Could not build the report", e.message || "Please try again."); }
     finally { setBusy(""); }
   };
-  const cat = options.categories.find((c) => c.value === category);
+  const groups = [...new Set(options.categories.map((c) => c.group || "Reports"))];
+  const choices = (k) => (k === "recordStatus" ? RECORD_STATUS[category] || [] : k === "paymentMethod" ? (options.paymentMethods || []).map((m) => m.value) : k === "category" ? [...(options.vehicleCategories || []).map((c) => c.value), "none"] : STATUS_CHOICES[k] || []);
+  const choiceLabel = (k, v) => (k === "paymentMethod" ? options.paymentMethods.find((m) => m.value === v)?.label : k === "category" ? (v === "none" ? "Not recorded" : options.vehicleCategories.find((c) => c.value === v)?.label) : k === "stars" ? `${v} ★` : null) || pretty(v);
+  const pagedPreview = usePaged(preview?.rows || [], { resetKey: preview });
   return (
     <>
-      <Section title="Report">
-        <Chips value={category} onChange={(v) => { setCategory(v); setPreview(null); }} options={options.categories.map((c) => ({ value: c.value, label: c.label }))} testID="report-cat" />
-        <Text style={s.note}>{cat?.description}</Text>
-      </Section>
-      <Section title="Filters">
+      <Section title="Report" right={`${options.categories.length} reports`}>
         <View style={s.card}>
-          <View style={s.twoCol}>
-            <View style={s.flex1}><Field label="From (YYYY-MM-DD)" value={f.from} onChangeText={set("from")} placeholder="2026-12-01" autoCapitalize="none" /></View>
-            <View style={s.flex1}><Field label="To (YYYY-MM-DD)" value={f.to} onChangeText={set("to")} placeholder="2026-12-31" autoCapitalize="none" /></View>
-          </View>
-          <Text style={s.fieldLabel}>Driver</Text>
-          <Chips value={f.driver} onChange={set("driver")} options={[{ value: "", label: "All drivers" }, ...options.drivers.map((d) => ({ value: d._id, label: d.name }))]} />
-          <Text style={s.fieldLabel}>Passenger</Text>
-          <Chips value={f.passenger} onChange={set("passenger")} options={[{ value: "", label: "All passengers" }, ...options.passengers.slice(0, 100).map((d) => ({ value: d._id, label: d.name }))]} />
-          <Text style={s.fieldLabel}>Payment status</Text>
-          <Chips value={f.paymentStatus} onChange={set("paymentStatus")} options={[{ value: "", label: "Any" }, ...["paid", "pending", "failed"].map((v) => ({ value: v, label: v }))]} />
-          {(options.vehicleCategories || []).length ? <>
-            <Text style={s.fieldLabel}>Vehicle category</Text>
-            <Chips value={f.category} onChange={set("category")} options={[{ value: "", label: "All" }, ...options.vehicleCategories.map((c) => ({ value: c.value, label: c.label })), { value: "none", label: "Not recorded" }]} testID="report-vcat" />
+          {groups.map((g) => (
+            <View key={g}>
+              <Text style={s.fieldLabel}>{g}</Text>
+              <Chips value={category} onChange={(v) => { setCategory(v); setPreview(null); setMade(null); }} options={options.categories.filter((c) => (c.group || "Reports") === g).map((c) => ({ value: c.value, label: c.label }))} testID="report-cat" />
+            </View>
+          ))}
+          <Text style={s.note}>{cat?.description}</Text>
+        </View>
+      </Section>
+      <Section title="Filters" right={used ? `${used} set` : ""}>
+        <View style={s.card}>
+          {has("from") ? <>
+            <Text style={s.fieldLabel}>Period</Text>
+            <Chips value={period} onChange={pickPeriod} options={PERIODS.map(([value, label]) => ({ value, label }))} testID="report-period" />
+            <View style={s.twoCol}>
+              <View style={s.flex1}><Field label="From (YYYY-MM-DD)" value={f.from} onChangeText={set("from")} placeholder="2026-12-01" autoCapitalize="none" /></View>
+              <View style={s.flex1}><Field label="To (YYYY-MM-DD)" value={f.to} onChangeText={set("to")} placeholder="2026-12-31" autoCapitalize="none" /></View>
+            </View>
           </> : null}
-          <Text style={s.fieldLabel}>Trip status</Text>
-          <Chips value={f.status} onChange={set("status")} options={[{ value: "", label: "Any" }, ...["completed", "cancelled", "assigned", "in_progress"].map((v) => ({ value: v, label: v.replace(/_/g, " ") }))]} />
-          <Field label="Booking ID" value={f.booking} onChangeText={set("booking")} placeholder="e.g. 8-OX8UV2" autoCapitalize="characters" />
-          <Field label="Location" value={f.location} onChangeText={set("location")} placeholder="Pickup or destination" />
+          {["status", "recordStatus", "verification", "accountStatus", "paymentStatus", "paymentMethod", "category", "stars"].filter(has).map((k) => choices(k).length ? (
+            <View key={k}>
+              <Text style={s.fieldLabel}>{FILTER_TITLES[k]}</Text>
+              <Chips value={f[k]} onChange={set(k)} options={[{ value: "", label: "Any" }, ...choices(k).map((v) => ({ value: v, label: choiceLabel(k, v) }))]} testID={`report-${k}`} />
+            </View>
+          ) : null)}
+          {has("driver") ? <PersonFilter label="Driver" people={options.drivers || []} value={f.driver} onChange={set("driver")} /> : null}
+          {has("passenger") ? <PersonFilter label="Passenger" people={options.passengers || []} value={f.passenger} onChange={set("passenger")} /> : null}
+          {has("search") ? <Field label="Search" value={f.search} onChangeText={set("search")} placeholder="Name, phone, code or words" /> : null}
+          {has("booking") ? <Field label="Booking ID" value={f.booking} onChangeText={set("booking")} placeholder="e.g. 8OX8UV2A" autoCapitalize="characters" /> : null}
+          {has("location") ? <Field label="Location" value={f.location} onChangeText={set("location")} placeholder="Pickup or destination" /> : null}
+          {has("vehicle") ? <Field label="Vehicle" value={f.vehicle} onChangeText={set("vehicle")} placeholder="Plate, model or type" /> : null}
           <View style={s.actions}>
             <SmallButton label={busy === "preview" ? "Loading..." : "Preview"} color={BLUE} outline disabled={!!busy} onPress={() => run("preview")} testID="report-preview" />
             <SmallButton label={busy === "pdf" ? "Generating..." : "PDF"} disabled={!!busy} onPress={() => run("pdf")} testID="report-pdf" />
             <SmallButton label={busy === "xlsx" ? "Generating..." : "Excel"} disabled={!!busy} onPress={() => run("xlsx")} testID="report-xlsx" />
+            {used || f.from || f.to ? <SmallButton label="Clear" color={MUTED} outline disabled={!!busy} onPress={() => { setF(EMPTY_FILTERS); setPeriod("all"); setPreview(null); }} /> : null}
           </View>
         </View>
       </Section>
       {made ? (
         <Section title="Generated">
-          <Row icon={made.format === "pdf" ? "file-pdf-box" : "file-excel-box"} color={made.format === "pdf" ? RED : GREEN} title={`${made.number} · ${made.title}`} sub={made.summary?.filterText} meta={`${made.format === "pdf" ? "PDF" : "Excel"} · ${count(made.rowCount)} ${made.rowCount === 1 ? "row" : "rows"} · saved in the archive`} status="issued">
+          <Row icon={made.format === "pdf" ? "file-pdf-box" : "file-excel-box"} color={made.format === "pdf" ? RED : GREEN} title={`${made.number} · ${made.title}`} sub={made.summary?.filterText} meta={`${made.format === "pdf" ? "PDF" : "Excel"} · ${count(made.rowCount)} ${made.rowCount === 1 ? "row" : "rows"} · kept in Bills & statements`} status="issued">
             <DocActions d={made} />
           </Row>
         </Section>
@@ -953,26 +1554,29 @@ function ReportsPanel({ options }) {
       {preview ? (
         <Section title={`${preview.title} — preview`} right={`${count(preview.totalRows)} ${preview.totalRows === 1 ? "row" : "rows"}`}>
           <Stats items={preview.summary.slice(0, 6).map((x, i) => ({ label: x.label, value: typeof x.value === "number" ? count(x.value) : x.value, icon: ["chart-box-outline", "check-circle-outline", "cash-multiple", "percent-outline", "wallet-outline", "account-cash-outline"][i] || "chart-box-outline", color: [GREEN, BLUE, PURPLE, AMBER, GREEN, BLUE][i] }))} />
-          {preview.rows.length ? preview.rows.slice(0, 15).map((r, i) => {
+          {preview.rows.length ? pagedPreview.rows.map((r, i) => {
             const [first, ...rest] = preview.columns;
             return <Row key={i} title={String(r[first.key] ?? "")} sub={rest.slice(0, 4).map((c) => r[c.key]).filter((v) => v !== null && v !== undefined && v !== "").map((v) => (typeof v === "number" ? count(v) : String(v).length > 22 && /T\d\d:/.test(String(v)) ? when(v) : String(v))).join(" · ")} />;
           }) : <Empty text="No records match these filters." />}
-          {preview.totalRows > 15 ? <Text style={s.note}>Showing 15 of {count(preview.totalRows)} rows. The PDF or Excel file includes all of them.</Text> : null}
+          <Pager paged={pagedPreview} />
+          {preview.totalRows > preview.rows.length ? <Text style={s.note}>Previewing {count(preview.rows.length)} of {count(preview.totalRows)} rows. The PDF or Excel file includes all of them.</Text> : null}
         </Section>
       ) : null}
     </>
   );
 }
 
-function BillsPanel({ rides }) {
-  const [q, setQ] = useState("");
+// The bill form for one completed trip (opened from Trips > BILL).
+function BillsPanel({ rides, startId, onStarted, onBack }) {
   const [ride, setRide] = useState(null);
+  React.useEffect(() => {
+    const r = startId && rides.find((x) => idOf(x) === String(startId));
+    if (r) { setRide(r); onStarted?.(); }
+  }, [startId, rides]);
   const [recipient, setRecipient] = useState("passenger");
   const [other, setOther] = useState("");
   const [busy, setBusy] = useState(false);
   const [made, setMade] = useState(null);
-  const [shown, setShown] = useState(10);
-  const list = rides.filter((r) => { const t = q.trim().toLowerCase(); return !t || [shortRef(r._id), r.passenger?.name, r.driver?.name, r.pickup?.address, r.dropoff?.address].some((v) => String(v || "").toLowerCase().includes(t)); });
 
   const make = async (reissue) => {
     if (recipient === "other" && other.trim().length < 2) { Alert.alert("Recipient", "Enter the name of the person or company."); return; }
@@ -1004,7 +1608,7 @@ function BillsPanel({ rides }) {
           {recipient === "other" ? <Field label="Name of person or company" value={other} onChangeText={setOther} placeholder="e.g. Kigali Travel Ltd" /> : null}
           <View style={s.actions}>
             <SmallButton label={busy ? "Generating..." : "Generate bill (PDF)"} disabled={busy} onPress={() => make(false)} testID="bill-generate" />
-            <SmallButton label="Back" color={MUTED} outline onPress={() => { setRide(null); setMade(null); }} />
+            <SmallButton label="Done" color={MUTED} outline onPress={() => { setRide(null); setMade(null); onBack?.(); }} />
           </View>
         </View>
         {made ? (
@@ -1015,31 +1619,26 @@ function BillsPanel({ rides }) {
       </Section>
     );
   }
-  return (
-    <Section title="Choose a completed trip" right={`${count(list.length)} trips`}>
-      <Field label="Search" value={q} onChangeText={(v) => { setQ(v); setShown(10); }} placeholder="Booking ID, passenger, driver or place" />
-      {list.length ? list.slice(0, shown).map((r) => (
-        <TouchableOpacity key={idOf(r)} onPress={() => setRide(r)} testID="bill-ride">
-          <Row icon="receipt" title={`#${shortRef(r._id)} · ${nameOf(r.passenger) || "Passenger"}`} sub={`${r.pickup?.address || ""} → ${r.dropoff?.address || ""}`} meta={`${rwf(r.fare)} · ${when(r.rideEndTime || r.updatedAt || r.createdAt)}`} />
-        </TouchableOpacity>
-      )) : <Empty text="No completed trips match." />}
-      <ShowMore total={list.length} shown={shown} onPress={() => setShown((n) => n + 10)} />
-    </Section>
-  );
+  return <Empty text="Trip not found among completed trips. Open it again from Trips." />;
 }
 
 function ArchivePanel() {
   const [q, setQ] = useState("");
   const [kind, setKind] = useState("");
   const [docs, setDocs] = useState(null);
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(10);
   const [total, setTotal] = useState(0);
   const [voiding, setVoiding] = useState(null);
+  const [linksFor, setLinksFor] = useState(null);
   const [reason, setReason] = useState("");
   const load = useCallback(async () => {
-    try { const r = await getDocuments({ q, kind, limit: 30 }); setDocs(r.data || []); setTotal(r.meta?.total || 0); }
+    try { const r = await getDocuments({ q, kind, page, limit }); setDocs(r.data || []); setTotal(r.meta?.total || 0); }
     catch (e) { setDocs([]); Alert.alert("Could not load the archive", e.message || "Please try again."); }
-  }, [q, kind]);
+  }, [q, kind, page, limit]);
   React.useEffect(() => { const t = setTimeout(load, 300); return () => clearTimeout(t); }, [load]);
+  React.useEffect(() => { setPage(1); }, [q, kind]);
+  const serverPaged = { page, pages: Math.max(1, Math.ceil(total / limit)), pageSize: limit, total, setPage, setPageSize: (n) => { setPage(1); setLimit(n); } };
   const doVoid = async () => {
     if (reason.trim().length < 5) { Alert.alert("Reason", "Give a reason (at least 5 characters)."); return; }
     try { await voidDocument(idOf(voiding), reason.trim()); setVoiding(null); setReason(""); load(); Alert.alert("Voided", "The invoice stays in the archive marked void. Its links no longer work."); }
@@ -1064,9 +1663,11 @@ function ArchivePanel() {
         <Row key={idOf(d)} icon={d.format === "pdf" ? "file-pdf-box" : "file-excel-box"} color={d.format === "pdf" ? RED : GREEN} title={`${d.number} · ${d.title}`}
           sub={d.kind === "invoice" ? `${d.recipientName || ""} · ${rwf(d.total)}` : d.summary?.filterText}
           meta={`${when(d.createdAt)} · ${d.createdByName || ""}`} status={DOC_STATUS[d.status] || d.status}>
-          <DocActions d={d} onVoid={setVoiding} />
+          <DocActions d={d} onVoid={setVoiding} onLinks={setLinksFor} />
+          {linksFor && idOf(linksFor) === idOf(d) ? <DocumentShares doc={d} onClose={() => setLinksFor(null)} /> : null}
         </Row>
       )) : <Empty text="No documents match." />}
+      <Pager paged={serverPaged} />
     </Section>
   );
 }
@@ -1097,9 +1698,9 @@ const pickPhoto = async () => {
   return { uri: a.uri, name: a.fileName || undefined, type: a.mimeType || undefined };
 };
 
-const VcThumb = ({ c, big }) => (
-  <View style={[s.vcThumb, big && s.vcThumbBig]}>
-    {c.image ? <Image source={{ uri: c.image }} style={s.vcThumbImg} resizeMode="cover" /> : <MaterialCommunityIcons name={c.icon || "car"} size={big ? 46 : 30} color={GREEN} />}
+const VcThumb = ({ c, big, small }) => (
+  <View style={[s.vcThumb, big && s.vcThumbBig, small && s.vcThumbSmall]}>
+    {c.image ? <Image source={{ uri: c.image }} style={s.vcThumbImg} resizeMode="cover" /> : <MaterialCommunityIcons name={c.icon || "car"} size={big ? 46 : small ? 22 : 30} color={GREEN} />}
   </View>
 );
 
@@ -1141,6 +1742,7 @@ export function AdminVehicleCategoriesScreen() {
     } },
   ]);
 
+  const pagedCats = usePaged(shown, { resetKey: `${q}|${status}` });
   if (form) return <VehicleCategoryForm initial={form} options={options} onCancel={() => setForm(null)} onSaved={async (msg) => { setForm(null); await state.reload(); Alert.alert("Saved", msg); }} />;
   if (openId) return <VehicleCategoryDetail id={openId} options={options} onBack={() => { setOpenId(""); state.reload(); }} onEdit={(c) => setForm(c)} onStatus={changeStatus} onDelete={askDelete} />;
 
@@ -1158,27 +1760,30 @@ export function AdminVehicleCategoriesScreen() {
       <Field label="Search" value={q} onChangeText={setQ} placeholder="Name, code or vehicle type" />
       <Chips value={status} onChange={setStatus} options={VC_FILTERS.map((f) => ({ ...f, label: f.value && counts[f.value] ? `${f.label} (${counts[f.value]})` : f.label }))} testID="vc-filter" />
       <Section title="Categories" right={`${shown.length}`}>
-        {shown.length ? shown.map((c) => (
-          <View key={c._id} style={s.card} testID={`vc-row-${c.key}`}>
+        {shown.length ? pagedCats.rows.map((c) => (
+          <View key={c._id} style={[s.card, s.vcCard]} testID={`vc-row-${c.key}`}>
             <TouchableOpacity style={s.vcHead} onPress={() => setOpenId(c._id)} accessibilityRole="button" accessibilityLabel={`Open ${c.name}`}>
-              <VcThumb c={c} />
+              <VcThumb c={c} small />
               <View style={s.flex1}>
-                <Text style={s.rowTitle} numberOfLines={1}>{c.name}</Text>
+                <View style={s.vcTitleRow}>
+                  <Text style={[s.rowTitle, s.vcTitleText]} numberOfLines={1}>{c.name}</Text>
+                  <Badge status={c.status} />
+                </View>
                 <Text style={s.rowSub} numberOfLines={1}>{c.capacity} seats · from {vcMoney(Math.max(c.baseFare, c.minimumFare || 0), c.currency)} · {vcMoney(c.pricePerKm, c.currency)}/km</Text>
                 <Text style={s.rowMeta} numberOfLines={1}>{c.stats?.activeVehicles || 0} vehicles · {c.stats?.availableNow || 0} available · {c.stats?.bookings || 0} bookings · ETA {c.stats?.avgArrivalMin != null ? `~${c.stats.avgArrivalMin} min` : "live"}</Text>
               </View>
-              <Badge status={c.status} />
             </TouchableOpacity>
-            <View style={s.actions}>
-              {c.status !== "archived" ? <SmallButton label="Edit" color={BLUE} outline onPress={() => setForm(c)} /> : null}
-              {["draft", "unpublished"].includes(c.status) ? <SmallButton label="Publish" disabled={busy === `st-${c._id}`} onPress={() => changeStatus(c, "published")} testID={`vc-publish-${c.key}`} /> : null}
-              {c.status === "published" ? <SmallButton label="Unpublish" color={MUTED} outline disabled={busy === `st-${c._id}`} onPress={() => changeStatus(c, "unpublished")} /> : null}
-              {c.status === "archived" ? <SmallButton label="Restore" color={BLUE} outline onPress={() => changeStatus(c, "unpublished")} /> : null}
-              <SmallButton label="Vehicles" color={GREEN} outline onPress={() => setOpenId(c._id)} />
-              {c.status !== "archived" ? <SmallButton label="Delete" color={RED} outline onPress={() => askDelete(c)} /> : null}
+            <View style={[s.actions, s.vcActions]}>
+              {c.status !== "archived" ? <SmallButton compact label="Edit" color={BLUE} outline onPress={() => setForm(c)} /> : null}
+              {["draft", "unpublished"].includes(c.status) ? <SmallButton compact label="Publish" disabled={busy === `st-${c._id}`} onPress={() => changeStatus(c, "published")} testID={`vc-publish-${c.key}`} /> : null}
+              {c.status === "published" ? <SmallButton compact label="Unpublish" color={MUTED} outline disabled={busy === `st-${c._id}`} onPress={() => changeStatus(c, "unpublished")} /> : null}
+              {c.status === "archived" ? <SmallButton compact label="Restore" color={BLUE} outline onPress={() => changeStatus(c, "unpublished")} /> : null}
+              <SmallButton compact label="Vehicles" color={GREEN} outline onPress={() => setOpenId(c._id)} />
+              {c.status !== "archived" ? <SmallButton compact label="Delete" color={RED} outline onPress={() => askDelete(c)} /> : null}
             </View>
           </View>
         )) : <Empty text={q ? "No category matches your search." : "No categories here yet."} />}
+        <Pager paged={pagedCats} />
       </Section>
     </Page>
   );
@@ -1319,6 +1924,7 @@ function VehicleCategoryDetail({ id, options, onBack, onEdit, onStatus, onDelete
 
   const st = c?.stats || {};
   const archived = c?.status === "archived";
+  const pagedVehicles = usePaged(c?.vehicles || [], { size: 5 });
   return (
     <Page state={state}>
       <View style={s.actions}><SmallButton label="‹ All categories" color={MUTED} outline onPress={onBack} testID="vc-back" /></View>
@@ -1381,7 +1987,7 @@ function VehicleCategoryDetail({ id, options, onBack, onEdit, onStatus, onDelete
               </View>
             </View>
           ) : null}
-          {(c.vehicles || []).length ? c.vehicles.map((v) => (
+          {(c.vehicles || []).length ? pagedVehicles.rows.map((v) => (
             <Row key={v._id} icon="car-info" color={v.driverOnline ? GREEN : MUTED} title={v.plateNumber} sub={[[v.make, v.model].filter(Boolean).join(" "), v.color, v.year, `${v.capacity || c.capacity} seats`].filter(Boolean).join(" · ")}
               meta={v.driverName ? `${v.driverName} · ${v.driverOnline ? (v.driverBusy ? "on a trip" : "online") : "offline"}` : "No driver assigned"} status={v.status}>
               {v.status !== "archived" && !archived ? <View style={s.actions}>
@@ -1390,6 +1996,7 @@ function VehicleCategoryDetail({ id, options, onBack, onEdit, onStatus, onDelete
               </View> : null}
             </Row>
           )) : <Empty text="No vehicles registered in this category yet." />}
+          <Pager paged={pagedVehicles} />
         </Section>
       </> : null}
     </Page>
@@ -1398,17 +2005,22 @@ function VehicleCategoryDetail({ id, options, onBack, onEdit, onStatus, onDelete
 
 const s = StyleSheet.create({
   vcHead: { flexDirection: "row", alignItems: "center", gap: 10 },
-  vcThumb: { width: 64, height: 48, borderRadius: 9, backgroundColor: "#ECF6F0", alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  vcThumb: { width: 64, height: 48, borderRadius: 9, backgroundColor: "#E0F0F4", alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  vcThumbSmall: { width: 46, height: 40, borderRadius: 8 },
+  vcCard: { padding: 10 },
+  vcTitleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  vcTitleText: { flexShrink: 1 },
+  vcActions: { gap: 6, marginTop: 8 },
   vcThumbBig: { width: 112, height: 84, borderRadius: 12 },
   vcThumbImg: { width: "100%", height: "100%" },
-  vcIconPick: { width: 40, height: 36, borderRadius: 9, borderWidth: 1, borderColor: "#DDE5E0", alignItems: "center", justifyContent: "center", backgroundColor: "#FFFFFF" },
+  vcIconPick: { width: 40, height: 36, borderRadius: 9, borderWidth: 1, borderColor: "#D5E4E8", alignItems: "center", justifyContent: "center", backgroundColor: "#FFFFFF" },
   vcWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 },
   twoCol: { flexDirection: "row", gap: 8 },
   flex1: { flex: 1, minWidth: 0 },
   policyTitle: { fontSize: 18, fontWeight: "800", color: TEXT, marginBottom: 2 },
   policyBody: { height: 260, textAlignVertical: "top" },
   backRow: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 10 },
-  page: { flex: 1, backgroundColor: "#F5F7F6" },
+  page: { flex: 1, backgroundColor: "#F5F6F7" },
   pageContent: { padding: 14, paddingBottom: 36, width: "100%", maxWidth: 900, alignSelf: "center" },
   intro: { fontSize: 12.5, color: MUTED, marginBottom: 10 },
   errorBox: { padding: 12, borderRadius: 9, backgroundColor: "#FFF0F0", marginBottom: 10 },
@@ -1416,55 +2028,51 @@ const s = StyleSheet.create({
   retry: { color: GREEN, fontWeight: "800", marginTop: 6 },
   grid: { flexDirection: "row", flexWrap: "wrap", marginHorizontal: -4 },
   cell: { paddingHorizontal: 4, paddingBottom: 8 },
-  stat: { height: 64, flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "#FFFFFF", borderRadius: 12, paddingHorizontal: 8, borderWidth: 1, borderColor: "#E9EEEB" },
-  statIcon: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center" },
+  stat: { height: 64, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "#003D50", borderRadius: 10, paddingHorizontal: 10 },
+  statIcon: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.12)" },
   statBody: { flex: 1, minWidth: 0 },
   statValue: { fontSize: 16, fontWeight: "900" },
-  statLabel: { fontSize: 10.5, color: MUTED, lineHeight: 13 },
+  statLabel: { fontSize: 10.5, color: "#C9DCE2", lineHeight: 13 },
+  tabBar: { paddingHorizontal: 16, paddingTop: 10, backgroundColor: "transparent" },
   section: { marginTop: 14 },
-  sectionHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
-  sectionTitle: { flex: 1, fontSize: 15, fontWeight: "800", color: TEXT },
+  sectionHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, backgroundColor: "#E4E4E4", borderRadius: 6, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 8 },
+  sectionTitle: { flex: 1, fontSize: 13, fontWeight: "800", color: "#4B575D", textTransform: "uppercase", letterSpacing: 0.4 },
   sectionRight: { fontSize: 12, color: MUTED },
-  card: { backgroundColor: "#FFFFFF", borderRadius: 12, padding: 12, borderWidth: 1, borderColor: "#E9EEEB" },
-  divider: { borderTopWidth: 1, borderTopColor: "#EDF0EE" },
+  card: { backgroundColor: "#FFFFFF", borderRadius: 10, padding: 12, borderWidth: 1, borderColor: "#ECEEEF" },
+  divider: { borderTopWidth: 1, borderTopColor: "#ECEEEF" },
   kv: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, paddingVertical: 9 },
   kvLabel: { flex: 1, fontSize: 12.5, color: MUTED },
   kvValue: { fontSize: 13, fontWeight: "800", color: TEXT, flexShrink: 1, textAlign: "right" },
   switchRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   note: { fontSize: 11.5, color: MUTED, marginTop: 8, lineHeight: 16 },
-  row: { backgroundColor: "#FFFFFF", borderRadius: 12, padding: 11, borderWidth: 1, borderColor: "#E9EEEB", marginBottom: 8 },
+  row: { backgroundColor: "#FFFFFF", borderRadius: 10, padding: 11, borderWidth: 1, borderColor: "#ECEEEF", marginBottom: 8 },
   rowTop: { flexDirection: "row", alignItems: "center", gap: 10 },
-  rowIcon: { width: 34, height: 34, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  rowIcon: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   rowBody: { flex: 1, minWidth: 0 },
   rowTitle: { fontSize: 13.5, fontWeight: "800", color: TEXT, textTransform: "none" },
   rowSub: { fontSize: 12, color: MUTED, marginTop: 2 },
   rowMeta: { fontSize: 11, color: "#9AA5AB", marginTop: 2 },
-  badge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10, maxWidth: 110 },
-  badgeText: { fontSize: 10.5, fontWeight: "800", textTransform: "capitalize" },
+  badge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 9, maxWidth: 120 },
+  badgeText: { fontSize: 11, fontWeight: "800", textTransform: "capitalize" },
   empty: { alignItems: "center", padding: 22, gap: 6 },
   emptyText: { fontSize: 12.5, color: MUTED },
   chips: { gap: 8, paddingVertical: 8 },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 18, backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: "#DDE5E0" },
+  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 4, backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: GREEN },
   chipOn: { backgroundColor: GREEN, borderColor: GREEN },
-  chipText: { fontSize: 12, fontWeight: "700", color: TEXT },
+  chipText: { fontSize: 12.5, fontWeight: "700", color: GREEN },
   chipTextOn: { color: "#FFFFFF" },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 },
-  smallBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 9, minWidth: 90, alignItems: "center" },
+  smallBtn: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 4, minWidth: 90, alignItems: "center" },
+  smallBtnCompact: { paddingHorizontal: 10, paddingVertical: 5, minWidth: 0, borderRadius: 8 },
+  smallBtnTextCompact: { fontSize: 11.5 },
   smallBtnText: { fontSize: 12.5, fontWeight: "800" },
   addBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: GREEN, borderRadius: 10, paddingVertical: 11, marginBottom: 10 },
   addBtnText: { color: "#FFFFFF", fontWeight: "800", fontSize: 13 },
   field: { marginTop: 8 },
   fieldLabel: { fontSize: 12, fontWeight: "700", color: TEXT, marginTop: 4 },
-  input: { marginTop: 5, borderWidth: 1, borderColor: "#DDE5E0", borderRadius: 9, paddingHorizontal: 11, paddingVertical: 9, fontSize: 13.5, color: TEXT, backgroundColor: "#FFFFFF" },
-  noteInput: { marginTop: 10, borderWidth: 1, borderColor: "#DDE5E0", borderRadius: 9, paddingHorizontal: 11, paddingVertical: 8, fontSize: 13, color: TEXT },
+  input: { marginTop: 5, borderWidth: 1, borderColor: "#D5E4E8", borderRadius: 9, paddingHorizontal: 11, paddingVertical: 9, fontSize: 13.5, color: TEXT, backgroundColor: "#FFFFFF" },
+  noteInput: { marginTop: 10, borderWidth: 1, borderColor: "#D5E4E8", borderRadius: 9, paddingHorizontal: 11, paddingVertical: 8, fontSize: 13, color: TEXT },
   resolution: { fontSize: 12, color: GREEN, marginTop: 8 },
-  more: { alignItems: "center", paddingVertical: 10 },
-  moreText: { color: GREEN, fontWeight: "800", fontSize: 12.5 },
-  barRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 },
-  barLabel: { width: 62, fontSize: 11.5, color: MUTED },
-  barTrack: { flex: 1, height: 10, backgroundColor: "#F1F5F3", borderRadius: 5, overflow: "hidden" },
-  barFill: { height: 10, backgroundColor: Colors.primary, borderRadius: 5 },
-  barValue: { width: 96, fontSize: 11.5, fontWeight: "700", color: TEXT, textAlign: "right" },
   perm: { paddingVertical: 9 },
   permRole: { fontSize: 13, fontWeight: "800", color: TEXT },
   permText: { fontSize: 12, color: MUTED, marginTop: 2 },

@@ -67,6 +67,47 @@ function registerVehicleCategoryTests(ctx) {
     for (const a of ["vehicle_category.create", "vehicle_category.update", "vehicle_category.publish", "vehicle_category.unpublish"]) assert.ok(actions.includes(a), `audit ${a}`);
   });
 
+  test("vehicle categories: each one is under a service (REQUEST, OUTSIDE KIGALI, RENT) and a level (Ride, VIP)", async () => {
+    assert.equal((await ctx.api.post("/vehicle-categories/admin", newCategory({ name: "Test Bad Service", service: "boat" }), { token: V.admin })).status, 400);
+    assert.equal((await ctx.api.post("/vehicle-categories/admin", newCategory({ name: "Test Bad Level", service: "rent", tier: "gold" }), { token: V.admin })).status, 400);
+    const rent = await ctx.api.post("/vehicle-categories/admin", newCategory({ name: "Test Rent Car", service: "rent", tier: "vip", status: "published" }), { token: V.admin });
+    assert.equal(rent.status, 201, JSON.stringify(rent.body));
+    assert.equal(rent.body.data.service, "rent");
+    assert.equal(rent.body.data.tier, "vip");
+    // Older apps sent "vip" as the service: REQUEST, VIP level.
+    const old = await ctx.api.post("/vehicle-categories/admin", newCategory({ name: "Test Old Vip", service: "vip" }), { token: V.admin });
+    assert.equal(old.status, 201, JSON.stringify(old.body));
+    assert.deepEqual([old.body.data.service, old.body.data.tier], ["request", "vip"]);
+    const pub = (await ctx.api.get("/vehicle-categories")).body.data;
+    const mine = pub.find((c) => c.name === "Test Rent Car");
+    assert.deepEqual([mine?.service, mine?.tier], ["rent", "vip"]);
+    // Older categories without one: REQUEST; VIP when the name says so, otherwise Ride.
+    for (const c of pub.filter((x) => x.name !== "Test Rent Car")) {
+      assert.equal(c.service, "request", c.name);
+      assert.equal(c.tier, /\bvip\b/i.test(c.name.replace(/[-_]/g, " ")) || /\bvip\b/i.test(c.key.replace(/[-_]/g, " ")) ? "vip" : "ride", c.name);
+    }
+
+    // RENT needs a pickup and a return date and time, the return after the pickup.
+    const trip = { pickup: { address: "KN 3 Rd", coordinates: [30.06, -1.94] }, dropoff: { address: "Kigali Heights", coordinates: [30.09, -1.95] }, vehicleCategory: rent.body.data.key, passengers: 1 };
+    const day = (n) => { const d = new Date(Date.now() + n * 86400000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+    const pass = V.trip.passenger.token;
+    assert.equal((await ctx.api.post("/rides", { ...trip, requestedTime: `${day(1)} 09:00` }, { token: pass })).status, 400, "no return time");
+    assert.equal((await ctx.api.post("/rides", { ...trip, requestedTime: `${day(2)} 09:00`, rentalUntil: `${day(1)} 09:00` }, { token: pass })).status, 400, "return before pickup");
+    assert.equal((await ctx.api.post("/rides", { ...trip, requestedTime: `${day(1)} 09:00`, rentalUntil: "tomorrow" }, { token: pass })).status, 400, "bad format");
+    // The app sends the time alone and the time with its date: the date is kept.
+    const booked = await ctx.api.post("/rides", { ...trip, requestedTime: "09:00", scheduledTime: `${day(1)} 09:00`, rentalUntil: `${day(3)} 18:30` }, { token: pass });
+    assert.equal(booked.status, 201, JSON.stringify(booked.body));
+    assert.equal(booked.body.data.rentalUntil, `${day(3)} 18:30`);
+    assert.equal(booked.body.data.requestedTime, `${day(1)} 09:00`);
+    assert.equal((await ctx.api.put(`/rides/${booked.body.data._id}/reschedule`, { requestedTime: `${day(4)} 09:00` }, { token: pass })).status, 400, "pickup after return");
+    await ctx.api.put(`/rides/${booked.body.data._id}/cancel`, {}, { token: pass });
+
+    const moved = await ctx.api.put(`/vehicle-categories/admin/${rent.body.data._id}`, { service: "outside_kigali", tier: "ride" }, { token: V.admin });
+    assert.equal(moved.status, 200, JSON.stringify(moved.body));
+    assert.deepEqual([moved.body.data.service, moved.body.data.tier], ["outside_kigali", "ride"]);
+    await ctx.api.post(`/vehicle-categories/admin/${rent.body.data._id}/status`, { status: "unpublished" }, { token: V.admin });
+  });
+
   test("vehicle categories: images are checked, stored, replaced and removed", async () => {
     assert.equal((await upload(V.cat._id, Buffer.from("not an image at all"), "text/plain", V.admin)).status, 400);
     assert.equal((await upload(V.cat._id, Buffer.from("plain text but named png"), "image/png", V.admin)).status, 400, "content is checked, not the name");
@@ -135,7 +176,14 @@ function registerVehicleCategoryTests(ctx) {
     const r = await ctx.api.post("/rides", { ...trip, vehicleCategory: V.cat.key, passengers: 2, fare: 1 }, { token: V.trip.passenger.token });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     V.ride = r.body.data;
-    assert.equal(V.ride.fare, 6400, "fare comes from the category, not from the app");
+    // The server prices the trip from the route (the app's distance and fare are ignored).
+    const q = await ctx.api.post("/pricing/quote", { pickup: trip.pickup, dropoff: trip.dropoff, category: V.cat.key, passengers: 2 }, { token: V.trip.passenger.token });
+    assert.equal(q.status, 200, JSON.stringify(q.body));
+    V.quoted = q.body.data.fares[0].total;
+    assert.equal(V.ride.fare, V.quoted, "fare comes from the server, not from the app");
+    assert.notEqual(V.ride.fare, 1);
+    assert.equal(V.ride.distance, q.body.data.route.distanceKm, "distance from the route, not the app's 10 km");
+    assert.equal(V.ride.pricing.category.key, V.cat.key);
     assert.equal(V.ride.vehicleCategory, V.cat.key);
     assert.equal(V.ride.passengers, 2);
     assert.equal(V.ride.categorySnapshot.name, "Test Executive");
@@ -147,7 +195,7 @@ function registerVehicleCategoryTests(ctx) {
     // Later price changes do not touch this booking.
     assert.equal((await ctx.api.put(`/vehicle-categories/admin/${V.cat._id}`, { pricePerKm: 900 }, { token: V.admin })).status, 200);
     const again = await ctx.api.get(`/rides/${V.ride._id}`, { token: V.trip.passenger.token });
-    assert.equal(again.body.data.fare, 6400);
+    assert.equal(again.body.data.fare, V.quoted);
     assert.equal(again.body.data.categorySnapshot.pricePerKm, 500);
 
     const filtered = await ctx.api.get(`/admin/rides?category=${V.cat.key}`, { token: V.admin });
@@ -222,7 +270,10 @@ function registerVehicleCategoryTests(ctx) {
   test("rides without a category keep working as before", async () => {
     const r = await ctx.api.post("/rides", { pickup: { address: "A", coordinates: [30.06, -1.94] }, dropoff: { address: "B", coordinates: [30.1, -1.95] }, distance: 4 }, { token: V.trip.passenger.token });
     assert.equal(r.status, 201, JSON.stringify(r.body));
-    assert.equal(r.body.data.fare, 4 * 2100);
+    // Older app versions send no category: the server prices the trip with the standard category.
+    assert.ok(r.body.data.fare > 0);
+    assert.equal(r.body.data.fare, r.body.data.pricing.confirmedFare);
+    assert.ok(r.body.data.pricing.category.key);
     assert.equal(r.body.data.vehicleCategory, undefined);
     await ctx.api.put(`/admin/rides/${r.body.data._id}/cancel`, { reason: "test" }, { token: V.admin });
   });

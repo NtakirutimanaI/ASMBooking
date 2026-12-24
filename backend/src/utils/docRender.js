@@ -54,7 +54,7 @@ const cell = (c, row) => {
   return String(v);
 };
 
-const FILTER_LABELS = { from: "From", to: "To", passenger: "Passenger", driver: "Driver", booking: "Booking", vehicle: "Vehicle", location: "Location", paymentStatus: "Payment status", paymentMethod: "Payment method", status: "Trip status", category: "Vehicle category" };
+const FILTER_LABELS = { from: "From", to: "To", passenger: "Passenger", driver: "Driver", booking: "Booking", vehicle: "Vehicle", location: "Location", paymentStatus: "Payment status", paymentMethod: "Payment method", status: "Trip status", category: "Vehicle category", accountStatus: "Account", verification: "Verification", stars: "Stars", recordStatus: "Status", search: "Search" };
 const describeFilters = (filters, names = {}) => {
   const parts = Object.entries(filters || {}).filter(([, v]) => v).map(([k, v]) => `${FILTER_LABELS[k] || k}: ${names[k] || v}`);
   return parts.length ? parts.join("   |   ") : "All records";
@@ -199,7 +199,7 @@ async function invoicePdf(inv) {
   line("Balance due", rwf(money.balanceDue), { bold: true, color: money.balanceDue ? "#B45309" : INK });
   if (inv.forDriver) {
     doc.moveDown(0.4);
-    line(`Platform commission (${Math.round(COMMISSION_RATE * 100)}% of fare)`, `- ${rwf(money.commission)}`);
+    line(`Platform commission (${Math.round(COMMISSION_RATE * 100)}% of fare${money.parking ? ", parking excluded" : ""})`, `- ${rwf(money.commission)}`);
     line("Driver earnings for this trip", rwf(money.driverNet), { bold: true, top: true });
   }
   doc.moveDown(1);

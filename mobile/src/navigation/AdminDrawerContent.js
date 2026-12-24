@@ -1,30 +1,54 @@
+// Admin menu, in the same look as the passenger and driver menus: a dark band with the
+// account (tap it for My account), then the sections. Groups, names and order match the
+// web console sidebar (web/src/components/Layout.jsx).
 import React from "react";
 import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Image } from "../ui/native";
 import MaterialCommunityIcons from "../ui/icons";
 import { SafeAreaView } from "../ui/safeArea";
-import { Colors, spacing, radius } from "../theme/colors";
+import { Colors } from "../theme/colors";
 import { useAuth } from "../context/AuthContext";
+import { useChat } from "../context/ChatContext";
+import { useLanguage } from "../components/LanguageContext";
+import { UnreadBadge } from "../components/chat/UnreadBadge";
+import { MapLines } from "../components/BrandBackdrop";
+import { HeaderLogo } from "../components/BrandLogo";
 
-const items = [
-  { key: "Dashboard", label: "Dashboard", screen: "AdminDashboard", icon: "view-dashboard-outline" },
-  { key: "Live Map & Tracking", label: "Live Map & Tracking", screen: "AdminLiveMap", icon: "map-marker-radius-outline" },
-  { key: "Passengers", label: "Passengers", screen: "AdminUsers", icon: "account-group-outline" },
-  { key: "Drivers & Vehicles", label: "Drivers & Vehicles", screen: "AdminDrivers", icon: "truck-outline" },
-  { key: "Vehicle Categories", label: "Vehicle Categories", screen: "AdminVehicleCategories", icon: "car-multiple" },
-  { key: "Bookings & Trips", label: "Bookings & Trips", screen: "AdminRides", icon: "calendar-outline" },
-  { key: "Payments & Finance", label: "Payments & Finance", screen: "AdminPayments", icon: "credit-card-outline" },
-  { key: "Billing & Reports", label: "Billing & Reports", screen: "AdminBilling", icon: "receipt-text-outline" },
-  { key: "Pricing & Promotions", label: "Pricing & Promotions", screen: "AdminPricing", icon: "tag-outline" },
-  { key: "Customer Support", label: "Customer Support", screen: "AdminSupport", icon: "headset" },
-  { key: "Notifications", label: "Notifications", screen: "AdminNotifications", icon: "bell-outline" },
-  { key: "Reports & Analytics", label: "Reports & Analytics", screen: "AdminReports", icon: "chart-line" },
-  { key: "Security & Permissions", label: "Security & Permissions", screen: "AdminSecurity", icon: "shield-lock-outline" },
-  { key: "Policies & Rules", label: "Policies & Rules", screen: "AdminPolicies", icon: "file-document-edit-outline" },
-  { key: "System Settings", label: "System Settings", screen: "AdminSettings", icon: "cog-outline" },
+const ICON = "#5F6B71";
+
+// root: a page on the main stack; otherwise a page inside the admin panel.
+const groups = [
+  { group: "Overview", items: [
+    { key: "Dashboard", label: "Home", screen: "AdminDashboard", icon: "home-outline" },
+    { key: "LiveMap", label: "Live map", screen: "AdminLiveMap", icon: "map-marker-radius-outline" },
+  ] },
+  { group: "Operations", items: [
+    { key: "Trips", label: "Trips", screen: "AdminRides", icon: "map-marker-path" },
+    { key: "Users", label: "Users", screen: "AdminUsers", icon: "account-group-outline" },
+    { key: "Categories", label: "Vehicle categories", screen: "AdminVehicleCategories", icon: "car-multiple" },
+  ] },
+  { group: "Finance", items: [
+    { key: "Pricing", label: "Pricing & commission", screen: "AdminPricing", icon: "tag-outline" },
+    { key: "Payments", label: "Payments", screen: "AdminPayments", icon: "wallet-outline" },
+    { key: "Promotions", label: "Promotions", screen: "AdminPromotions", icon: "ticket-percent-outline" },
+    { key: "Billing", label: "Bills & statements", screen: "AdminBilling", icon: "receipt-text-outline" },
+  ] },
+  { group: "Engagement", items: [
+    { key: "Messages", label: "Messages", screen: "Messages", icon: "message-text-outline", root: true },
+    { key: "Support", label: "Support", screen: "AdminSupport", icon: "headset" },
+  ] },
+  { group: "System", items: [
+    { key: "Reports", label: "Reports", screen: "AdminReports", icon: "chart-line" },
+    { key: "Policies", label: "Policies & rules", screen: "AdminPolicies", icon: "file-document-edit-outline" },
+    { key: "Settings", label: "Settings", screen: "AdminSettings", icon: "cog-outline" },
+  ] },
 ];
+
+const initials = (name) => String(name || "A").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 
 export function AdminDrawerContent({ navigation, state }) {
   const { user, logout } = useAuth();
+  const { unread } = useChat();
+  const { t } = useLanguage();
   const active = state.routeNames[state.index];
 
   const open = (screen) => {
@@ -33,71 +57,75 @@ export function AdminDrawerContent({ navigation, state }) {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
-      <View style={styles.header}>
-        <Image source={require("../../assets/direct_ride.png")} style={styles.logoImage} />
-        <View style={styles.brandTexts}>
-          <Text style={styles.brand}>DIRECT RIDE</Text>
-          <Text style={styles.tagline}>Admin panel</Text>
+    <View style={styles.container}>
+      <SafeAreaView edges={["top"]} style={styles.header}>
+        <MapLines opacity={0.08} />
+        {/* App logo at the very top of the menu */}
+        <View style={styles.brandRow}>
+          <HeaderLogo size={30} />
+          <Text style={styles.brandText} keepColor>DIRECT RIDE</Text>
         </View>
-      </View>
-
-      <ScrollView style={styles.list} contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
-        {items.map((item) => {
-          const activeItem = item.screen === active;
-          return (
-            <TouchableOpacity
-              key={item.key}
-              style={[styles.item, activeItem && styles.activeItem]}
-              onPress={() => open(item.screen)}
-              accessibilityRole="button"
-            >
-              <MaterialCommunityIcons name={item.icon} size={21} color={activeItem ? Colors.primary : Colors.textSecondary} />
-              <Text style={[styles.itemText, activeItem && styles.activeItemText]}>{item.label}</Text>
-            </TouchableOpacity>
-          );
-        })}
-      </ScrollView>
-
-      <View style={styles.footer}>
-        <View style={styles.userRow}>
+        <TouchableOpacity onPress={() => open("AdminProfile")} activeOpacity={0.85} style={styles.who} accessibilityRole="button" accessibilityLabel={t("My account")} testID="admin-drawer-account">
           <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{user?.name?.charAt(0)?.toUpperCase() || "A"}</Text>
+            {user?.profileImage
+              ? <Image source={{ uri: user.profileImage }} style={styles.avatarImg} />
+              : <Text style={styles.initials} keepColor>{initials(user?.name)}</Text>}
           </View>
-          <View style={styles.userTexts}>
-            <Text style={styles.userName} numberOfLines={1}>{user?.name || "Admin"}</Text>
-            <Text style={styles.userEmail} numberOfLines={1}>{user?.email || ""}</Text>
+          <View style={styles.flex}>
+            <Text style={styles.name} numberOfLines={1} keepColor>{user?.name || t("Admin")}</Text>
+            {user?.email ? <Text style={styles.email} numberOfLines={1} keepColor>{user.email}</Text> : null}
+            <Text style={styles.roleText} keepColor>{t("ADMINISTRATOR")}</Text>
           </View>
-        </View>
-        <TouchableOpacity style={styles.logoutButton} onPress={() => { logout(); }}>
-          <MaterialCommunityIcons name="logout" size={18} color={Colors.white} />
-          <Text style={styles.logoutText}>Logout</Text>
+          <MaterialCommunityIcons name="chevron-right" size={22} color="rgba(255,255,255,0.6)" />
         </TouchableOpacity>
-      </View>
-    </SafeAreaView>
+      </SafeAreaView>
+
+      <ScrollView style={styles.flex} contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
+        {groups.map((section) => (
+          <View key={section.group}>
+            <Text style={styles.groupTitle}>{t(section.group)}</Text>
+            {section.items.map((item) => {
+              const on = !item.root && item.screen === active;
+              return (
+                <TouchableOpacity key={item.key} style={[styles.item, on && styles.itemOn]} onPress={() => open(item.screen)} accessibilityRole="button" accessibilityState={{ selected: on }} testID={`admin-drawer-${item.key}`}>
+                  <MaterialCommunityIcons name={item.icon} size={22} color={on ? Colors.primary : ICON} />
+                  <Text style={[styles.itemText, on && styles.itemTextOn]}>{t(item.label)}</Text>
+                  {item.key === "Messages" ? <UnreadBadge count={unread} /> : null}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ))}
+
+        <View style={styles.divider} />
+        <TouchableOpacity style={styles.item} onPress={() => logout()} accessibilityRole="button" testID="admin-drawer-logout">
+          <MaterialCommunityIcons name="logout" size={22} color="#B91C1C" />
+          <Text style={[styles.itemText, styles.logout]} keepColor>{t("Logout")}</Text>
+        </TouchableOpacity>
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  brandRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 2 },
+  brandText: { color: "#FFFFFF", fontSize: 15, fontWeight: "900", letterSpacing: 1.2 },
   container: { flex: 1, backgroundColor: Colors.white },
-  header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: spacing.md, paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: Colors.border },
-  logoImage: { width: 42, height: 42, borderRadius: 14, backgroundColor: Colors.primary },
-  brandTexts: { flex: 1 },
-  brand: { fontSize: 17, fontWeight: "800", color: Colors.textPrimary },
-  tagline: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
-  list: { flex: 1 },
-  listContent: { padding: spacing.sm },
-  item: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 13, borderRadius: radius.md, marginVertical: 2 },
-  activeItem: { backgroundColor: Colors.lightGrey },
-  itemText: { fontSize: 14, color: Colors.textSecondary, fontWeight: "600", flex: 1 },
-  activeItemText: { color: Colors.primary, fontWeight: "800" },
-  footer: { padding: spacing.md, borderTopWidth: 1, borderTopColor: Colors.border, gap: 10 },
-  userRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  avatar: { width: 38, height: 38, borderRadius: 19, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
-  avatarText: { color: Colors.white, fontWeight: "800" },
-  userTexts: { flex: 1 },
-  userName: { fontSize: 13, fontWeight: "700", color: Colors.textPrimary },
-  userEmail: { fontSize: 11, color: Colors.textSecondary, marginTop: 1 },
-  logoutButton: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: Colors.danger, borderRadius: radius.md, paddingVertical: 11 },
-  logoutText: { color: Colors.white, fontWeight: "800", fontSize: 13 },
+  flex: { flex: 1, minWidth: 0 },
+  header: { backgroundColor: Colors.primaryDark, overflow: "hidden" },
+  who: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 16, paddingHorizontal: 16 },
+  avatar: { width: 56, height: 56, borderRadius: 28, backgroundColor: Colors.accent, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  avatarImg: { width: 56, height: 56 },
+  initials: { color: Colors.primaryDark, fontSize: 20, fontWeight: "900" },
+  name: { color: Colors.accent, fontSize: 16, fontWeight: "800" },
+  email: { color: "rgba(255,255,255,0.75)", fontSize: 12, marginTop: 2 },
+  roleText: { color: Colors.accent, fontSize: 10, fontWeight: "800", letterSpacing: 1.4, marginTop: 4 },
+  listContent: { paddingVertical: 6, paddingBottom: 24 },
+  groupTitle: { fontSize: 10.5, fontWeight: "800", color: "#7A868C", letterSpacing: 1.2, textTransform: "uppercase", paddingHorizontal: 20, paddingTop: 12, paddingBottom: 4 },
+  item: { flexDirection: "row", alignItems: "center", paddingHorizontal: 20, paddingVertical: 11, borderLeftWidth: 4, borderLeftColor: "transparent" },
+  itemOn: { backgroundColor: "#E0F0F4", borderLeftColor: Colors.accent },
+  itemText: { flex: 1, marginLeft: 24, fontSize: 14.5, fontWeight: "600", color: ICON },
+  itemTextOn: { color: Colors.primary, fontWeight: "800" },
+  logout: { color: "#B91C1C" },
+  divider: { height: 1, backgroundColor: Colors.border, marginVertical: 8 },
 });

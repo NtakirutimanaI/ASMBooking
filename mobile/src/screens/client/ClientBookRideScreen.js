@@ -3,7 +3,7 @@ import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, Alert,
 import MaterialCommunityIcons from "../../ui/icons";
 import { StatusBar } from "../../ui/statusBar";
 import * as Location from "expo-location";
-import { estimateVehicleCategories, requestRide } from "../../services/api";
+import { estimateVehicleCategories, requestRide, getChargePolicy } from "../../services/api";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { MapPanel } from "../../components/MapPanel";
 import { useAuth } from "../../context/AuthContext";
@@ -41,7 +41,7 @@ export function ClientBookRideScreen({ navigation, route: navRoute }) {
   const [categories, setCategories] = useState([]);
   const [categoriesLoading, setCategoriesLoading] = useState(true);
   const [categoriesError, setCategoriesError] = useState("");
-  const [payment, setPayment] = useState("cash");
+  const [payment, setPayment] = useState(PAYMENT_METHODS.some((m) => m.key === user?.paymentPrefs?.method) ? user.paymentPrefs.method : "cash");
   const [voucher, setVoucher] = useState(null);
   const [voucherSeed, setVoucherSeed] = useState({ code: "", n: 0 });
   const { available } = usePaymentConfig();
@@ -54,11 +54,28 @@ export function ClientBookRideScreen({ navigation, route: navRoute }) {
     if (p.voucherCode) { setVoucher(null); setVoucherSeed((v) => ({ code: String(p.voucherCode), n: v.n + 1 })); }
     if (p.vehicleCategory) setCategoryKey(String(p.vehicleCategory));
     if (Number(p.passengers) >= 1) setPassengers(Number(p.passengers));
+    if (p.schedule) setIsScheduled(true); // "BOOK FOR LATER" on the trip map
+    const pk = p.pickup;
+    if (pk && Number.isFinite(Number(pk.latitude)) && Number.isFinite(Number(pk.longitude))) {
+      const address = pk.address || "Pickup";
+      setPickup({ address, detectedAddress: address, latitude: Number(pk.latitude), longitude: Number(pk.longitude), province: pk.province || "", district: pk.district || "", village: pk.village || "" });
+    }
+    // A saved place picked on Home, or the From / To page, gives the destination.
+    const d = p.destination;
+    if (d && Number.isFinite(Number(d.latitude)) && Number.isFinite(Number(d.longitude))) {
+      setDestination({ address: d.address || d.label || "", latitude: Number(d.latitude), longitude: Number(d.longitude), province: d.province || "", district: d.district || "", village: d.village || "" });
+      setDestProvince(d.province || "");
+      setDestDistrict(d.district || "");
+      setDestVillage(d.village || "");
+    }
   }, [navRoute?.params]);
 
   // A method switched off on the server cannot stay selected.
   useEffect(() => { if (available[payment] === false) setPayment("cash"); }, [available, payment]);
   const [route, setRoute] = useState(null);
+  // Server price for this trip: quoteId, route used for the price, and any pricing problem.
+  const [quote, setQuote] = useState(null);
+  const [showBreakdown, setShowBreakdown] = useState(false);
   const [routeLoading, setRouteLoading] = useState(false);
   const [locLoading, setLocLoading] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -97,7 +114,8 @@ export function ClientBookRideScreen({ navigation, route: navRoute }) {
     }
   };
 
-  useEffect(() => { detectLocation(); }, []);
+  // A pickup chosen on the From / To page is kept; otherwise the phone's position is used.
+  useEffect(() => { if (navRoute?.params?.pickup?.latitude) setLocLoading(false); else detectLocation(); }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -149,11 +167,17 @@ export function ClientBookRideScreen({ navigation, route: navRoute }) {
     const run = async () => {
       setCategoriesError("");
       try {
+        const hasTrip = pickup?.latitude && destination?.latitude;
         const res = await estimateVehicleCategories({
-          pickup: pickup?.latitude ? { latitude: pickup.latitude, longitude: pickup.longitude } : undefined,
-          distanceKm: route?.distanceKm || undefined, durationMin: route?.durationMin || undefined, passengers,
+          pickup: pickup?.latitude ? { latitude: pickup.latitude, longitude: pickup.longitude, address: pickup.address } : undefined,
+          dropoff: hasTrip ? { latitude: destination.latitude, longitude: destination.longitude, address: destination.address } : undefined,
+          distanceKm: hasTrip ? undefined : route?.distanceKm || undefined, durationMin: hasTrip ? undefined : route?.durationMin || undefined, passengers,
         });
-        if (!cancelled) setCategories(res.data || []);
+        if (!cancelled) {
+          setCategories(res.data || []);
+          const m = res.meta || {};
+          setQuote(hasTrip ? { id: m.quoteId || null, route: m.route || null, error: m.pricingError || "", code: m.pricingErrorCode || null, expiresAt: m.quoteExpiresAt || null } : null);
+        }
       } catch (e) {
         if (!cancelled) setCategoriesError(e.message || "Could not load vehicle categories.");
       } finally {
@@ -162,16 +186,33 @@ export function ClientBookRideScreen({ navigation, route: navRoute }) {
     };
     run();
     return () => { cancelled = true; };
-  }, [pickup?.latitude, pickup?.longitude, route?.distanceKm, route?.durationMin, passengers, estimateSeq]);
+  }, [pickup?.latitude, pickup?.longitude, destination?.latitude, destination?.longitude, route?.distanceKm, route?.durationMin, passengers, estimateSeq]);
 
   const category = useMemo(() => categories.find((c) => c.key === categoryKey) || categories.find((c) => c.bookable) || null, [categories, categoryKey]);
   useEffect(() => { if (category && passengers > category.capacity) setPassengers(category.capacity); }, [category, passengers]);
 
   const fare = useMemo(() => {
-    const km = Number(route?.distanceKm || 0);
-    return { km, total: km && category?.estimatedFare ? Number(category.estimatedFare) : 0 };
-  }, [route?.distanceKm, category]);
+    // The server's route (used for the price) wins over the map's route.
+    const km = Number(quote?.route?.distanceKm || route?.distanceKm || 0);
+    return { km, minutes: quote?.route?.durationMin || route?.durationMin || 0, approximate: !!quote?.route?.approximate, total: km && category?.estimatedFare ? Number(category.estimatedFare) : 0, breakdown: category?.fareBreakdown || [] };
+  }, [route?.distanceKm, route?.durationMin, quote, category]);
   const discount = discountFor(voucher, fare.total);
+  // Waiting and parking rules for the chosen category, shown before booking.
+  const [chargePolicy, setChargePolicy] = useState(null);
+  useEffect(() => {
+    let off = false;
+    getChargePolicy(category?.key).then((r) => { if (!off) setChargePolicy(r.data || null); }).catch(() => {});
+    return () => { off = true; };
+  }, [category?.key]);
+  const chargeNote = useMemo(() => {
+    const p = chargePolicy;
+    if (!p) return "";
+    const parts = [];
+    if (p.pickupWaiting?.enabled && p.pickupWaiting.feePerMinute > 0) parts.push(`waiting at pickup: ${p.pickupWaiting.freeMinutes} min free, then ${rwf(p.pickupWaiting.feePerMinute)}/min`);
+    if (p.stopWaiting?.enabled && p.stopWaiting.feePerMinute > 0) parts.push(`stops on the way: ${p.stopWaiting.freeMinutes} min free per stop, then ${rwf(p.stopWaiting.feePerMinute)}/min`);
+    if (p.parking?.enabled) parts.push("parking paid by the driver is added at cost");
+    return parts.length ? `Extra charges: ${parts.join("; ")}.` : "";
+  }, [chargePolicy]);
 
   const onSelectProvince = (label) => {
     setDestProvince(label);
@@ -224,8 +265,8 @@ export function ClientBookRideScreen({ navigation, route: navRoute }) {
       Alert.alert("Pickup needed", "Current location is required. Tap Refresh.");
       return;
     }
-    if (!destProvince) { Alert.alert("Destination needed", "Select province."); return; }
-    if (!destDistrict) { Alert.alert("Destination needed", "Select district."); return; }
+    if (!destProvince && !destination?.latitude) { Alert.alert("Destination needed", "Select province."); return; }
+    if (!destDistrict && !destination?.latitude) { Alert.alert("Destination needed", "Select district."); return; }
     if (!destination?.latitude || !destination?.longitude) {
       // fallback to district center
       const c = DISTRICT_CENTERS[destDistrict];
@@ -254,6 +295,7 @@ export function ClientBookRideScreen({ navigation, route: navRoute }) {
     if (!km) { Alert.alert(t("distanceUnavailable"), t("distanceUnavailable")); return; }
     if (!category) { Alert.alert(t("chooseVehicleCategory"), categoriesError || t("noCategoriesAvailable")); return; }
     if (!category.bookable) { Alert.alert(category.name, category.isAvailable === false ? t("temporarilyUnavailable") : t("tooManyPassengers")); return; }
+    if (quote?.error) { Alert.alert(t("bookingFailed"), quote.error); setEstimateSeq((n) => n + 1); return; }
 
     setLoading(true);
     try {
@@ -267,8 +309,7 @@ export function ClientBookRideScreen({ navigation, route: navRoute }) {
         priceOnConfirmation: false,
         vehicleCategory: category.key,
         passengers,
-        distance: km,
-        duration: finalRoute?.durationMin || 0,
+        ...(quote?.id ? { quoteId: quote.id } : {}),
         requestedTime: requestedTime.trim(),
         scheduledTime: scheduledTimeStr,
         paymentMethod: payment,
@@ -277,10 +318,12 @@ export function ClientBookRideScreen({ navigation, route: navRoute }) {
       const charged = Number(created?.data?.fare || 0);
       Alert.alert(
         t("rideRequested"),
-        `${t("from")}: ${pickup.address}\n${t("to")}: ${destAddress}\n${t("vehicleCategory")}: ${category.name} · ${passengers} ${t("passengers")}\n${t("distanceLabel")}: ${km} km\n${t("priceLabel")}: ${charged.toLocaleString()} ${category.currency || "RWF"} (${rateText(category)})\n${voucher?.code ? `Voucher: ${voucher.code} (applied when you pay)\n` : ""}Payment: ${methodLabel(payment)}\n\n${t("adminAssignment")}`
+        `${t("from")}: ${pickup.address}\n${t("to")}: ${destAddress}\n${t("vehicleCategory")}: ${category.name} · ${passengers} ${t("passengers")}\n${t("distanceLabel")}: ${created?.data?.distance || km} km\n${t("priceLabel")}: ${charged.toLocaleString()} ${category.currency || "RWF"} (${rateText(category)})\n${voucher?.code ? `Voucher: ${voucher.code} (applied when you pay)\n` : ""}Payment: ${methodLabel(payment)}\n\n${t("adminAssignment")}`
       );
       navigateToTab("MyRides");
     } catch (e) {
+      // The price shown expired or the trip changed: get a new price before booking.
+      if (e.status === 409 || e.code === "QUOTE_EXPIRED" || e.code === "QUOTE_NOT_FOUND") setEstimateSeq((n) => n + 1);
       Alert.alert(t("bookingFailed"), e.message || t("bookingFailed"));
     } finally {
       setLoading(false);
@@ -447,21 +490,40 @@ export function ClientBookRideScreen({ navigation, route: navRoute }) {
             <Text style={styles.summaryText}>{summary}</Text>
             {category ? <Text style={styles.estimateMeta}>{category.name}: {rateText(category)}</Text> : null}
             <View style={styles.priceRow}>
-              <Text style={styles.estimateMeta}>{routeLoading ? "Calculating..." : `${fare.km || 0} km${route?.durationMin ? ` · ${route.durationMin} min` : ""}`}</Text>
+              <Text style={styles.estimateMeta}>{routeLoading ? "Calculating..." : `${fare.km || 0} km${fare.minutes ? ` · ${fare.minutes} min` : ""}`}</Text>
               {routeLoading ? <ActivityIndicator color={Colors.primary} /> : <Text style={[styles.estimateValue, discount > 0 && styles.struck]}>{fare.total.toLocaleString()} {category?.currency || "RWF"}</Text>}
             </View>
+            {fare.approximate && !routeLoading ? <Text style={styles.approxNote} testID="fare-approximate">Approximate distance: the route service is not available, so the distance is estimated.</Text> : null}
+            {quote?.error && !routeLoading ? <Text style={styles.fareError} testID="fare-error">{quote.error}</Text> : null}
+            {fare.breakdown.length > 0 && !routeLoading ? (
+              <TouchableOpacity onPress={() => setShowBreakdown((v) => !v)} style={styles.breakdownToggle} testID="fare-breakdown-toggle" accessibilityRole="button">
+                <Text style={styles.breakdownToggleText}>{showBreakdown ? "Hide price details" : "Show price details"}</Text>
+              </TouchableOpacity>
+            ) : null}
+            {showBreakdown && fare.breakdown.length > 0 && !routeLoading ? (
+              <View style={styles.breakdown} testID="fare-breakdown">
+                {fare.breakdown.map((l, i) => (
+                  <View key={i} style={styles.breakdownRow}>
+                    <Text style={styles.breakdownLabel}>{l.label}{l.detail ? ` · ${l.detail}` : ""}</Text>
+                    <Text style={styles.breakdownAmount}>{Number(l.amount).toLocaleString()} RWF</Text>
+                  </View>
+                ))}
+                <Text style={styles.breakdownNote}>This price is kept for your booking.{chargeNote ? "" : " Waiting at pickup may be charged if the category's prices include it."}</Text>
+              </View>
+            ) : null}
             {discount > 0 && !routeLoading ? (
               <View style={styles.priceRow}>
                 <Text style={styles.estimateMeta}>With voucher {voucher.code}</Text>
                 <Text style={styles.estimateValue}>{rwf(fare.total - discount)}</Text>
               </View>
             ) : null}
+            {chargeNote ? <Text style={styles.breakdownNote} testID="charge-policy-note">{chargeNote}</Text> : null}
           </View>
 
 <TouchableOpacity style={[styles.bookButton, (loading || routeLoading) && { opacity: 0.7 }]} onPress={handleBook} disabled={loading || routeLoading}>
             <Text style={styles.buttonText}>{loading ? "Requesting..." : t("confirmPriceRequest")}</Text>
           </TouchableOpacity>
-          <Text style={styles.note}>Select province → district → village. Price = base fare + distance (and time) at the rates of the vehicle category you choose.</Text>
+          <Text style={styles.note}>Select province → district → village. The price is calculated by DIRECT RIDE from the route, the area, the time of travel and the vehicle category you choose.</Text>
         </View>
       </ScrollView>
 
@@ -545,6 +607,15 @@ const styles = StyleSheet.create({
   selectedBox: { marginTop: 12, padding: 12, borderRadius: radius.md, backgroundColor: "#eff6ff", borderWidth: 1, borderColor: "#bfdbfe" },
   selectedLabel: { fontSize: 11, color: Colors.primary, fontWeight: "700", textTransform: "uppercase" },
   selectedValue: { marginTop: 4, fontSize: 13, color: Colors.textPrimary, fontWeight: "600" },
+  approxNote: { marginTop: 6, fontSize: 11.5, color: "#b45309" },
+  fareError: { marginTop: 6, fontSize: 12, color: "#b91c1c", fontWeight: "600" },
+  breakdownToggle: { marginTop: 8, alignSelf: "flex-start", paddingVertical: 4 },
+  breakdownToggleText: { color: Colors.primary, fontWeight: "700", fontSize: 13 },
+  breakdown: { marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: "#e2e8f0" },
+  breakdownRow: { flexDirection: "row", justifyContent: "space-between", gap: 8, paddingVertical: 3 },
+  breakdownLabel: { flex: 1, fontSize: 12, color: Colors.textSecondary },
+  breakdownAmount: { fontSize: 12, fontWeight: "700", color: Colors.text || "#0f172a" },
+  breakdownNote: { marginTop: 6, fontSize: 11, color: Colors.textSecondary },
   estimate: { marginTop: 18, padding: 14, backgroundColor: "#f8fafc", borderRadius: radius.md },
   estimateLabel: { fontSize: 13, color: Colors.textSecondary, fontWeight: "700" },
   summaryText: { fontSize: 14, color: Colors.textPrimary, marginTop: 8, lineHeight: 20, fontWeight: "600" },

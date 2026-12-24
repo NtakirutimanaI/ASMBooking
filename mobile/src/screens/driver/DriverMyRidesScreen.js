@@ -1,426 +1,301 @@
-import React, { useCallback, useState } from "react";
-import {
-  View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator,
-  RefreshControl, Alert, SafeAreaView, StatusBar,
-} from "../../ui/native";
-import { useFocusEffect, useNavigation } from "@react-navigation/native";
+// Driver > My trips: every ride of this driver on one page, in the passenger "My bookings" look.
+// Requests: new rides waiting for an answer (Accept, or Reject with a reason).
+// Active and Completed: accepted rides; the trip steps (Arrived, Confirm pickup, Start trip
+// with the code, Complete) are on the Trip page. Each card shows the status, pickup time,
+// route, fare (with its breakdown), the passenger with chat and call, and the stars the
+// passenger gave. Tapping a card opens the trip.
+import React, { useCallback, useMemo, useState } from "react";
+import { View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, Alert, Linking, ScrollView, TextInput } from "../../ui/native";
+import { useFocusEffect, useNavigation, useRoute } from "@react-navigation/native";
 import MaterialCommunityIcons from "../../ui/icons";
-import { Colors, spacing, radius } from "../../theme/colors";
-import {
-  getDriverRides,
-  getNotifications,
-  acceptRide,
-  arriveRide,
-  confirmPickup,
-  startTrip,
-  completeRide,
-} from "../../services/api";
+import { Colors } from "../../theme/colors";
+import { getDriverRides, getUserRatings, acceptRide, rejectRide } from "../../services/api";
+import { useAuth } from "../../context/AuthContext";
+import { Pager, usePaged } from "../../components/Pager";
+import { PageHeader, SummaryBand, StatusPill, Empty, GREY } from "../../components/ui/Kit";
+import { useLanguage } from "../../components/LanguageContext";
 
-const NAVY = "#101C32";
-const GREEN = "#16A34A";
-const LIGHT_GREEN = "#DCFCE7";
-const BACKGROUND = "#F5F7FA";
-const MUTED = "#64748B";
-const BORDER = "#E2E8F0";
-const WHITE = "#FFFFFF";
-const RED = "#DC2626";
-const ORANGE = "#D97706";
-const BLUE = "#2563EB";
-
-const formatMoney = (value) =>
-  value == null ? "--" : `${Number(value).toLocaleString()} RWF`;
+// Not yet accepted: waiting for this driver's answer.
+const WAITING = ["requested", "assigned", "time_proposed"];
+const ACTIVE = ["accepted", "arrived", "picked_up", "in_progress"];
+const FILTERS = [
+  { key: "requests", label: "Requests", test: (r) => WAITING.includes(r.status) },
+  { key: "all", label: "All", test: () => true },
+  { key: "active", label: "Active", test: (r) => ACTIVE.includes(r.status) },
+  { key: "completed", label: "Completed", test: (r) => r.status === "completed" },
+];
+const num = (n) => Math.round(Number(n) || 0).toLocaleString("en-US");
+const money = (n) => (n == null ? "--" : `${num(n)} RWF`);
+const idOf = (r) => String(r?._id || r?.id || "");
 
 export function DriverMyRidesScreen() {
   const navigation = useNavigation();
-  const parentNav = navigation.getParent();
+  const route = useRoute();
+  const { t } = useLanguage();
   const [rides, setRides] = useState([]);
-  const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [open, setOpen] = useState(""); // the card whose fare breakdown is shown
+  const [rejecting, setRejecting] = useState(""); // the request whose reject reason is being typed
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(""); // the request being accepted or rejected
+  const chosen = React.useRef(false); // the driver picked a tab: keep it
+  const { user } = useAuth();
+  const uid = String(user?._id || user?.id || "");
+  const [stars, setStars] = useState({}); // ride id → stars the passenger gave
 
   const load = useCallback(async () => {
     try {
       setError("");
-      const [ridesRes, notifRes] = await Promise.all([
-        getDriverRides(),
-        getNotifications().catch(() => ({ data: [] })),
-      ]);
-      setRides((ridesRes.data || []).filter((r) => r.status !== "cancelled"));
-      setNotifications((notifRes.data || []).slice(0, 6));
+      const [res, rated] = await Promise.all([getDriverRides(), uid ? getUserRatings(uid).catch(() => ({ data: [] })) : { data: [] }]);
+      const list = (res.data || []).filter((r) => r.status !== "cancelled");
+      setRides(list);
+      // Opens on Requests when something is waiting, otherwise on All.
+      if (!chosen.current) setFilter(list.some((r) => WAITING.includes(r.status)) ? "requests" : "all");
+      setStars(Object.fromEntries((rated.data || []).filter((x) => !x.fromRole || x.fromRole === "passenger").map((x) => [String(x.ride?._id || x.ride), Number(x.stars)])));
     } catch (e) {
-      setError(e.message || "Failed to load rides");
+      setError(e.message || t("Failed to load rides"));
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [t, uid]);
 
-  useFocusEffect(
-    useCallback(() => {
-      load();
-      const t = setInterval(load, 30000);
-      return () => clearInterval(t);
-    }, [load])
-  );
+  useFocusEffect(useCallback(() => { load(); const timer = setInterval(load, 30000); return () => clearInterval(timer); }, [load]));
+  // Home's VIEW REQUEST opens this page on Requests.
+  useFocusEffect(useCallback(() => {
+    if (route.params?.tab) { chosen.current = true; setFilter(route.params.tab); navigation.setParams({ tab: undefined }); }
+  }, [route.params?.tab, navigation]));
+  const pick = (key) => { chosen.current = true; setFilter(key); };
 
-  const act = async (fn, id, msg) => {
-    try {
-      await fn(id);
-      load();
-    } catch (e) {
-      Alert.alert(msg, e.message || "Action failed");
-    }
+  const accept = (ride) => {
+    Alert.alert(t("Accept ride"), `${ride.passenger?.name || t("Passenger")} · ${ride.dropoff?.address || ""}`, [
+      { text: t("Cancel"), style: "cancel" },
+      { text: t("Accept"), onPress: async () => {
+        const id = idOf(ride);
+        setBusy(id);
+        try { await acceptRide(id); Alert.alert(t("Ride accepted"), t("Navigate to the pickup location.")); load(); }
+        catch (e) { Alert.alert(t("Failed"), e.message || t("Could not accept ride.")); }
+        finally { setBusy(""); }
+      } },
+    ]);
+  };
+  const reject = async (ride) => {
+    if (!reason.trim()) { Alert.alert(t("Reason required"), t("Please provide a reason for rejection.")); return; }
+    const id = idOf(ride);
+    setBusy(id);
+    try { await rejectRide(id, reason.trim()); Alert.alert(t("Ride rejected"), t("The passenger will be notified.")); setRejecting(""); setReason(""); load(); }
+    catch (e) { Alert.alert(t("Failed"), e.message || t("Could not reject ride.")); }
+    finally { setBusy(""); }
   };
 
-  const getRideId = (ride) => ride?._id || ride?.id;
+  const counts = useMemo(() => Object.fromEntries(FILTERS.map((f) => [f.key, rides.filter(f.test).length])), [rides]);
+  const shown = useMemo(() => rides.filter((FILTERS.find((f) => f.key === filter) || FILTERS[0]).test), [rides, filter]);
+  const paged = usePaged(shown, { resetKey: filter });
+  const earned = useMemo(() => rides.filter((r) => r.status === "completed").reduce((s, r) => s + Number(r.fare || 0), 0), [rides]);
 
-  const canAccept = (ride) => ["assigned", "requested", "time_proposed"].includes(ride.status);
+  const call = (p) => {
+    if (p?.phoneHidden || !p?.phone) { Alert.alert(t("Call passenger"), t("The passenger's number is hidden. Use the chat.")); return; }
+    Linking.openURL(`tel:${String(p.phone).replace(/[^\d+]/g, "")}`).catch(() => Alert.alert(t("Call passenger"), p.phone));
+  };
 
   const renderItem = ({ item }) => {
-    const key = getRideId(item);
-    const status = String(item.status || "").replace(/_/g, " ");
-    const passengerName = item.passenger?.name || "Passenger";
-    const pickupAddr = item.pickup?.address || "-";
-    const dropoffAddr = item.dropoff?.address || "-";
-    const scheduledTime = item.scheduledTime || item.requestedTime || "Not specified";
-
+    const id = idOf(item);
+    const given = stars[id];
+    const live = !["completed", "cancelled"].includes(item.status);
+    const waiting = WAITING.includes(item.status);
+    const meta = [item.categorySnapshot?.name, item.passengers ? `${item.passengers} ${t(item.passengers === 1 ? "passenger" : "passengers")}` : "", Number(item.distance) > 0 ? `${item.distance} km` : "", item.assignedPlateNumber].filter(Boolean).join(" · ");
+    const breakdown = item.pricing?.breakdown || [];
     return (
-      <TouchableOpacity key={key} style={styles.rideCard} activeOpacity={0.85} onPress={() => navigation?.navigate("DriverTrip", { rideId: key })}>
-        <View style={styles.rideInfo}>
-          <View style={styles.statusPill}>
-            <Text style={styles.statusText}>{status.toUpperCase()}</Text>
+      <TouchableOpacity activeOpacity={0.85} onPress={() => navigation.navigate("DriverTrip", { rideId: id })} style={styles.card} testID={`driver-ride-${id}`}>
+        <View style={styles.cardTop}>
+          <StatusPill status={item.status} />
+          <Text style={styles.when} numberOfLines={1}>{item.scheduledTime || item.requestedTime || t("Now")}</Text>
+        </View>
+
+        <View style={styles.route}>
+          <View style={styles.rails}><View style={[styles.dot, { backgroundColor: Colors.primary }]} /><View style={styles.rail} /><View style={[styles.dot, styles.dotEnd]} /></View>
+          <View style={styles.flex}>
+            <Text style={styles.addr} numberOfLines={1}>{item.pickup?.address || "-"}</Text>
+            <Text style={[styles.addr, styles.addrEnd]} numberOfLines={1}>{item.dropoff?.address || "-"}</Text>
           </View>
-          <Text style={styles.ridePassenger}>{passengerName}</Text>
-          <Text style={styles.rideRoute}>{pickupAddr} ? {dropoffAddr}</Text>
-          <Text style={styles.rideMeta}>Pickup time: {scheduledTime}</Text>
-          <Text style={styles.rideMeta}>Distance: {item.distance || 0} km • Fare: {formatMoney(item.fare)}</Text>
-          {item.categorySnapshot?.name ? <Text style={styles.rideMeta}>Category: {item.categorySnapshot.name}{item.passengers ? ` • ${item.passengers} passenger${item.passengers === 1 ? "" : "s"}` : ""}</Text> : null}
-          {item.assignedPlateNumber ? <Text style={styles.plate}>Plate: {item.assignedPlateNumber}</Text> : null}
-          <Text style={styles.rideMeta}>Passenger phone: {item.passenger?.phone || "-"}</Text>
-          {item.statusHistory && item.statusHistory.length > 0 ? (
-            <Text style={styles.hist}>Last: {String(item.statusHistory[item.statusHistory.length - 1]?.status || "").replace(/_/g, " ")}</Text>
+        </View>
+
+        <TouchableOpacity onPress={() => setOpen(open === id ? "" : id)} disabled={!breakdown.length} style={styles.fareRow} testID="driver-fare-breakdown">
+          <Text style={styles.meta} numberOfLines={1}>{meta}</Text>
+          <Text style={styles.fare}>{money(item.fare)}</Text>
+          {breakdown.length ? <MaterialCommunityIcons name={open === id ? "chevron-up" : "chevron-down"} size={18} color={GREY} /> : null}
+        </TouchableOpacity>
+        {open === id ? (
+          <View style={styles.priceBox}>
+            {breakdown.map((l, i) => (
+              <View key={i} style={styles.priceLine}><Text style={styles.priceLabel} numberOfLines={1}>{l.label}</Text><Text style={styles.priceAmount}>{money(l.amount)}</Text></View>
+            ))}
+            {item.pricing?.final?.waitingFee ? (
+              <View style={styles.priceLine}><Text style={styles.priceLabel} numberOfLines={1}>{t("Waiting at pickup")} · {item.pricing.final.chargedWaitingMinutes} min</Text><Text style={styles.priceAmount}>{money(item.pricing.final.waitingFee)}</Text></View>
+            ) : null}
+            {item.pricing?.route?.approximate ? <Text style={styles.priceNote}>{t("Distance estimated (no route service)")}</Text> : null}
+          </View>
+        ) : null}
+        {item.flightDetails ? <Text style={styles.extra} numberOfLines={1}>✈ {item.flightDetails}</Text> : null}
+        {item.rentalUntil ? <Text style={styles.extra} numberOfLines={1}>{t("Rental")}: {item.requestedTime} → {item.rentalUntil}</Text> : null}
+        {waiting && item.driverNote ? <Text style={styles.note}>{item.driverNote}</Text> : null}
+
+        <View style={styles.person}>
+          <View style={styles.avatar}><MaterialCommunityIcons name="account" size={20} color={GREY} /></View>
+          <View style={styles.flex}>
+            <Text style={styles.personName} numberOfLines={1}>{item.passenger?.name || t("Passenger")}</Text>
+            <Text style={styles.personSub} numberOfLines={1}>{item.passenger?.phoneHidden ? t("Number hidden · use the chat") : item.passenger?.phone || ""}</Text>
+          </View>
+          {live ? (
+            <>
+              <TouchableOpacity onPress={() => navigation.navigate("DriverChat", { rideId: id })} style={styles.roundBtn} accessibilityRole="button" accessibilityLabel={t("Chat")} testID={`driver-ride-chat-${id}`}>
+                <MaterialCommunityIcons name="message-text-outline" size={19} color={Colors.primary} />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => call(item.passenger)} style={styles.roundBtn} accessibilityRole="button" accessibilityLabel={t("Call passenger")}>
+                <MaterialCommunityIcons name="phone-outline" size={19} color={Colors.primary} />
+              </TouchableOpacity>
+            </>
           ) : null}
         </View>
-        <View style={styles.rideRight}>
-          <Text style={[styles.ridePrice, { color: item.status === "completed" ? GREEN : NAVY }]}>{formatMoney(item.fare)}</Text>
-          <Text style={[styles.rideStatus, { color: statusColor(item.status) }]}>{status}</Text>
-          <TouchableOpacity style={styles.chatBtn} onPress={() => parentNav?.navigate("DriverChat", { rideId: key })}>
-            <MaterialCommunityIcons name="chat-outline" size={14} color={BLUE} />
-            <Text style={styles.chatText}>Chat</Text>
+
+        {/* Request: accept or reject. Active: continue on the Trip page. Completed: the passenger's stars. */}
+        {waiting ? (
+          rejecting === id ? (
+            <View style={styles.rejectBox}>
+              <TextInput style={styles.input} value={reason} onChangeText={setReason} placeholder={t("Reason, e.g. Too far away")} multiline />
+              <View style={styles.btnRow}>
+                <TouchableOpacity onPress={() => { setRejecting(""); setReason(""); }} style={[styles.halfBtn, styles.outlineBtn]} disabled={busy === id}>
+                  <Text style={styles.outlineText} keepColor>{t("Cancel")}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => reject(item)} style={[styles.halfBtn, styles.dangerBtn]} disabled={busy === id || !reason.trim()} testID={`driver-reject-confirm-${id}`}>
+                  {busy === id ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.stepText} keepColor>{t("REJECT")}</Text>}
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.btnRow}>
+              <TouchableOpacity onPress={() => { setRejecting(id); setReason(""); }} style={[styles.halfBtn, styles.outlineDanger]} disabled={busy === id} testID={`driver-reject-${id}`}>
+                <Text style={styles.dangerText} keepColor>{t("REJECT")}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => accept(item)} style={[styles.halfBtn, styles.acceptBtn]} disabled={busy === id} testID={`driver-accept-${id}`}>
+                {busy === id ? <ActivityIndicator color="#fff" size="small" /> : (
+                  <><MaterialCommunityIcons name="check" size={18} color={Colors.white} /><Text style={styles.stepText} keepColor>{t("ACCEPT")}</Text></>
+                )}
+              </TouchableOpacity>
+            </View>
+          )
+        ) : ACTIVE.includes(item.status) ? (
+          <TouchableOpacity onPress={() => navigation.navigate("DriverTrip", { rideId: id })} style={styles.stepBtn} accessibilityRole="button" testID={`driver-ride-open-${id}`}>
+            <MaterialCommunityIcons name="navigation-variant" size={18} color={Colors.white} />
+            <Text style={styles.stepText} keepColor>{t("CONTINUE TRIP")}</Text>
           </TouchableOpacity>
-        </View>
-        <View style={styles.actionButtons}>
-          {canAccept(item) && (
-            <TouchableOpacity style={styles.acceptButton} onPress={() => act(acceptRide, key, "Accept failed")}>
-              <Text style={styles.acceptText}>Accept</Text>
-            </TouchableOpacity>
-          )}
-          {item.status === "accepted" && (
-            <TouchableOpacity style={styles.stepBtn} onPress={() => act(arriveRide, key, "Failed")}>
-              <Text style={styles.acceptText}>Arrived</Text>
-            </TouchableOpacity>
-          )}
-          {item.status === "arrived" && (
-            <TouchableOpacity style={styles.stepBtn} onPress={() => act(confirmPickup, key, "Failed")}>
-              <Text style={styles.acceptText}>Confirm pickup</Text>
-            </TouchableOpacity>
-          )}
-          {item.status === "picked_up" && (
-            <TouchableOpacity style={styles.stepBtn} onPress={() => act(startTrip, key, "Failed")}>
-              <Text style={styles.acceptText}>Start trip</Text>
-            </TouchableOpacity>
-          )}
-          {item.status === "in_progress" && (
-            <TouchableOpacity style={[styles.acceptButton, { backgroundColor: GREEN }]} onPress={() => act(completeRide, key, "Complete failed")}>
-              <Text style={styles.acceptText}>Complete</Text>
-            </TouchableOpacity>
-          )}
-        </View>
+        ) : item.status === "completed" ? (
+          <View style={styles.rated}>
+            {given ? (
+              <>
+                {[1, 2, 3, 4, 5].map((i) => <MaterialCommunityIcons key={i} name={given >= i ? "star" : "star-outline"} size={16} color={given >= i ? Colors.accent : "#C5CCD0"} />)}
+                <Text style={styles.ratedText}>{Math.round((given / 5) * 100)}%</Text>
+              </>
+            ) : <Text style={styles.ratedNone}>{t("Not rated yet")}</Text>}
+          </View>
+        ) : null}
       </TouchableOpacity>
     );
   };
 
-  const statusColor = (status) => {
-    switch (status) {
-      case "completed": return GREEN;
-      case "cancelled": return RED;
-      default: return ORANGE;
-    }
-  };
-
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor={WHITE} />
-      <View style={styles.header}>
-        <Text style={styles.title}>My Trips</Text>
-        <Text style={styles.subtitle}>Manage your current and past bookings</Text>
+    <View style={styles.page}>
+      <PageHeader title={t("My trips")} menu />
+      <SummaryBand items={[
+        { value: counts.requests || 0, label: t("Requests") },
+        { value: counts.active || 0, label: t("Active") },
+        { value: counts.completed || 0, label: t("Completed") },
+        { value: num(earned), label: t("RWF earned") },
+      ]} />
+      <View style={styles.head}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+          {FILTERS.map((f) => {
+            const on = filter === f.key;
+            return (
+              <TouchableOpacity key={f.key} onPress={() => pick(f.key)} style={[styles.chip, on && styles.chipOn]} accessibilityRole="tab" accessibilityState={{ selected: on }} testID={`driver-rides-filter-${f.key}`}>
+                <Text style={[styles.chipText, on && styles.chipTextOn]} keepColor>{t(f.label)}</Text>
+                {counts[f.key] ? <Text style={[styles.chipCount, on && styles.chipTextOn]} keepColor>{counts[f.key]}</Text> : null}
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
       </View>
 
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color={GREEN} />
-        </View>
-      ) : (
+      {loading ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} /> : (
         <FlatList
-          contentContainerStyle={{ paddingHorizontal: spacing.md, paddingBottom: 20 }}
-          data={rides}
-          keyExtractor={(item) => String(getRideId(item))}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} colors={[GREEN]} />
-          }
-          ListHeaderComponent={notifications.length ? (
-            <View style={styles.noticeBox}>
-              <View style={styles.noticeHeaderRow}>
-                <MaterialCommunityIcons name="bell-outline" size={18} color="#155e75" />
-                <Text style={styles.noticeTitle}>Admin notifications</Text>
-              </View>
-              {notifications.map((n) => (
-                <Text key={n._id || n.title + n.createdAt} style={styles.noticeMsg}>• {n.title}: {n.message}</Text>
-              ))}
-            </View>
-          ) : null}
-          ListEmptyComponent={
-            <View style={styles.emptyState}>
-              <View style={styles.emptyIcon}>
-                <MaterialCommunityIcons name="map-marker-path" size={48} color="#94A3B8" />
-              </View>
-              <Text style={styles.emptyTitle}>No trips yet</Text>
-              <Text style={styles.emptyDescription}>Your accepted and completed rides will appear here.</Text>
-            </View>
-          }
+          data={paged.rows}
+          keyExtractor={idOf}
           renderItem={renderItem}
+          contentContainerStyle={styles.list}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} colors={[Colors.primary]} />}
+          ListHeaderComponent={error ? <TouchableOpacity onPress={load} style={styles.errorBox}><Text style={styles.errorText}>{error} · {t("tapToRetry")}</Text></TouchableOpacity> : null}
+          ListEmptyComponent={!error ? <Empty icon="map-marker-path" title={filter === "requests" ? t("No new ride requests") : filter === "all" ? t("No trips yet") : t("Nothing here")} sub={filter === "requests" ? t("Stay online. Incoming ride requests will appear here.") : t("Your accepted and completed rides will appear here.")} /> : null}
+          ListFooterComponent={<Pager paged={paged} style={{ marginTop: 4 }} />}
         />
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: BACKGROUND,
-  },
-
-  header: {
-    padding: spacing.lg,
-    backgroundColor: WHITE,
-    borderBottomWidth: 1,
-    borderBottomColor: BORDER,
-  },
-
-  title: {
-    fontSize: 20,
-    fontWeight: "900",
-    color: NAVY,
-  },
-
-  subtitle: {
-    fontSize: 12,
-    color: MUTED,
-    marginTop: 4,
-  },
-
-  error: {
-    color: RED,
-    padding: spacing.md,
-    backgroundColor: "#FEE2E2",
-    borderRadius: radius.md,
-    marginHorizontal: spacing.md,
-    marginTop: spacing.md,
-  },
-
-  center: {
-    padding: 32,
-    alignItems: "center",
-  },
-
-  emptyState: {
-    alignItems: "center",
-    paddingVertical: 60,
-  },
-
-  emptyIcon: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: "#F1F5F9",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 16,
-  },
-
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: "900",
-    color: NAVY,
-  },
-
-  emptyDescription: {
-    fontSize: 13,
-    color: MUTED,
-    textAlign: "center",
-    lineHeight: 20,
-  },
-
-  noticeBox: {
-    marginTop: spacing.md,
-    backgroundColor: "#ECFEFF",
-    borderRadius: radius.md,
-    padding: spacing.md,
-    borderWidth: 1,
-    borderColor: "#A5F3FC",
-    marginBottom: 8,
-  },
-
-  noticeHeaderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginBottom: 6,
-  },
-
-  noticeTitle: {
-    fontWeight: "900",
-    color: "#155e75",
-    fontSize: 13,
-  },
-
-  noticeMsg: {
-    fontSize: 12,
-    color: "#0F766E",
-    marginTop: 4,
-  },
-
-  rideCard: {
-    backgroundColor: WHITE,
-    borderRadius: radius.lg,
-    padding: spacing.lg,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: BORDER,
-    flexDirection: "row",
-    justifyContent: "space-between",
-  },
-
-  rideInfo: {
-    flex: 1,
-    paddingRight: 10,
-  },
-
-  statusPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 20,
-    backgroundColor: "#F1F5F9",
-    alignSelf: "flex-start",
-  },
-
-  statusText: {
-    fontSize: 10,
-    fontWeight: "900",
-    color: MUTED,
-    textTransform: "uppercase",
-  },
-
-  ridePassenger: {
-    fontSize: 14,
-    fontWeight: "800",
-    color: NAVY,
-    marginTop: 6,
-  },
-
-  rideRoute: {
-    fontSize: 13,
-    color: MUTED,
-    marginTop: 4,
-  },
-
-  rideMeta: {
-    fontSize: 11,
-    color: MUTED,
-    marginTop: 4,
-  },
-
-  plate: {
-    fontSize: 12,
-    color: NAVY,
-    marginTop: 4,
-    fontWeight: "800",
-  },
-
-  hist: {
-    fontSize: 11,
-    color: MUTED,
-    marginTop: 6,
-    fontStyle: "italic",
-  },
-
-  rideRight: {
-    alignItems: "flex-end",
-    width: 120,
-  },
-
-  ridePrice: {
-    fontSize: 15,
-    fontWeight: "900",
-    marginTop: 6,
-  },
-
-  rideStatus: {
-    fontSize: 10,
-    fontWeight: "800",
-    marginTop: 4,
-    textTransform: "uppercase",
-  },
-
-  chatBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "#E0F2FE",
-    borderRadius: radius.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    marginTop: 6,
-  },
-
-  chatText: {
-    color: "#0369A1",
-    fontSize: 11,
-    fontWeight: "800",
-  },
-
-  actionButtons: {
-    marginTop: 10,
-    gap: 8,
-  },
-
-  acceptButton: {
-    backgroundColor: NAVY,
-    borderRadius: radius.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    marginTop: 6,
-    minWidth: 100,
-    alignItems: "center",
-  },
-
-  stepBtn: {
-    backgroundColor: ORANGE,
-    borderRadius: radius.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    marginTop: 6,
-    minWidth: 100,
-    alignItems: "center",
-  },
-
-  acceptText: {
-    color: WHITE,
-    fontSize: 12,
-    fontWeight: "800",
-  },
+  page: { flex: 1, backgroundColor: "#F4F6F7" },
+  flex: { flex: 1, minWidth: 0 },
+  head: { backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: "#E6E8E9" },
+  chips: { gap: 8, paddingHorizontal: 16, paddingVertical: 10 },
+  chip: { flexDirection: "row", alignItems: "center", gap: 6, height: 34, paddingHorizontal: 14, borderRadius: 17, backgroundColor: "#EEF1F2" },
+  chipOn: { backgroundColor: Colors.primary },
+  chipText: { fontSize: 14, fontWeight: "700", color: "#3D484E" },
+  chipTextOn: { color: Colors.white },
+  chipCount: { fontSize: 12, fontWeight: "800", color: GREY },
+  list: { padding: 14, paddingBottom: 30 },
+  card: { backgroundColor: Colors.white, borderRadius: 14, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: "#E9EDEF" },
+  cardTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  when: { flexShrink: 1, fontSize: 13, fontWeight: "600", color: GREY },
+  route: { flexDirection: "row", gap: 12, marginTop: 12 },
+  rails: { alignItems: "center", paddingTop: 5 },
+  dot: { width: 10, height: 10, borderRadius: 5 },
+  dotEnd: { backgroundColor: Colors.accent, borderRadius: 2 },
+  rail: { width: 2, height: 18, backgroundColor: "#DDE3E6", marginVertical: 3 },
+  addr: { fontSize: 15, fontWeight: "600", color: Colors.textPrimary },
+  addrEnd: { marginTop: 11 },
+  fareRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: "#F0F2F3" },
+  meta: { flex: 1, fontSize: 13, color: GREY },
+  fare: { fontSize: 17, fontWeight: "900", color: Colors.textPrimary },
+  priceBox: { marginTop: 8, padding: 10, borderRadius: 8, backgroundColor: "#F6F8F9", gap: 4 },
+  priceLine: { flexDirection: "row", justifyContent: "space-between", gap: 10 },
+  priceLabel: { flex: 1, fontSize: 12.5, color: GREY },
+  priceAmount: { fontSize: 12.5, fontWeight: "700", color: Colors.textPrimary },
+  priceNote: { fontSize: 11.5, color: GREY, fontStyle: "italic" },
+  extra: { fontSize: 13, color: GREY, marginTop: 6 },
+  person: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 12, padding: 10, borderRadius: 10, backgroundColor: "#F6F8F9" },
+  avatar: { width: 38, height: 38, borderRadius: 19, backgroundColor: "#E2E5E7", alignItems: "center", justifyContent: "center" },
+  personName: { fontSize: 14, fontWeight: "800", color: Colors.textPrimary },
+  personSub: { fontSize: 12.5, color: GREY, marginTop: 1 },
+  roundBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: Colors.white, borderWidth: 1, borderColor: "#D5E4E8", alignItems: "center", justifyContent: "center" },
+  stepBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, height: 44, borderRadius: 6, backgroundColor: Colors.primary, marginTop: 12 },
+  rated: { flexDirection: "row", alignItems: "center", gap: 2, marginTop: 10 },
+  ratedText: { marginLeft: 6, fontSize: 12.5, fontWeight: "800", color: "#15803D" },
+  ratedNone: { fontSize: 12.5, color: GREY },
+  stepText: { color: Colors.white, fontSize: 14.5, fontWeight: "800", letterSpacing: 0.4 },
+  note: { marginTop: 8, padding: 8, borderRadius: 8, backgroundColor: "#FEF3C7", color: "#92400E", fontSize: 12.5 },
+  btnRow: { flexDirection: "row", gap: 10, marginTop: 12 },
+  halfBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, height: 44, borderRadius: 6 },
+  acceptBtn: { backgroundColor: Colors.primary },
+  dangerBtn: { backgroundColor: "#B91C1C" },
+  outlineDanger: { borderWidth: 1.5, borderColor: "#B91C1C" },
+  dangerText: { color: "#B91C1C", fontSize: 14.5, fontWeight: "800", letterSpacing: 0.4 },
+  outlineBtn: { borderWidth: 1.5, borderColor: Colors.primary },
+  outlineText: { color: Colors.primary, fontSize: 14.5, fontWeight: "800" },
+  rejectBox: { marginTop: 12 },
+  input: { borderWidth: 1, borderColor: "#ECEEEF", borderRadius: 8, padding: 10, minHeight: 56, fontSize: 14, color: Colors.textPrimary, backgroundColor: "#F6F8F9", textAlignVertical: "top" },
+  errorBox: { marginBottom: 10, padding: 14, borderRadius: 10, backgroundColor: "#FEF2F2" },
+  errorText: { color: Colors.danger, fontSize: 14, textAlign: "center" },
 });
