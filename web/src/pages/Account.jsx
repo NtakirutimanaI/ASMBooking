@@ -65,9 +65,9 @@ export default function Account() {
       <Card>
         <h2 className="mb-3 text-base font-extrabold">Profile</h2>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Input label="Full name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          <Input label="Email" value={me.email || ""} disabled />
-          <Input label="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+250..." />
+          <Input label="Full name" placeholder="e.g. Jean Mugisha" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <Input label="Email" placeholder="name@example.com" value={me.email || ""} disabled />
+          <Input label="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+250 7XX XXX XXX" />
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <Button icon="save" onClick={saveProfile} disabled={busy === "profile"}>{busy === "profile" ? "Saving…" : "Save"}</Button>
@@ -78,9 +78,9 @@ export default function Account() {
       <Card>
         <h2 className="mb-3 text-base font-extrabold">Security · Edit password</h2>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Input label="Current password" type="password" autoComplete="current-password" value={pw.currentPassword} onChange={(e) => setPw({ ...pw, currentPassword: e.target.value })} />
-          <Input label="New password" type="password" autoComplete="new-password" value={pw.password} onChange={(e) => setPw({ ...pw, password: e.target.value })} />
-          <Input label="Repeat new password" type="password" autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} />
+          <Input label="Current password" placeholder="Enter your current password" type="password" autoComplete="current-password" value={pw.currentPassword} onChange={(e) => setPw({ ...pw, currentPassword: e.target.value })} />
+          <Input label="New password" placeholder="At least 8 characters" type="password" autoComplete="new-password" value={pw.password} onChange={(e) => setPw({ ...pw, password: e.target.value })} />
+          <Input label="Repeat new password" placeholder="Type the new password again" type="password" autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} />
         </div>
         <p className="mt-1 text-xs text-slate-500">At least 8 characters, with a letter and a number.</p>
         <div className="mt-3 flex flex-wrap items-center gap-3">
