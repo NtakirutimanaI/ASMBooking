@@ -59,16 +59,15 @@ export function AdminDrawerContent({ navigation, state }) {
     <View style={styles.container}>
       <SafeAreaView edges={["top"]} style={styles.header}>
         <MapLines opacity={0.08} />
-        {/* App logo at the very top of the menu, on white so it shows on the dark band */}
+        {/* App name on top; the logo sits in the account circle below */}
         <View style={styles.brandRow}>
-          <View style={styles.logoTile}><HeaderLogo size={34} style={styles.flatLogo} /></View>
           <Text style={styles.brandText} keepColor>DIRECT RIDE</Text>
         </View>
         <TouchableOpacity onPress={() => open("AdminProfile")} activeOpacity={0.85} style={styles.who} accessibilityRole="button" accessibilityLabel={t("My account")} testID="admin-drawer-account">
           <View style={styles.avatar}>
             {user?.profileImage
               ? <Image source={{ uri: user.profileImage }} style={styles.avatarImg} />
-              : <MaterialCommunityIcons name="account" size={34} color={Colors.primaryDark} keepColor />}
+              : <HeaderLogo size={44} style={styles.avatarLogo} />}
           </View>
           <View style={styles.flex}>
             <Text style={styles.name} numberOfLines={1} keepColor>{user?.name || t("Admin")}</Text>
@@ -108,15 +107,14 @@ export function AdminDrawerContent({ navigation, state }) {
 
 const styles = StyleSheet.create({
   brandRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 2 },
-  brandText: { color: "#FFFFFF", fontSize: 16, fontWeight: "900", letterSpacing: 1.2 },
+  brandText: { color: "#FFFFFF", fontSize: 15, fontWeight: "900", letterSpacing: 1.2 },
   container: { flex: 1, backgroundColor: Colors.white },
   flex: { flex: 1, minWidth: 0 },
   header: { backgroundColor: Colors.primaryDark, overflow: "hidden" },
   who: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 16, paddingHorizontal: 16 },
-  avatar: { width: 56, height: 56, borderRadius: 28, backgroundColor: Colors.accent, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  avatar: { width: 56, height: 56, borderRadius: 28, backgroundColor: "#FFFFFF", borderWidth: 2, borderColor: Colors.accent, alignItems: "center", justifyContent: "center", overflow: "hidden" },
   avatarImg: { width: 56, height: 56 },
-  logoTile: { backgroundColor: "#FFFFFF", borderRadius: 10, padding: 4 },
-  flatLogo: { borderRadius: 0 },
+  avatarLogo: { borderRadius: 0 },
   name: { color: Colors.accent, fontSize: 16, fontWeight: "800" },
   email: { color: "rgba(255,255,255,0.75)", fontSize: 12, marginTop: 2 },
   roleText: { color: Colors.accent, fontSize: 10, fontWeight: "800", letterSpacing: 1.4, marginTop: 4 },

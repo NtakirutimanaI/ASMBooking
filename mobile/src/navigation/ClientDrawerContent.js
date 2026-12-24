@@ -51,7 +51,7 @@ export function ClientDrawerContent({ navigation, state }) {
         <MapLines opacity={0.08} />
         {/* App logo at the very top of the menu */}
         <View style={styles.brandRow}>
-          <View style={styles.logoTile}><HeaderLogo size={34} style={styles.flatLogo} /></View>
+          <HeaderLogo size={30} />
           <Text style={styles.brandText} keepColor>DIRECT RIDE</Text>
         </View>
         <TouchableOpacity onPress={() => open("ClientEditProfile", true)} activeOpacity={0.85} style={styles.who} accessibilityRole="button" accessibilityLabel="My account">
@@ -130,8 +130,6 @@ function AboutSheet({ visible, onClose, onPolicies }) {
 }
 
 const styles = StyleSheet.create({
-  logoTile: { backgroundColor: "#FFFFFF", borderRadius: 10, padding: 4 },
-  flatLogo: { borderRadius: 0 },
   brandRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 2 },
   brandText: { color: "#FFFFFF", fontSize: 15, fontWeight: "900", letterSpacing: 1.2 },
   container: { flex: 1, backgroundColor: Colors.white },
