@@ -15,6 +15,7 @@ import { Button, Field, Notice } from "../../components/auth/AuthUI";
 import { Pager, usePaged } from "../../components/Pager";
 import { MapLines } from "../../components/BrandBackdrop";
 import { useLanguage } from "../../components/LanguageContext";
+import { BrandLoader } from "../../components/BrandLoader";
 
 const GREY = "#7A868C";
 const PRESETS = [1000, 2000, 5000, 10000];
@@ -111,7 +112,7 @@ export function ClientWalletScreen() {
         })}
 
         <Group title={t("Wallet activity")} />
-        {!wallet ? <ActivityIndicator color={Colors.primary} style={s.loader} /> : wallet.transactions.length ? pagedTx.rows.map((tx) => {
+        {!wallet ? <BrandLoader /> : wallet.transactions.length ? pagedTx.rows.map((tx) => {
           const credit = tx.type === "topup";
           return (
             <View key={tx._id} style={s.row}>

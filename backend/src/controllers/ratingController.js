@@ -5,6 +5,15 @@ const Rating = require("../models/Rating");
 const User = require("../models/User");
 const { state, makeId } = require("../utils/fallbackStore");
 const { recomputeDriverStatsFallback, passengerIdOf, driverIdOf } = require("../utils/rideOps");
+const { cleanTags } = require("../utils/ratingStats");
+const { bookingRef } = require("../utils/records");
+
+// The driver hears about each passenger rating (stars, tags, comment); the passenger is not named.
+const tellDriver = (fromRole, toUserId, ride, stars, tags, comment) => {
+  if (fromRole !== "passenger") return;
+  const extra = [tags.length ? tags.join(", ") : "", comment ? `"${String(comment).slice(0, 140)}"` : ""].filter(Boolean).join(" · ");
+  require("../utils/notify").notifyUser(toUserId, `New rating: ${stars} star${stars === 1 ? "" : "s"}`, `A passenger rated trip #${bookingRef(ride)} ${"★".repeat(stars)}${"☆".repeat(5 - stars)}.${extra ? ` ${extra}` : ""} See Performance for all your ratings.`, ride._id);
+};
 
 // A rating must go to the other person on the ride (passenger <-> driver).
 const counterpartOf = (ride, uid) => {
@@ -29,6 +38,7 @@ const recomputeUserRating = async (userId) => {
 
 exports.createRating = asyncHandler(async (req, res) => {
   const { rideId, toUserId, stars, comment } = req.body || {};
+  const tags = cleanTags(req.body?.tags);
   const s = Number(stars);
   if (!rideId || !toUserId || !s || s < 1 || s > 5) {
     res.status(400);
@@ -45,14 +55,15 @@ exports.createRating = asyncHandler(async (req, res) => {
     if (ride.status !== "completed") { res.status(400); throw new Error("You can rate only completed rides"); }
     if (!counterpartOf(ride, uid) || counterpartOf(ride, uid) !== String(toUserId)) { res.status(400); throw new Error("You can only rate the other person on this ride"); }
     const existing = state.ratings && state.ratings.find((x) => String(x.ride) === String(rideId) && String(x.fromUser) === uid);
-    if (existing) { res.status(400); throw new Error("You already rated this ride"); }
+    if (existing) { res.status(400); throw new Error("You already rated this trip. A rating cannot be changed."); }
     state.ratings = state.ratings || [];
     const fromRole = req.user.role;
-    const rating = { _id: makeId("rat"), ride: rideId, fromUser: uid, toUser: String(toUserId), fromRole, stars: s, comment: comment || "", createdAt: new Date().toISOString() };
+    const rating = { _id: makeId("rat"), ride: rideId, fromUser: uid, toUser: String(toUserId), fromRole, stars: s, comment: comment || "", tags, createdAt: new Date().toISOString() };
     state.ratings.push(rating);
 if (fromRole === "passenger") ride.ratedByPassenger = true;
     if (fromRole === "driver") ride.ratedByDriver = true;
     await recomputeUserRating(toUserId);
+    tellDriver(fromRole, toUserId, ride, s, tags, comment);
     return res.status(201).json({ success: true, data: rating, source: "fallback" });
   }
 
@@ -65,20 +76,29 @@ if (fromRole === "passenger") ride.ratedByPassenger = true;
   if (ride.status !== "completed") { res.status(400); throw new Error("You can rate only completed rides"); }
   if (!counterpartOf(ride, uid) || counterpartOf(ride, uid) !== String(toUserId)) { res.status(400); throw new Error("You can only rate the other person on this ride"); }
   const dup = await Rating.findOne({ ride: rideId, fromUser: uid });
-  if (dup) { res.status(400); throw new Error("You already rated this ride"); }
+  if (dup) { res.status(400); throw new Error("You already rated this trip. A rating cannot be changed."); }
   const fromRole = req.user.role;
-  const rating = await Rating.create({
-    ride: rideId,
-    fromUser: uid,
-    toUser: toUserId,
-    fromRole,
-    stars: s,
-    comment: comment || "",
-  });
+  // One rating per trip and person: the unique index (ride + fromUser) also stops two taps at once.
+  let rating;
+  try {
+    rating = await Rating.create({
+      ride: rideId,
+      fromUser: uid,
+      toUser: toUserId,
+      fromRole,
+      stars: s,
+      comment: comment || "",
+      tags,
+    });
+  } catch (e) {
+    if (e && e.code === 11000) { res.status(400); throw new Error("You already rated this trip. A rating cannot be changed."); }
+    throw e;
+  }
   if (fromRole === "passenger") ride.ratedByPassenger = true;
   if (fromRole === "driver") ride.ratedByDriver = true;
   await ride.save();
   await recomputeUserRating(toUserId);
+  tellDriver(fromRole, toUserId, ride, s, tags, comment);
   res.status(201).json({ success: true, data: rating });
 });
 

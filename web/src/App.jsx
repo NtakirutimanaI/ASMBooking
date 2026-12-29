@@ -7,9 +7,7 @@ import Dashboard from "./pages/Dashboard";
 import LiveMap from "./pages/LiveMap";
 import Bookings from "./pages/Bookings";
 import Pricing from "./pages/Pricing";
-import Payments from "./pages/Payments";
 import Promotions from "./pages/Promotions";
-import Support from "./pages/Support";
 import Notifications from "./pages/Notifications";
 import Settings from "./pages/Settings";
 import Reports from "./pages/Reports";
@@ -46,17 +44,20 @@ export default function App() {
           <Route path="/live-map" element={<RequireAuth><LiveMap /></RequireAuth>} />
           <Route path="/users" element={<RequireAuth><Users /></RequireAuth>} />
           {/* Old links open the matching Users tab. */}
-          <Route path="/passengers" element={<Navigate to="/users" replace />} />
+          <Route path="/passengers" element={<Navigate to="/users?tab=passenger" replace />} />
           <Route path="/drivers" element={<Navigate to="/users?tab=drivers" replace />} />
           <Route path="/bookings" element={<RequireAuth><Bookings /></RequireAuth>} />
           <Route path="/pricing" element={<RequireAuth><Pricing /></RequireAuth>} />
-          <Route path="/payments" element={<RequireAuth><Payments /></RequireAuth>} />
+          {/* Payments now lives in Pricing & commission. */}
+          <Route path="/payments" element={<Navigate to="/pricing?tab=payments" replace />} />
           <Route path="/promotions" element={<RequireAuth><Promotions /></RequireAuth>} />
-          <Route path="/support" element={<RequireAuth><Support /></RequireAuth>} />
+          {/* Complaints are a tab of Messages. */}
+          <Route path="/support" element={<Navigate to="/messages?tab=complaints" replace />} />
           <Route path="/messages" element={<RequireAuth><Messages /></RequireAuth>} />
           <Route path="/messages/:id" element={<RequireAuth><Messages /></RequireAuth>} />
           <Route path="/notifications" element={<RequireAuth><Notifications /></RequireAuth>} />
           <Route path="/settings" element={<RequireAuth><Settings /></RequireAuth>} />
+          <Route path="/settings/:section" element={<RequireAuth><Settings /></RequireAuth>} />
           <Route path="/reports" element={<RequireAuth><Reports /></RequireAuth>} />
           <Route path="/policies" element={<RequireAuth><Policies /></RequireAuth>} />
           <Route path="/account" element={<RequireAuth><Account /></RequireAuth>} />

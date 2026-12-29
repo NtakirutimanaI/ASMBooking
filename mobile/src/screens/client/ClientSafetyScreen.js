@@ -12,12 +12,16 @@ import { useLanguage } from "../../components/LanguageContext";
 import { NotificationBell } from "../../components/NotificationBell";
 import { EmailComposer } from "../../components/chat/EmailComposer";
 import { phoneProblem } from "../../components/auth/AuthUI";
+import { BrandLoader } from "../../components/BrandLoader";
+import { CallButton, dial } from "../../components/CallButton";
+import { PassengerBrandBar, usePassengerBrand } from "../../components/PassengerBrandBar";
 
 const GREY = "#7A868C";
 const MAX_CONTACTS = 5;
 
 export function ClientSafetyScreen({ navigation }) {
   const { t } = useLanguage();
+  const brand = usePassengerBrand();
   const [busy, setBusy] = useState(""); // "sos" | "share" | "add" | contact id
   const [contacts, setContacts] = useState(null);
   const [adding, setAdding] = useState(false);
@@ -97,12 +101,13 @@ export function ClientSafetyScreen({ navigation }) {
   return (
     <View style={styles.page}>
       <StatusBar style="dark" backgroundColor={Colors.white} />
-      <SafeAreaView edges={["top"]} style={styles.header}>
+      <PassengerBrandBar />
+      <SafeAreaView edges={brand ? [] : ["top"]} style={styles.header}>
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.back} accessibilityRole="button" accessibilityLabel={t("Back")} testID="safety-back">
           <MaterialCommunityIcons name="arrow-left" size={26} color={Colors.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.title}>{t("Safety & support")}</Text>
-        <NotificationBell />
+        {brand ? null : <NotificationBell />}
       </SafeAreaView>
 
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
@@ -131,7 +136,7 @@ export function ClientSafetyScreen({ navigation }) {
 
           {/* Emergency contacts */}
           <Group title={t("Emergency contacts")} right={`${list.length}/${MAX_CONTACTS}`} />
-          {contacts === null ? <ActivityIndicator color={Colors.primary} style={{ marginVertical: 18 }} /> : null}
+          {contacts === null ? <BrandLoader /> : null}
           {list.map((c) => (
             <View key={String(c._id || c.id)} style={styles.row}>
               <View style={styles.initial}><Text style={styles.initialText} keepColor>{String(c.name || "?").slice(0, 1).toUpperCase()}</Text></View>
@@ -172,7 +177,7 @@ export function ClientSafetyScreen({ navigation }) {
           <Group title={t("Support")} />
           <Row icon="headset" label={t("Chat with support")} sub={t("Usually answered within minutes")} onPress={() => navigation.navigate("ChatRoom", { support: true })} testID="safety-chat" />
           <Row icon="email-outline" label={t("Email support")} sub={contact.email || t("We reply to your email address")} onPress={() => setEmailOpen(true)} testID="safety-email" />
-          {contact.phone ? <Row icon="phone-outline" label={t("Call support")} sub={contact.phone} onPress={() => open(`tel:${contact.phone}`)} testID="safety-call" /> : null}
+          {contact.phone ? <Row icon="phone-outline" label={t("Call support")} sub={contact.phone} onPress={() => dial(contact.phone)} right={<CallButton phone={contact.phone} label={t("Call")} testID="safety-call-btn" />} testID="safety-call" /> : null}
           {contact.website ? <Row icon="web" label={t("Visit our website")} sub={contact.website.replace(/^https?:\/\//, "")} onPress={() => open(contact.website)} testID="safety-website" /> : null}
         </ScrollView>
       </KeyboardAvoidingView>
@@ -191,7 +196,7 @@ function Group({ title, right }) {
   );
 }
 
-function Row({ icon, label, sub, onPress, busy, testID }) {
+function Row({ icon, label, sub, onPress, busy, right, testID }) {
   return (
     <TouchableOpacity style={styles.row} onPress={onPress} disabled={busy} accessibilityRole="button" testID={testID}>
       <MaterialCommunityIcons name={icon} size={22} color={GREY} style={styles.rowIcon} />
@@ -199,7 +204,7 @@ function Row({ icon, label, sub, onPress, busy, testID }) {
         <Text style={styles.rowLabel} numberOfLines={1}>{label}</Text>
         {sub ? <Text style={styles.rowSub} numberOfLines={1}>{sub}</Text> : null}
       </View>
-      {busy ? <ActivityIndicator color={Colors.primary} /> : <MaterialCommunityIcons name="chevron-right" size={20} color={GREY} />}
+      {busy ? <ActivityIndicator color={Colors.primary} /> : right || <MaterialCommunityIcons name="chevron-right" size={20} color={GREY} />}
     </TouchableOpacity>
   );
 }

@@ -1,6 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
+import { MAP_COMPAT_PROPS, MapFallback, useMapWatchdog } from "../utils/mapCompat";
 import { View, Text, StyleSheet, Platform } from "../ui/native";
 import { Colors, radius, spacing } from "../theme/colors";
+import { useGlide } from "./Motion";
+
+// A marker that glides to each new position instead of jumping (GPS updates every few seconds).
+function GlidingMarker({ coordinate, ...rest }) {
+  const pos = useGlide(coordinate);
+  if (!pos || !Marker) return null;
+  return <Marker coordinate={pos} {...rest} />;
+}
 
 let MapView;
 let Marker;
@@ -58,7 +67,7 @@ const generateNearbyCoords = (nearbyDrivers) => {
 // instead), the passenger can move the map freely, and changing centerKey re-centres it.
 // fit: the admin live map. Moves freely and zooms to show every marker (or, with a pickup or
 // dropoff, that trip) when it first has markers and whenever centerKey changes.
-export function MapPanel({ pickup, dropoff, driver, nearbyDrivers, height, style, bare = false, fit = false, centerKey }) {
+export function MapPanel({ pickup, dropoff, driver, nearbyDrivers, height, style, bare = false, fit = false, centerKey, zoomControls = false }) {
   const mapRef = useRef(null);
   const fittedFor = useRef(null);
   // Only show the "my location" dot once location permission is granted;
@@ -96,6 +105,8 @@ export function MapPanel({ pickup, dropoff, driver, nearbyDrivers, height, style
     else mapRef.current.fitToCoordinates(fitCoords, { edgePadding: { top: 80, right: 60, bottom: 120, left: 60 }, animated: true });
   }, [fit, centerKey, fitCoords.length]);
 
+  const watch = useMapWatchdog(Boolean(MapView) && Platform.OS !== "web");
+
   if (Platform.OS === "web") {
     return (
       <View style={[styles.fallback, style, height ? { height } : null]}>
@@ -131,6 +142,9 @@ export function MapPanel({ pickup, dropoff, driver, nearbyDrivers, height, style
   return (
     <View style={[styles.wrap, style, height ? { height } : null, bare ? styles.bareWrap : null]}>
       <MapView
+        {...MAP_COMPAT_PROPS}
+        key={watch.key}
+        onMapReady={watch.onReady}
         ref={mapRef}
         style={StyleSheet.absoluteFill}
         initialRegion={region}
@@ -139,12 +153,13 @@ export function MapPanel({ pickup, dropoff, driver, nearbyDrivers, height, style
         showsUserLocation={canShowMe}
         showsMyLocationButton={canShowMe && !bare}
         toolbarEnabled={!bare}
+        zoomControlEnabled={zoomControls} // Google's + / - buttons (Android)
       >
         {pickupCoord && !bare ? <Marker coordinate={pickupCoord} title="Pickup" description={pickup?.address || "Pickup"} pinColor={Colors.primary} /> : null}
         {dropoffCoord ? <Marker coordinate={dropoffCoord} title="Dropoff" description={dropoff?.address || "Dropoff"} pinColor={Colors.accentDark} /> : null}
-        {driverCoord ? <Marker coordinate={driverCoord} title="Driver" description={driver?.address || "Driver location"} pinColor="#16a34a" /> : null}
+        {driverCoord ? <GlidingMarker coordinate={driverCoord} title="Driver" description={driver?.address || "Driver location"} pinColor="#16a34a" /> : null}
         {nearbyDriverList.map((d, index) => (
-          <Marker
+          <GlidingMarker
             key={`nearby-${d.id || d.name || ""}-${index}`}
             coordinate={{ latitude: d.latitude, longitude: d.longitude }}
             title={d.name || "Driver"}
@@ -157,6 +172,7 @@ export function MapPanel({ pickup, dropoff, driver, nearbyDrivers, height, style
           />
         ))}
       </MapView>
+      {watch.failed ? <MapFallback onRetry={watch.retry} /> : null}
       {bare || fit ? null : <View style={styles.badge}><Text style={styles.badgeText}>DIRECT RIDE Live Map</Text></View>}
     </View>
   );

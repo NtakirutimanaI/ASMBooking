@@ -6,7 +6,9 @@ import { Colors } from "../../theme/colors";
 import { useAuth } from "../../context/AuthContext";
 import { getAdminStats, getAdminRides } from "../../services/api";
 import { AdminPerformance } from "./AdminPerformance";
+import { AdminRatings } from "./AdminRatings";
 import { SummaryBand } from "../../components/ui/Kit";
+import { BrandLoader } from "../../components/BrandLoader";
 
 const GREEN = "#00566C";
 const LIGHT_GREEN = "#E0F0F4";
@@ -57,7 +59,7 @@ const StatCard = ({ label, value, icon, width, onPress }) => (
       <MaterialCommunityIcons name={icon} size={17} color="#C9DCE2" />
     </View>
     <View style={styles.statContent}>
-      <Text style={[styles.statValue, { color: "#F5A800", fontSize: valueSize(value) }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{value}</Text>
+      <Text style={[styles.statValue, { color: "#EBBD3D", fontSize: valueSize(value) }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{value}</Text>
       <Text style={styles.statLabel} numberOfLines={2}>{label}</Text>
     </View>
   </TouchableOpacity>
@@ -103,12 +105,7 @@ export function AdminDashboardScreen({ navigation }) {
 
   if (loading) {
     return (
-      <View style={styles.loadingContainer}>
-        <StatusBar style="dark" />
-        <Image source={require("../../../assets/direct_ride.png")} style={styles.loadingLogo} resizeMode="contain" />
-        <ActivityIndicator size="large" color={GREEN} />
-        <Text style={styles.loadingText}>Loading dashboard...</Text>
-      </View>
+      <BrandLoader full label="Loading dashboard..." />
     );
   }
 
@@ -172,13 +169,16 @@ export function AdminDashboardScreen({ navigation }) {
           <StatCard width={statGrid.cardWidth} label="Completed Rides" value={count(completed)} icon="flag-checkered" onPress={() => go("AdminRides")} />
           <StatCard width={statGrid.cardWidth} label="Cancelled Rides" value={count(cancelled)} icon="close-circle-outline" color={RED} onPress={() => go("AdminRides")} />
           <StatCard width={statGrid.cardWidth} label="Pending Rides" value={count(pending)} icon="timer-sand" color={AMBER} onPress={() => go("AdminRides")} />
-          <StatCard width={statGrid.cardWidth} label="Total Revenue" value={money(stats?.totalRevenue)} icon="cash-multiple" color={PURPLE} onPress={() => go("AdminPayments")} />
-          <StatCard width={statGrid.cardWidth} label="Open Complaints" value={count(stats?.complaints)} icon="message-alert-outline" color={RED} onPress={() => go("AdminSupport")} />
+          <StatCard width={statGrid.cardWidth} label="Total Revenue" value={money(stats?.totalRevenue)} icon="cash-multiple" color={PURPLE} onPress={() => navigation.navigate("AdminPricing", { tab: "payments" })} />
+          <StatCard width={statGrid.cardWidth} label="Open Complaints" value={count(stats?.complaints)} icon="message-alert-outline" color={RED} onPress={() => navigation.navigate("Messages", { tab: "complaints" })} />
         </View>
         )}
 
         <SectionHeader title="Performance" />
         <AdminPerformance rides={rides} stats={stats || {}} />
+
+        <SectionHeader title="Driver ratings" />
+        <AdminRatings data={stats?.ratings} />
 
         <SectionHeader title="System status" />
         <View style={styles.card}>

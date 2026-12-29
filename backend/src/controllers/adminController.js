@@ -11,6 +11,8 @@ const { state, makeId } = require("../utils/fallbackStore");
 const { enrichFallbackRide, sanitizeRide, sanitizeRides } = require("../utils/rideOps");
 const VC = require("../utils/vehicleCategories");
 const { commissionOf } = require("../utils/money");
+const { summarizeRatings } = require("../utils/ratingStats");
+const { issueTripCode } = require("../utils/rideOps");
 
 // For a ride booked in a vehicle category, the driver must be eligible for it. Returns the
 // driver's registered vehicle for that category (or null), or answers 409 and returns false.
@@ -120,6 +122,7 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
       complaints: complaints.length,
       totalUsers: users.length,
       monthlyRevenue,
+      ratings: summarizeRatings({ ratings: state.ratings || [], users, completedTrips: completed.length }),
       recentRides: sanitizeRides(rides.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 50), req.user),
     }});
   }
@@ -172,6 +175,12 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
     complaints: complaints.length,
     totalUsers: users.length,
     monthlyRevenue,
+    ratings: await (async () => {
+      const list = await require("../models/Rating").find({ fromRole: "passenger" }).select("ride fromUser toUser fromRole stars tags comment createdAt").lean();
+      const ids = [...new Set(list.flatMap((r) => [String(r.toUser), String(r.fromUser)]))];
+      const people = ids.length ? await User.find({ _id: mongoose.trusted({ $in: ids }) }).select("name plateNumber role").lean() : [];
+      return summarizeRatings({ ratings: list, users: people, completedTrips: completed.length });
+    })(),
     recentRides: rides.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 50),
   }});
 });
@@ -195,6 +204,17 @@ exports.getAdminWithdrawals = asyncHandler(async (req, res) => {
   res.json({ success: true, data: list });
 });
 
+// An approved withdrawal is paid out of the driver's wallet (it cannot take more than is there).
+const payOutWithdrawal = async (res, w, adminId) => {
+  const S = require("../utils/settlement");
+  const driverId = String(w.driver?._id || w.driver);
+  const amount = Math.round(Number(w.amount) || 0);
+  const money = await S.driverMoney(driverId);
+  if (amount > money.walletBalance) { res.status(400); throw new Error(`The driver's wallet has only ${money.walletBalance.toLocaleString()} RWF.`); }
+  const after = await S.moveMoney(driverId, { wallet: -amount }).catch((e) => { res.status(e.statusCode || 500); throw e; });
+  await S.logEntry({ user: driverId, type: "withdrawal", method: "manual", amount, balanceAfter: after.walletBalance, debtAfter: after.cashDebt, note: "Withdrawal paid out", confirmedBy: String(adminId || "") });
+};
+
 exports.approveWithdrawal = asyncHandler(async (req, res) => {
   const status = req.body?.status || "approved";
   if (!["approved", "rejected"].includes(status)) { res.status(400); throw new Error("Status must be approved or rejected"); }
@@ -202,6 +222,7 @@ exports.approveWithdrawal = asyncHandler(async (req, res) => {
     const w = (state.withdrawals || []).find((x) => String(x._id) === String(req.params.id));
     if (!w) { res.status(404); throw new Error("Withdrawal not found"); }
     if (w.status !== "pending") { res.status(400); throw new Error("This withdrawal was already decided"); }
+    if (status === "approved") await payOutWithdrawal(res, w, req.user.id);
     w.status = status;
     w.decidedAt = new Date().toISOString();
     notify(w.driver, status === "approved" ? "Withdrawal approved" : "Withdrawal rejected", `Your withdrawal of ${Number(w.amount || 0).toLocaleString()} RWF was ${status}.`, null);
@@ -210,6 +231,7 @@ exports.approveWithdrawal = asyncHandler(async (req, res) => {
   const w = await Withdrawal.findById(req.params.id);
   if (!w) { res.status(404); throw new Error("Withdrawal not found"); }
   if (w.status !== "pending") { res.status(400); throw new Error("This withdrawal was already decided"); }
+  if (status === "approved") await payOutWithdrawal(res, w, req.user.id);
   w.status = status;
   await w.save();
   notify(w.driver, status === "approved" ? "Withdrawal approved" : "Withdrawal rejected", `Your withdrawal of ${Number(w.amount || 0).toLocaleString()} RWF was ${status}.`, null);
@@ -219,7 +241,7 @@ exports.approveWithdrawal = asyncHandler(async (req, res) => {
 // Pricing settings. Offline mode keeps them in the development data file.
 const cleanPricing = (value) => {
   const rate = Number(value?.commissionRate);
-  if (!Number.isFinite(rate) || rate < 0 || rate > 0.5) return null;
+  if (!Number.isFinite(rate) || rate < 0 || rate > 1) return null;
   if (!Array.isArray(value?.categories) || !value.categories.length) return null;
   const fields = ["baseFare", "pricePerKm", "pricePerMinute", "minimumFare", "waitingFeePerMinute", "airportSurcharge"];
   const categories = [];
@@ -237,24 +259,34 @@ const cleanPricing = (value) => {
   return { commissionRate: rate, categories };
 };
 
+// The commission shown with the pricing settings is the platform share of the fare split
+// (system owner + payment provider fee), which is changed in Payments > Fare split.
+const withSplitRate = async (value) => {
+  const split = await require("../utils/settlement").getSplit();
+  return { ...value, commissionRate: Math.round(split.systemPercent + split.providerPercent) / 100, driverPercent: split.driverPercent };
+};
+
 exports.getSettings = asyncHandler(async (req, res) => {
-  if (!dbReady()) return res.json({ success: true, data: state.settings?.pricing || Setting.PRICING_DEFAULT });
+  if (!dbReady()) return res.json({ success: true, data: await withSplitRate(state.settings?.pricing || Setting.PRICING_DEFAULT) });
   let doc = await Setting.findOne({ key: "pricing" });
   if (!doc) {
     doc = await Setting.create({ key: "pricing", value: Setting.PRICING_DEFAULT });
   }
-  res.json({ success: true, data: doc.value });
+  res.json({ success: true, data: await withSplitRate(doc.value) });
 });
 
 exports.updateSettings = asyncHandler(async (req, res) => {
-  const value = cleanPricing(req.body);
+  // A commission sent here is checked, but the one used is the fare split's (Payments > Fare split).
+  if (req.body?.commissionRate !== undefined && !cleanPricing({ ...req.body })) { res.status(400); throw new Error("Invalid pricing settings"); }
+  const current = await withSplitRate({});
+  const value = cleanPricing({ ...req.body, commissionRate: current.commissionRate });
   if (!value) { res.status(400); throw new Error("Invalid pricing settings"); }
   if (!dbReady()) {
     state.settings = { ...(state.settings || {}), pricing: value };
-    return res.json({ success: true, data: value });
+    return res.json({ success: true, data: await withSplitRate(value) });
   }
   const doc = await Setting.findOneAndUpdate({ key: "pricing" }, { value }, { upsert: true, new: true });
-  res.json({ success: true, data: doc.value });
+  res.json({ success: true, data: await withSplitRate(doc.value) });
 });
 
 exports.getPromotions = asyncHandler(async (req, res) => {
@@ -355,15 +387,19 @@ const refuseAssign = (res, ride) => {
       : "This trip is under way: its driver cannot be changed now");
 };
 
+// The pickup time of an assignment is always the date and time the passenger requested
+// ("YYYY-MM-DD HH:MM" for a later booking, "HH:MM" for now); a time sent by the admin app is ignored.
+const requestedWhen = (ride) => String(ride.requestedTime || "").trim() || "now";
+
 exports.assignRide = asyncHandler(async (req, res) => {
-  const { driverId, scheduledTime, plateNumber } = req.body || {};
+  const { driverId, plateNumber } = req.body || {};
   if (!driverId) { res.status(400); throw new Error("driverId is required"); }
-  if (!scheduledTime) { res.status(400); throw new Error("scheduledTime is required"); }
 
   if (!dbReady()) {
     const ride = state.rides.find((r) => String(r._id) === String(req.params.id));
     if (!ride) { res.status(404); throw new Error("Ride not found"); }
     refuseAssign(res, ride);
+    const scheduledTime = requestedWhen(ride);
     const driver = state.users.find((u) => String(u._id) === String(driverId) && u.role === "driver");
     if (!driver) { res.status(404); throw new Error("Driver not found"); }
     const fit = await checkCategoryEligibility(res, ride, driver._id);
@@ -381,12 +417,14 @@ const passengerId = ride.passenger?._id || ride.passenger;
     ride.statusHistory.push({ status: "assigned", at: new Date().toISOString(), by: "admin", note: `Assigned to ${driver.name}` });
     notify(passengerId, "Driver assigned", `Driver ${driver.name} (${ride.assignedPlateNumber || "plate pending"}) is assigned. Pickup time: ${scheduledTime}. Track driver location in My Rides.`, ride._id);
 notify(driver._id, "New mission assigned", `Admin assigned you a ride for ${passenger?.name || "passenger"}. Pickup: ${ride.pickup?.address || "-"} -> ${ride.dropoff?.address || "-"}. Time: ${scheduledTime}.`, ride._id);
+    await issueTripCode(ride, true);
     return res.json({ success: true, data: sanitizeRide(enrichFallbackRide(ride), req.user) });
   }
 
   const ride = await Ride.findById(req.params.id);
   if (!ride) { res.status(404); throw new Error("Ride not found"); }
   refuseAssign(res, ride);
+  const scheduledTime = requestedWhen(ride);
   const driver = await User.findById(driverId);
   if (!driver || driver.role !== "driver") { res.status(404); throw new Error("Driver not found"); }
   const fit = await checkCategoryEligibility(res, ride, driver._id);
@@ -404,6 +442,7 @@ notify(driver._id, "New mission assigned", `Admin assigned you a ride for ${pass
   const populated = await Ride.findById(ride._id).populate("passenger driver", "name email phone role profileImage plateNumber vehicleModel isOnline lastLocation rating");
   notify(String(ride.passenger), "Driver assigned", `Driver ${driver.name} (${ride.assignedPlateNumber || "plate pending"}) is assigned. Pickup time: ${scheduledTime}. Track driver location in My Rides.`, ride._id);
   notify(String(driver._id), "New mission assigned", `Admin assigned you a ride. Pickup: ${ride.pickup?.address || "-"} -> ${ride.dropoff?.address || "-"}. Time: ${scheduledTime}.`, ride._id);
+  await issueTripCode(ride, false);
   res.json({ success: true, data: populated });
 });
 

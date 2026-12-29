@@ -11,6 +11,7 @@ const {
   arriveRide,
   startTrip,
   completeRide,
+  endTrip,
   registerDriver,
   getVerificationStatus,
   rejectRide,
@@ -18,7 +19,9 @@ const {
 } = require("../controllers/driverController");
 const { protect, authorize, requireApprovedDriver } = require("../middleware/auth");
 const validate = require("../middleware/validate");
-const { uploadMany, uploadReceipt } = require("../middleware/upload");
+const { uploadMany, uploadReceipt, uploadDriverDoc } = require("../middleware/upload");
+const asyncHandler = require("express-async-handler");
+const DR = require("../utils/driverRecords");
 const TCC = require("../controllers/tripChargesController");
 
 // Applying to drive requires a logged-in passenger or driver account.
@@ -48,8 +51,27 @@ router.put("/rides/:id/propose-time", requireApprovedDriver, [param("id").notEmp
 router.put("/rides/:id/arrive", requireApprovedDriver, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, arriveRide);
 router.put("/rides/:id/start", requireApprovedDriver, [param("id").notEmpty().withMessage("Invalid ride ID"), body("otp").notEmpty().withMessage("OTP is required")], validate, startTrip);
 router.put("/rides/:id/complete", requireApprovedDriver, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, completeRide);
+router.put("/rides/:id/end", requireApprovedDriver, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, endTrip);
 // Waiting at stops and parking paid during a trip (rules set by admins: Pricing > Waiting & parking).
+// Documents Center: upload one missing or rejected document (multipart field "file"); it waits for review.
+router.post("/documents/:key", uploadDriverDoc, asyncHandler(async (req, res) => {
+  const data = await DR.uploadOwnDocument(req, String(req.params.key || ""), req.file).catch((e) => { res.status(e.statusCode || e.status || 500); throw e; });
+  res.json({ success: true, data });
+}));
+
+// Street rides: a passenger met on the street, started by the driver (cash).
+const SR = require("../controllers/streetRideController");
+const streetRideRules = [
+  body("dropoff.address").isString().trim().notEmpty().withMessage("Choose the destination"),
+  body("pickup.address").optional().isString(),
+  body("passengerName").optional({ values: "falsy" }).isString().isLength({ max: 80 }).withMessage("Name is too long"),
+  body("passengerPhone").optional({ values: "falsy" }).matches(/^\+?[0-9 ]{7,20}$/).withMessage("Phone number is not valid"),
+  body("vehicleCategory").optional({ values: "falsy" }).isString().isLength({ max: 40 }),
+];
+router.post("/street-rides/preview", requireApprovedDriver, streetRideRules, validate, SR.previewStreetRide);
+router.post("/street-rides", requireApprovedDriver, streetRideRules, validate, SR.startStreetRide);
 router.put("/rides/:id/wait", requireApprovedDriver, [param("id").notEmpty().withMessage("Invalid ride ID"), body("action").isIn(["start", "end"]).withMessage("Action must be start or end")], validate, TCC.waitStop);
+router.get("/parking-places", requireApprovedDriver, TCC.getParkingPlaces);
 router.post("/rides/:id/parking", requireApprovedDriver, uploadReceipt, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, TCC.addParking);
 router.delete("/rides/:id/parking/:entryId", requireApprovedDriver, [param("id").notEmpty().withMessage("Invalid ride ID")], validate, TCC.removeParking);
 

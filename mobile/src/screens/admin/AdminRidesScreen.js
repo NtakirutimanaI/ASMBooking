@@ -12,6 +12,7 @@ import { methodLabel } from "../../constants/payments";
 import { SummaryBand, StatusPill, Empty, GREY } from "../../components/ui/Kit";
 import { Pager, usePaged } from "../../components/Pager";
 import { useLanguage } from "../../components/LanguageContext";
+import { BrandLoader } from "../../components/BrandLoader";
 
 const WAITING = ["requested", "assigned", "time_proposed"];
 const ACTIVE = ["accepted", "arrived", "picked_up", "in_progress"];
@@ -70,7 +71,7 @@ export function AdminRidesScreen({ navigation }) {
         <TouchableOpacity activeOpacity={0.85} onPress={() => setOpenId(open ? "" : id)} testID={`admin-ride-${id}`}>
           <View style={styles.cardTop}>
             <StatusPill status={item.status} />
-            <Text style={styles.when} numberOfLines={1}>{item.scheduledTime || item.requestedTime || ""}</Text>
+            <Text style={styles.when} numberOfLines={1}>{item.requestedTime || item.scheduledTime || ""}</Text>
             <MaterialCommunityIcons name={open ? "chevron-up" : "chevron-down"} size={20} color={GREY} />
           </View>
           <View style={styles.route}>
@@ -120,7 +121,7 @@ export function AdminRidesScreen({ navigation }) {
         </ScrollView>
       </View>
 
-      {loading ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} /> : (
+      {loading ? <BrandLoader /> : (
         <FlatList
           data={paged.rows}
           keyExtractor={idOf}
@@ -137,12 +138,21 @@ export function AdminRidesScreen({ navigation }) {
   );
 }
 
+// The date and time the passenger asked for: a later booking ("YYYY-MM-DD HH:MM"), or "now"
+// (the time of booking, shown with the day it was booked). Assignments always use it.
+const requestedText = (ride, t) => {
+  const v = String(ride?.requestedTime || "").trim();
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(v)) return v;
+  const day = ride?.createdAt ? new Date(ride.createdAt) : null;
+  const date = day && !Number.isNaN(day.getTime()) ? `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")} ` : "";
+  return v ? `${date}${v} · ${t("as soon as possible")}` : t("As soon as possible");
+};
+
 // Details of one trip and everything an administrator can do with it.
 function TripDetails({ ride, drivers, navigation, onChanged }) {
   const { t } = useLanguage();
   const id = idOf(ride);
   const [driverId, setDriverId] = useState(String(ride.driver?._id || ride.driver || ""));
-  const [time, setTime] = useState(ride.scheduledTime || ride.requestedTime || "");
   const [plate, setPlate] = useState(ride.assignedPlateNumber || "");
   const [busy, setBusy] = useState("");
   const driver = drivers.find((d) => String(d._id) === driverId);
@@ -150,10 +160,9 @@ function TripDetails({ ride, drivers, navigation, onChanged }) {
 
   const assign = async () => {
     if (!driver) { Alert.alert(t("Select driver"), t("Select an available driver.")); return; }
-    if (!time.trim()) { Alert.alert(t("Missing time"), t("Set pickup time for the driver.")); return; }
     setBusy("assign");
     try {
-      await assignRideDriver(id, { driverId: driver._id, scheduledTime: time.trim(), plateNumber: plate.trim() || driver.plateNumber || "" });
+      await assignRideDriver(id, { driverId: driver._id, plateNumber: plate.trim() || driver.plateNumber || "" });
       Alert.alert(t("Assigned"), t("Driver and passenger were notified."));
       onChanged();
     } catch (e) { Alert.alert(t("Assign failed"), e.message || t("Could not assign driver")); }
@@ -172,6 +181,7 @@ function TripDetails({ ride, drivers, navigation, onChanged }) {
   const snap = ride.categorySnapshot;
   return (
     <View style={styles.details}>
+      <Line label={t("Requested pickup")} value={requestedText(ride, t)} />
       <Line label={t("Passenger")} value={`${ride.passenger?.name || "-"}${ride.passenger?.phone ? ` · ${ride.passenger.phone}` : ""}`} />
       <Line label={t("Driver")} value={`${ride.driver?.name || t("Unassigned")}${ride.assignedPlateNumber ? ` · ${ride.assignedPlateNumber}` : ""}`} />
       <Line label={t("Vehicle category")} value={`${snap?.name || t("Not recorded")}${ride.passengers ? ` · ${ride.passengers} ${t(ride.passengers === 1 ? "passenger" : "passengers")}` : ""}`} />
@@ -179,7 +189,8 @@ function TripDetails({ ride, drivers, navigation, onChanged }) {
       <Line label={t("Distance")} value={Number(ride.distance) > 0 ? `${ride.distance} km` : "-"} />
       <Line label={t("Payment")} value={`${methodLabel(ride.paymentMethod || "cash")} · ${t(ride.paymentStatus || "pending")}`} />
       {ride.flightDetails ? <Line label={t("Flight")} value={ride.flightDetails} /> : null}
-      {ride.rentalUntil ? <Line label={t("Rental")} value={`${ride.requestedTime} → ${ride.rentalUntil}`} /> : null}
+      {ride.rentalUntil ? <Line label={t("Rental")} value={`${ride.requestedTime} → ${ride.rentalUntil}${ride.rentalDays ? ` (${ride.rentalDays === 1 ? t("1 day") : t("{0} days", { 0: ride.rentalDays })})` : ""}`} /> : null}
+      {ride.returnTrip ? <Line label={t("Return Trip")} value={t("There and back: the fare is added twice.")} /> : null}
       <ExtraCharges ride={ride} onChanged={onChanged} />
 
       {isOpen(ride) ? (
@@ -199,8 +210,8 @@ function TripDetails({ ride, drivers, navigation, onChanged }) {
           </ScrollView>
           <View style={styles.twoCol}>
             <View style={styles.flex}>
-              <Text style={styles.label}>{t("Pickup time")}</Text>
-              <TextInput style={styles.input} value={time} onChangeText={setTime} placeholder="2026-12-15 08:30" />
+              <Text style={styles.label}>{t("Pickup time (requested)")}</Text>
+              <View style={[styles.input, styles.readOnly]} testID="admin-assign-time"><Text style={styles.readOnlyText} numberOfLines={2}>{requestedText(ride, t)}</Text></View>
             </View>
             <View style={styles.flex}>
               <Text style={styles.label}>{t("Plate number")}</Text>
@@ -291,6 +302,8 @@ function ExtraCharges({ ride, onChanged }) {
 }
 
 const styles = StyleSheet.create({
+  readOnly: { backgroundColor: "#F1F4F6", justifyContent: "center" },
+  readOnlyText: { color: "#1F2A30", fontWeight: "700", fontSize: 13 },
   page: { flex: 1, backgroundColor: "#F4F6F7" },
   flex: { flex: 1, minWidth: 0 },
   head: { backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: "#E6E8E9", paddingTop: 10 },

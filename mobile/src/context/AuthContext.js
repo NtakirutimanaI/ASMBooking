@@ -67,6 +67,8 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const logout = async () => {
+    // A signed-out phone never keeps sharing its location in the background.
+    await require("../services/backgroundLocation").stopBackgroundLocation().catch(() => {});
     const account = accountOf(await getToken());
     await clearToken();
     if (account) forgetReads(account);

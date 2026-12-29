@@ -14,7 +14,7 @@ export function AuthProvider({ children }) {
     api("/auth/profile")
       .then((res) => {
         if (res.data?.role !== "admin") throw new Error("not admin");
-        setUser({ role: "admin", name: res.data.name || "Admin", email: res.data.email });
+        setUser({ role: "admin", name: res.data.name || "Admin", email: res.data.email, profileImage: res.data.profileImage || "" });
       })
       .catch(() => clearToken())
       .finally(() => setLoading(false));
@@ -29,7 +29,7 @@ export function AuthProvider({ children }) {
     // the login page sends them on to their own DIRECT RIDE account instead.
     if (res.data?.role !== "admin") return { appUser: true, role: res.data?.role, token };
     setToken(token);
-    setUser({ role: "admin", name: res.data?.name || "Admin", email });
+    setUser({ role: "admin", name: res.data?.name || "Admin", email, profileImage: res.data?.profileImage || "" });
     return res.data;
   }, []);
 

@@ -13,6 +13,7 @@ router.post(
     body("toUserId").notEmpty().withMessage("toUserId is required"),
     body("stars").isInt({ min: 1, max: 5 }).withMessage("stars must be 1-5"),
     body("comment").optional().isString().isLength({ max: 500 }),
+    body("tags").optional().isArray({ max: 6 }).withMessage("tags must be a list"),
   ],
   validate,
   createRating

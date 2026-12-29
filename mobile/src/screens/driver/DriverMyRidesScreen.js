@@ -14,6 +14,8 @@ import { useAuth } from "../../context/AuthContext";
 import { Pager, usePaged } from "../../components/Pager";
 import { PageHeader, SummaryBand, StatusPill, Empty, GREY } from "../../components/ui/Kit";
 import { useLanguage } from "../../components/LanguageContext";
+import { BrandLoader } from "../../components/BrandLoader";
+import { Skeleton } from "../../components/Motion";
 
 // Not yet accepted: waiting for this driver's answer.
 const WAITING = ["requested", "assigned", "time_proposed"];
@@ -141,6 +143,7 @@ export function DriverMyRidesScreen() {
         ) : null}
         {item.flightDetails ? <Text style={styles.extra} numberOfLines={1}>✈ {item.flightDetails}</Text> : null}
         {item.rentalUntil ? <Text style={styles.extra} numberOfLines={1}>{t("Rental")}: {item.requestedTime} → {item.rentalUntil}</Text> : null}
+        {item.returnTrip ? <Text style={styles.extra} numberOfLines={1}>{t("Return Trip")}</Text> : null}
         {waiting && item.driverNote ? <Text style={styles.note}>{item.driverNote}</Text> : null}
 
         <View style={styles.person}>
@@ -229,7 +232,7 @@ export function DriverMyRidesScreen() {
         </ScrollView>
       </View>
 
-      {loading ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} /> : (
+      {loading ? <Skeleton rows={4} style={{ padding: 14 }} /> : (
         <FlatList
           data={paged.rows}
           keyExtractor={idOf}

@@ -211,11 +211,11 @@ function Columns({ rows, measure }) {
   return (
     <div className="relative">
       <div className="mb-1 flex justify-between text-[11px] text-slate-400"><span>{measure === "count" ? num(max) : rwf(max)}</span></div>
-      <div className="flex h-44 items-end gap-[2px] border-b border-slate-200" onMouseLeave={() => setHover(-1)}>
+      <div key={measure} className="dr-reveal flex h-44 items-end gap-[2px] border-b border-slate-200" onMouseLeave={() => setHover(-1)}>
         {rows.map((r, i) => (
           <div key={r.label} className="flex h-full flex-1 cursor-default items-end" onMouseEnter={() => setHover(i)}>
-            <div className={`dr-bar w-full rounded-t ${hover === i ? "opacity-100" : hover >= 0 ? "opacity-50" : ""}`}
-              style={{ height: `${r[measure] ? Math.max(2, (r[measure] / max) * 100) : 0}%` }} />
+            <div className={`dr-bar dr-grow-y w-full rounded-t ${hover === i ? "opacity-100" : hover >= 0 ? "opacity-50" : ""}`}
+              style={{ height: `${r[measure] ? Math.max(2, (r[measure] / max) * 100) : 0}%`, animationDelay: `${i * 12}ms` }} />
           </div>
         ))}
       </div>
@@ -227,7 +227,7 @@ function Columns({ rows, measure }) {
           style={{ left: `${((hover + 0.5) / rows.length) * 100}%` }}>
           <p className="font-bold">{h.label}</p>
           <p>{num(h.count)} bookings · {num(h.completed)} completed</p>
-          <p className="font-bold text-[#F5A800]">{rwf(h.revenue)}</p>
+          <p className="font-bold text-[#EBBD3D]">{rwf(h.revenue)}</p>
         </div>
       ) : null}
     </div>
@@ -264,7 +264,7 @@ function Ranking({ rows, money }) {
               <b className="text-slate-900">{num(r.count)}</b> · {Math.round((r.count / total) * 100)}%{money ? ` · ${rwf(r.revenue)}` : ""}
             </span>
           </div>
-          <div className="h-2 w-full rounded-full bg-slate-100"><div className="dr-bar h-full rounded-full" style={{ width: `${Math.max(2, (r.count / max) * 100)}%` }} /></div>
+          <div className="dr-reveal h-2 w-full rounded-full bg-slate-100"><div className="dr-bar dr-grow-x h-full rounded-full" style={{ width: `${Math.max(2, (r.count / max) * 100)}%` }} /></div>
         </div>
       ))}
     </div>

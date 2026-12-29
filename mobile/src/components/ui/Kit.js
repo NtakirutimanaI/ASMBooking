@@ -12,14 +12,37 @@ import MaterialCommunityIcons from "../../ui/icons";
 import { Colors } from "../../theme/colors";
 import { HamburgerButton } from "../HamburgerButton";
 import { NotificationBell } from "../NotificationBell";
+import { PassengerBrandBar } from "../PassengerBrandBar";
+import { useAuth } from "../../context/AuthContext";
 
 export const GREY = "#7A868C";
 export const LINE = "#ECEEEF";
 export const SOFT = "#E0F0F4"; // light brand tint behind icons
 
 // menu: the sidebar button; otherwise a back arrow. right: extra buttons before the bell.
-export function PageHeader({ title, menu = false, onBack, right = null, bell = true, testID }) {
+// bandActions (passenger, driver and admin accounts): buttons on the right of the blue band, in
+// place of the bell; `right` is then not repeated on the title row.
+export function PageHeader({ title, menu = false, onBack, right = null, bell = true, bandActions = null, testID }) {
   const navigation = useNavigation();
+  const { user } = useAuth() || {};
+  // Drivers and administrators: the blue band of the passenger pages (menu, logo, "Welcome back",
+  // bell), then the page's name on a white row, with a back arrow on pages opened from another page.
+  if (user?.role === "driver" || user?.role === "admin") {
+    return (
+      <>
+        <PassengerBrandBar testID={testID} actions={bandActions} />
+        <View style={k.subHeader}>
+          {menu ? null : (
+            <TouchableOpacity onPress={onBack || (() => navigation.goBack())} style={k.back} accessibilityRole="button" accessibilityLabel="Back" testID="page-back">
+              <MaterialCommunityIcons name="arrow-left" size={26} color={Colors.textPrimary} />
+            </TouchableOpacity>
+          )}
+          <Text style={[k.title, menu && k.titleAlone]} numberOfLines={1}>{title}</Text>
+          {bandActions ? null : right}
+        </View>
+      </>
+    );
+  }
   return (
     <>
       <StatusBar style="dark" backgroundColor={Colors.white} />
@@ -158,6 +181,8 @@ const k = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   header: { flexDirection: "row", alignItems: "center", backgroundColor: Colors.white, paddingHorizontal: 12, minHeight: 50, elevation: 3, shadowColor: "#000", shadowOpacity: 0.08, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, zIndex: 2 },
   back: { width: 44, height: 50, justifyContent: "center", paddingLeft: 4 },
+  subHeader: { flexDirection: "row", alignItems: "center", backgroundColor: Colors.white, paddingHorizontal: 12, minHeight: 50, borderBottomWidth: 1, borderBottomColor: LINE },
+  titleAlone: { marginLeft: 6 },
   title: { flex: 1, fontSize: 18, fontWeight: "600", color: Colors.textPrimary, marginLeft: 4 },
   summary: { flexDirection: "row", backgroundColor: Colors.primaryDark, paddingVertical: 10, paddingHorizontal: 8 },
   stat: { flex: 1, alignItems: "center", paddingHorizontal: 2 },

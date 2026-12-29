@@ -1,7 +1,7 @@
 // My account: the signed-in admin's profile and password (the mobile app's My account).
 // Opened from the account band at the top of the sidebar.
 import React, { useEffect, useState } from "react";
-import { getProfile, updateProfile } from "../api";
+import { getProfile, updateProfile, uploadProfilePhoto } from "../api";
 import { useAuth } from "../AuthContext";
 import { Card, Button, Input, Loading } from "../components/ui";
 
@@ -49,16 +49,36 @@ export default function Account() {
     finally { setBusy(""); }
   };
 
+  const onPhoto = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) { setMsg((m) => ({ ...m, profile: "The photo is too large (max 8 MB)." })); return; }
+    setBusy("photo"); setMsg((m) => ({ ...m, profile: "" }));
+    try {
+      const r = await uploadProfilePhoto(file);
+      setMe(r.data); updateUser({ profileImage: r.data.profileImage });
+      setMsg((m) => ({ ...m, profile: "Photo saved. Passengers and drivers see it in DIRECT RIDE Support chats." }));
+    } catch (err) { setMsg((m) => ({ ...m, profile: err.message })); }
+    finally { setBusy(""); }
+  };
+
   if (error) return <div className="rounded bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">{error}</div>;
   if (!me) return <Loading />;
   return (
     <div className="mx-auto max-w-3xl space-y-3">
       <div className="flex items-center gap-4 rounded bg-[#003D50] px-5 py-5 text-white">
-        <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[#F5A800] text-2xl font-black text-[#003D50]">{initials(me.name)}</span>
+        <label className="group relative h-16 w-16 shrink-0 cursor-pointer" title="Change profile photo">
+          {me.profileImage
+            ? <img src={me.profileImage} alt="Profile" className="h-16 w-16 rounded-full object-cover ring-2 ring-[#EBBD3D]" />
+            : <span className="flex h-16 w-16 items-center justify-center rounded-full bg-[#EBBD3D] text-2xl font-black text-[#003D50]">{initials(me.name)}</span>}
+          <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded bg-white px-1.5 text-[10px] font-extrabold text-[#003D50] shadow">{busy === "photo" ? "…" : "EDIT"}</span>
+          <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={onPhoto} disabled={busy === "photo"} />
+        </label>
         <div className="min-w-0">
-          <p className="truncate text-lg font-extrabold text-[#F5A800]">{me.name}</p>
+          <p className="truncate text-lg font-extrabold text-[#EBBD3D]">{me.name}</p>
           <p className="truncate text-sm text-[#C9DCE2]">{me.email}</p>
-          <p className="mt-1 text-[10px] font-extrabold tracking-wider text-[#F5A800]">ADMINISTRATOR</p>
+          <p className="mt-1 text-[10px] font-extrabold tracking-wider text-[#EBBD3D]">ADMINISTRATOR</p>
         </div>
       </div>
 

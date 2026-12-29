@@ -556,6 +556,61 @@ async function submitDriver(req, id) {
   return getDriver(req, id);
 }
 
+// One document reviewed on its own (Approve / Reject next to it), for any driver, approved or
+// not. The driver's verification status does not change: an approved driver stays approved, and
+// a rejected document only asks for a new file. status: approved | rejected; note required to reject.
+async function reviewDocument(req, id, key, body = {}) {
+  if (!DOC_KEYS.includes(key)) throw httpError(400, "Unknown document type");
+  const status = String(body.status || "");
+  if (!["approved", "rejected"].includes(status)) throw httpError(400, "Status must be approved or rejected.");
+  const note = String(body.note || "").replace(/[<>]/g, "").trim().slice(0, 300);
+  if (status === "rejected" && note.length < 3) throw httpError(400, "Say why the document is not accepted.");
+  const raw = await loadRaw(id);
+  if (!raw) throw httpError(404, "Driver not found");
+  const profile = await ensureProfile(raw);
+  const docs = docsOf(profile);
+  if (!docs[key] && !(key === "profileImage" && raw.user.profileImage)) throw httpError(400, `${DOC_LABEL[key]} has not been uploaded yet.`);
+  if (!docs[key]) setDoc(profile, key, raw.user.profileImage);
+  const actor = actorOf(req);
+  const now = dbReady() ? new Date() : new Date().toISOString();
+  setMeta(profile, key, { status, note: status === "rejected" ? note : "", reviewedAt: now, reviewedBy: actor.by, reviewedByName: actor.byName });
+  pushHistory(profile, { action: status === "approved" ? "document_approved" : "document_rejected", status: profile.verificationStatus, changes: [DOC_LABEL[key]], reason: note || undefined, ...actor });
+  syncAccount(raw.user, profile);
+  await saveRaw(raw);
+  await audit(req, `driver.document.${status}`, "driver", raw.user._id, `${DOC_LABEL[key]} of ${raw.user.name} (${profile.driverCode}) ${status}${note ? `: ${note}` : ""}`, { key, status });
+  notifyUser(raw.user._id, status === "approved" ? "Document approved" : "Document not accepted",
+    status === "approved" ? `Your ${DOC_LABEL[key].toLowerCase()} was approved.` : `Your ${DOC_LABEL[key].toLowerCase()} was not accepted: ${note}. Upload a new one in Documents Center.`, null, "driver");
+  return getDriver(req, id);
+}
+
+// The driver uploads one document (Documents Center): a missing one or one that was not
+// accepted. It waits for an administrator's review; the verification status does not change.
+async function uploadOwnDocument(req, key, file) {
+  if (!DOC_KEYS.includes(key)) throw httpError(400, "Unknown document type");
+  if (!file) throw httpError(400, "Choose a file to upload");
+  const raw = await loadRaw(req.user.id);
+  if (!raw) throw httpError(404, "Driver not found");
+  if (raw.profile?.driverStatus === "suspended" || raw.user.driverStatus === "suspended") throw httpError(403, "Your driver account is suspended. Please contact DIRECT RIDE support.");
+  const profile = await ensureProfile(raw);
+  const current = plain(plain(profile.documentMeta)[key]);
+  const has = !!docsOf(profile)[key] || (key === "profileImage" && !!raw.user.profileImage);
+  const status = has ? (current.status || (profile.verificationStatus === "approved" ? "approved" : "pending")) : "missing";
+  if (status === "pending") throw httpError(409, `${DOC_LABEL[key]} is already waiting for review.`);
+  if (status === "approved") throw httpError(409, `${DOC_LABEL[key]} is already approved. Contact support to change it.`);
+  const files = { [key]: [file] };
+  checkFiles(files);
+  files.__baseUrl = baseUrlOf(req);
+  const { refs, meta } = await storeFiles(files, "driver");
+  setDoc(profile, key, refs[key]);
+  setMeta(profile, key, dbReady() ? meta[key] : { ...meta[key], uploadedAt: meta[key].uploadedAt.toISOString(), reviewedAt: null, reviewedByName: "" });
+  pushHistory(profile, { action: "document_uploaded", status: profile.verificationStatus, changes: [`${DOC_LABEL[key]} (new file)`], ...actorOf(req) });
+  syncAccount(raw.user, profile);
+  await saveRaw(raw);
+  await audit(req, "driver.document.upload", "driver", raw.user._id, `${raw.user.name} uploaded ${DOC_LABEL[key]}`, { key });
+  notifyAdmins("Driver document to review", `${raw.user.name} (${profile.driverCode}) uploaded ${DOC_LABEL[key].toLowerCase()}. Approve or reject it in the driver's documents.`, req.user.id);
+  return ownStatus(req);
+}
+
 // decision: approve | reject | corrections. documents: { key: { status: "approved"|"rejected", note } }
 async function reviewDriver(req, id, body = {}) {
   const decision = String(body.decision || "");
@@ -665,6 +720,6 @@ async function ownStatus(req) {
 
 module.exports = {
   DOCUMENTS, DOC_KEYS, VERIFICATION, DRIVER_STATUSES, FIELD_LABEL,
-  listDrivers, getDriver, options, createDriver, updateDriver, submitDriver, reviewDriver, setDriverStatus, ownStatus,
+  listDrivers, getDriver, options, createDriver, updateDriver, submitDriver, reviewDriver, reviewDocument, uploadOwnDocument, setDriverStatus, ownStatus,
   loadRaw, ensureProfile, pushHistory, setMeta, setDoc, syncAccount, saveRaw, httpError,
 };

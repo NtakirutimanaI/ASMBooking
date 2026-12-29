@@ -7,6 +7,7 @@ import { getFocusedRouteNameFromRoute } from "@react-navigation/native";
 import { ClientHomeScreen } from "../screens/client/ClientHomeScreen";
 import { ClientBookRideScreen } from "../screens/client/ClientBookRideScreen";
 import { ClientPlanTripScreen } from "../screens/client/ClientPlanTripScreen";
+import { ClientServiceBookingScreen } from "../screens/client/ClientServiceBookingScreen";
 import { ClientTripMapScreen } from "../screens/client/ClientTripMapScreen";
 import { ClientMyRidesScreen } from "../screens/client/ClientMyRidesScreen";
 import { ClientWalletScreen } from "../screens/client/ClientWalletScreen";
@@ -18,6 +19,7 @@ import { ClientDrawerContent } from "./ClientDrawerContent";
 import { HamburgerButton } from "../components/HamburgerButton";
 import { NotificationBell } from "../components/NotificationBell";
 import { themedNavigator } from "../ui/navigation";
+import { PassengerBrandBar } from "../components/PassengerBrandBar";
 
 const Tab = themedNavigator(createBottomTabNavigator());
 const Drawer = themedNavigator(createDrawerNavigator());
@@ -74,6 +76,11 @@ function ClientBottomTabs({ navigation, route }) {
         options={{ tabBarStyle: { display: "none" }, tabBarItemStyle: { display: "none" }, tabBarLabel: "", tabBarIcon: () => null }}
       />
       <Tab.Screen
+        name="ServiceBooking"
+        component={ClientServiceBookingScreen}
+        options={{ tabBarStyle: { display: "none" }, tabBarItemStyle: { display: "none" }, tabBarLabel: "", tabBarIcon: () => null }}
+      />
+      <Tab.Screen
         name="BookRide"
         component={ClientBookRideScreen}
         options={{
@@ -116,8 +123,10 @@ export function ClientTabs() {
         component={ClientBottomTabs}
         options={({ route }) => ({
           title: "DIRECT RIDE",
+          // Same band as Home on every page: logo, "Welcome back," and the account owner's name.
+          header: () => <PassengerBrandBar />,
           // The Home map has its own top bar (menu, logo, language): don't add a second one.
-          headerShown: !["ClientHome", "PlanTrip", "TripMap"].includes(getFocusedRouteNameFromRoute(route) ?? "ClientHome"),
+          headerShown: !["ClientHome", "PlanTrip", "TripMap", "ServiceBooking"].includes(getFocusedRouteNameFromRoute(route) ?? "ClientHome"),
         })}
       />
     </Drawer.Navigator>

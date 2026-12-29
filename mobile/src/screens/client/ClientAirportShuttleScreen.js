@@ -9,6 +9,7 @@ import { NotificationBell } from "../../components/NotificationBell";
 import { Colors } from "../../theme/colors";
 import { useLanguage } from "../../components/LanguageContext";
 import { PlacePicker, hasCoords } from "../../components/PlacePicker";
+import { PassengerBrandBar, usePassengerBrand } from "../../components/PassengerBrandBar";
 
 let DateTimePickerAndroid = null;
 try { DateTimePickerAndroid = require("@react-native-community/datetimepicker").DateTimePickerAndroid || null; } catch { DateTimePickerAndroid = null; }
@@ -24,6 +25,7 @@ const whenText = (d) =>
 
 export function ClientAirportShuttleScreen({ navigation }) {
   const { t } = useLanguage();
+  const brand = usePassengerBrand();
   const [when, setWhen] = useState(() => new Date());
   const [toAirport, setToAirport] = useState(false);
   const [other, setOther] = useState(null); // the place that is not the airport
@@ -75,13 +77,14 @@ export function ClientAirportShuttleScreen({ navigation }) {
 
   return (
     <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <SafeAreaView edges={["top"]} style={styles.header}>
+      <PassengerBrandBar />
+      <SafeAreaView edges={brand ? [] : ["top"]} style={styles.header}>
         <View style={styles.headerRow}>
           <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headBtn} accessibilityRole="button" accessibilityLabel={t("Back")} testID="shuttle-back">
             <MaterialCommunityIcons name="arrow-left" size={26} color={Colors.textPrimary} />
           </TouchableOpacity>
           <Text style={styles.title}>{t("Airport Shuttle")}</Text>
-          <NotificationBell />
+          {brand ? null : <NotificationBell />}
           <TouchableOpacity onPress={() => setToAirport((v) => !v)} style={[styles.headBtn, styles.right]} accessibilityRole="button" accessibilityLabel={t("Swap pickup and destination")} testID="shuttle-swap">
             <MaterialCommunityIcons name="swap-vertical" size={26} color={Colors.primary} />
           </TouchableOpacity>

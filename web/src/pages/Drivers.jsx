@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   getDrivers, getDriver, getDriverOptions, createDriver, updateDriver, uploadDriverDocument,
-  submitDriver, reviewDriver, setDriverStatus,
+  submitDriver, reviewDriver, reviewDriverDocument, setDriverStatus,
 } from "../api";
 import { Card, StatCard, Badge, Button, Input, Select, Textarea, Empty, Loading, Modal, Pager, usePaged } from "../components/ui";
 import Icon from "../components/Icon";
@@ -331,7 +331,7 @@ function DriverProfile({ id, onClose, onChanged, onEdit, onMessage }) {
 
         {askSuspend ? (
           <div className="space-y-2 rounded-xl border border-red-200 bg-red-50 p-3">
-            <Textarea label="Reason for suspension (sent to the driver)" rows={2} value={suspendReason} onChange={(e) => setSuspendReason(e.target.value)} />
+            <Textarea label="Reason for suspension (sent to the driver)" placeholder="e.g. Repeated late pickups" rows={2} value={suspendReason} onChange={(e) => setSuspendReason(e.target.value)} />
             <div className="flex gap-2">
               <Button variant="danger" icon="pause" disabled={!!busy || suspendReason.trim().length < 3} onClick={async () => { if (await run("status", () => setDriverStatus(id, "suspended", suspendReason.trim()), "Driver suspended and notified.")) { setAskSuspend(false); setSuspendReason(""); } }}>Suspend driver</Button>
               <Button variant="secondary" onClick={() => setAskSuspend(false)}>Cancel</Button>
@@ -385,7 +385,8 @@ function DriverProfile({ id, onClose, onChanged, onEdit, onMessage }) {
               {DOCS.map(([key, label]) => (
                 <DocumentCard key={key} label={label} doc={d.documents?.[key]} reviewing={!!decision} mark={marks[key]}
                   onMark={(m) => setMarks((x) => ({ ...x, [key]: { ...(x[key] || {}), ...m } }))}
-                  busy={busy === `doc-${key}`}
+                  busy={busy === `doc-${key}`} reviewBusy={busy === `rev-${key}`}
+                  onReview={(status, note) => run(`rev-${key}`, () => reviewDriverDocument(id, key, status, note), status === "approved" ? `${label} approved. The driver was notified.` : `${label} not accepted. The driver was asked for a new one.`)}
                   onUpload={(file) => run(`doc-${key}`, () => uploadDriverDocument(id, key, file), `${label} uploaded.`)} />
               ))}
             </div>
@@ -398,7 +399,7 @@ function DriverProfile({ id, onClose, onChanged, onEdit, onMessage }) {
                   ))}
                 </div>
                 {decision !== "approve"
-                  ? <Textarea label={decision === "reject" ? "Reason (sent to the driver)" : "What the driver must correct (sent to the driver)"} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} />
+                  ? <Textarea placeholder="e.g. The licence photo is not clear" label={decision === "reject" ? "Reason (sent to the driver)" : "What the driver must correct (sent to the driver)"} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} />
                   : <p className="text-xs text-slate-500">Approving accepts every document. Mark a document "Not accepted" above and choose "Request corrections" instead if one must be replaced.</p>}
                 <div className="flex gap-2">
                   <Button icon="check" disabled={busy === "review" || (decision !== "approve" && reason.trim().length < 3)} onClick={decide}>Confirm decision</Button>
@@ -441,8 +442,9 @@ function Field({ label, value, mono }) {
   );
 }
 
-function DocumentCard({ label, doc = {}, reviewing, mark, onMark, onUpload, busy }) {
+function DocumentCard({ label, doc = {}, reviewing, mark, onMark, onUpload, onReview, busy, reviewBusy }) {
   const st = DOC_STATUS[mark?.status || doc.status] || DOC_STATUS.missing;
+  const [rejectNote, setRejectNote] = useState(null); // null: not rejecting
   const inputId = `doc-${label.replace(/\W/g, "")}`;
   return (
     <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white">
@@ -465,6 +467,18 @@ function DocumentCard({ label, doc = {}, reviewing, mark, onMark, onUpload, busy
               <button onClick={() => onMark({ status: "rejected" })} className={`flex-1 rounded-md border px-2 py-1 text-xs font-semibold ${mark?.status === "rejected" ? "border-red-600 bg-red-600 text-white" : "border-slate-300 text-slate-700"}`}>Not accepted</button>
             </div>
             {mark?.status === "rejected" ? <input className="w-full rounded-md border border-slate-300 px-2 py-1 text-xs" placeholder="What is wrong? (sent to the driver)" value={mark.note || ""} onChange={(e) => onMark({ note: e.target.value })} /> : null}
+          </div>
+        ) : null}
+        {/* Waiting for review (or not accepted): decide on this document alone. */}
+        {!reviewing && doc.uploaded && doc.status !== "approved" ? (
+          <div className="space-y-1.5">
+            <div className="flex gap-1">
+              <button disabled={reviewBusy} onClick={() => onReview("approved", "")} className="flex-1 rounded-md border border-emerald-600 bg-emerald-600 px-2 py-1 text-xs font-semibold text-white disabled:opacity-50">{reviewBusy ? "Saving…" : "Approve"}</button>
+              {rejectNote === null
+                ? <button disabled={reviewBusy} onClick={() => setRejectNote("")} className="flex-1 rounded-md border border-slate-300 px-2 py-1 text-xs font-semibold text-slate-700">Reject</button>
+                : <button disabled={reviewBusy || rejectNote.trim().length < 3} onClick={async () => { if (await onReview("rejected", rejectNote.trim())) setRejectNote(null); }} className="flex-1 rounded-md border border-red-600 bg-red-600 px-2 py-1 text-xs font-semibold text-white disabled:opacity-50">Send rejection</button>}
+            </div>
+            {rejectNote !== null ? <input autoFocus className="w-full rounded-md border border-slate-300 px-2 py-1 text-xs" placeholder="Why is it not accepted? (sent to the driver)" value={rejectNote} onChange={(e) => setRejectNote(e.target.value)} /> : null}
           </div>
         ) : null}
         <label htmlFor={inputId} className={`mt-auto inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 ${busy ? "opacity-50" : ""}`}>

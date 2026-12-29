@@ -157,10 +157,10 @@ const markRidePaid = async (ride, { method, discount, amountPaid, voucherCode, r
   });
   await saveRide(ride);
   const passengerId = idOf(ride.passenger);
-  if (voucherCode && !balancePayment) await vouchers.redeem(voucherCode, passengerId);
+  if (voucherCode && !balancePayment && passengerId) await vouchers.redeem(voucherCode, passengerId);
   const how = LABELS[method] || method;
   const saved = discount ? ` (voucher ${voucherCode}: −${rwf(discount)})` : "";
-  pushNotification(passengerId, "Payment received", `You paid ${rwf(amountPaid)} with ${how}${saved}. Thank you for riding with DIRECT RIDE.`, idOf(ride));
+  if (passengerId) pushNotification(passengerId, "Payment received", `You paid ${rwf(amountPaid)} with ${how}${saved}.`, idOf(ride));
   if (ride.driver) pushNotification(idOf(ride.driver), "Ride paid", `The passenger paid ${rwf(amountPaid)} with ${how}.`, idOf(ride));
 };
 
@@ -296,7 +296,10 @@ const refreshTransaction = async (tx) => {
 
   // successful
   if (!(await claimTx(tx, "completed", { completedAt: new Date() }))) return tx;
-  if (tx.type === "topup") {
+  if (tx.type === "debt_payment") {
+    // A driver paid their cash debt to the system.
+    await require("./settlement").applyDebtPayment(tx);
+  } else if (tx.type === "topup") {
     const balanceAfter = await creditWallet(tx.user, tx.amount);
     await saveTx(tx, { balanceAfter });
     pushNotification(String(tx.user), "Wallet topped up", `${rwf(tx.amount)} was added with ${LABELS[tx.method]}. New balance: ${rwf(balanceAfter)}.`, null);
@@ -309,6 +312,23 @@ const refreshTransaction = async (tx) => {
   return tx;
 };
 
+// The driver confirms (End Trip) that the passenger paid the fare in cash.
+const recordCashPayment = async (ride) => {
+  const passengerId = idOf(ride.passenger);
+  let price;
+  try { price = await priceRide(ride, passengerId, ride.voucherCode); } catch (e) {
+    // A voucher that can no longer be used: the passenger paid the full fare in cash.
+    const fare = Math.round(Number(ride.fare) || 0);
+    if (!(fare > 0)) throw e;
+    price = { fare, discount: 0, amount: fare, voucherCode: "" };
+  }
+  // A street ride's passenger has no account: the payment is recorded on the ride only.
+  const who = passengerId ? { user: passengerId } : { streetRide: true };
+  const tx = await createTx({ ...who, type: "ride_payment", ride: idOf(ride), method: "cash", amount: price.amount, discount: price.discount, voucherCode: price.voucherCode || undefined, status: "completed", completedAt: new Date() });
+  await markRidePaid(ride, { method: "cash", discount: price.discount, amountPaid: price.amount, voucherCode: price.voucherCode, reference: idOf(tx) });
+  return tx;
+};
+
 module.exports = {
-  walletBalance, listTx, findTx, publicTx, payRide, startTopUp, refreshTransaction, findRide,
+  walletBalance, listTx, findTx, publicTx, payRide, startTopUp, refreshTransaction, findRide, recordCashPayment,
 };

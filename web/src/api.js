@@ -22,6 +22,17 @@ export const getStats = () => api("/admin/stats");
 // The signed-in admin's own account and inbox (same endpoints as the mobile app).
 export const getProfile = () => api("/auth/profile");
 export const updateProfile = (body) => api("/auth/profile", { method: "PUT", body: JSON.stringify(body) });
+// The signed-in admin's profile photo (JPG, PNG or WebP). Shown in chats as DIRECT RIDE Support.
+export const uploadProfilePhoto = async (file) => {
+  const form = new FormData();
+  form.append("profileImage", file);
+  const token = getToken();
+  const res = await fetch(`${API}/auth/profile`, { method: "PUT", headers: token ? { Authorization: `Bearer ${token}` } : {}, body: form });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || data.message || "The photo could not be saved.");
+  if (!data.data?.profileImage) throw new Error("The photo was not saved. Please try again.");
+  return data;
+};
 export const getMyNotifications = () => api("/rides/notifications");
 export const markMyNotificationsRead = () => api("/rides/notifications/read", { method: "PUT" });
 export const getUsers = () => api("/admin/users");
@@ -35,8 +46,18 @@ export const updateSettings = (value) => api("/admin/settings", { method: "PUT",
 // Passenger sign-up steps (email -> code -> password always; name, phone, terms optional)
 export const getSignupSettings = () => api("/admin/signup-settings");
 export const saveSignupSettings = (value) => api("/admin/signup-settings", { method: "PUT", body: JSON.stringify(value) });
+export const getAssignmentSettings = () => api("/admin/assignment-settings");
+export const getSoundSettings = () => api("/admin/sound-settings");
+export const getPaymentConfig = () => api("/payments/config");
+export const saveSoundSettings = (value) => api("/admin/sound-settings", { method: "PUT", body: JSON.stringify(value) });
+export const saveAssignmentSettings = (value) => api("/admin/assignment-settings", { method: "PUT", body: JSON.stringify(value) });
 // "Reach us" in the passenger app: website, contact email and phone.
 export const getContactSettings = () => api("/admin/contact-settings");
+// Fare split (driver / system owner / payment provider fee), driver wallets and debt.
+export const getPaymentSplit = () => api("/admin/payment-split");
+export const savePaymentSplit = (value) => api("/admin/payment-split", { method: "PUT", body: JSON.stringify(value) });
+export const getDriverBalances = () => api("/admin/driver-balances");
+export const confirmDebtPayment = (driverId, amount, reference) => api(`/admin/drivers/${driverId}/debt-payment`, { method: "POST", body: JSON.stringify({ amount, reference }) });
 export const saveContactSettings = (value) => api("/admin/contact-settings", { method: "PUT", body: JSON.stringify(value) });
 export const getPromotions = () => api("/admin/promotions");
 export const createPromotion = (p) => api("/admin/promotions", { method: "POST", body: JSON.stringify(p) });
@@ -71,6 +92,8 @@ export const createDriver = (fields, files) => sendForm("POST", "/admin/drivers"
 export const updateDriver = (id, fields, files) => sendForm("PUT", `/admin/drivers/${id}`, fields, files);
 export const uploadDriverDocument = (id, key, file) => sendForm("POST", `/admin/drivers/${id}/documents/${key}`, {}, { file });
 export const submitDriver = (id) => api(`/admin/drivers/${id}/submit`, { method: "POST" });
+// One document approved or rejected on its own: status "approved" | "rejected", note required to reject.
+export const reviewDriverDocument = (id, key, status, note) => api(`/admin/drivers/${id}/documents/${key}/review`, { method: "PUT", body: JSON.stringify({ status, note }) });
 export const reviewDriver = (id, body) => api(`/admin/drivers/${id}/review`, { method: "POST", body: JSON.stringify(body) });
 export const setDriverStatus = (id, status, reason) => api(`/admin/drivers/${id}/status`, { method: "PUT", body: JSON.stringify({ status, reason }) });
 
@@ -173,6 +196,8 @@ export const chatApi = {
   messages: (id, before) => api(`/chat/conversations/${encodeURIComponent(id)}/messages?limit=40${before ? `&before=${encodeURIComponent(before)}` : ""}`),
   send: (id, body) => api(`/chat/conversations/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify(body) }),
   markRead: (id) => api(`/chat/conversations/${encodeURIComponent(id)}/read`, { method: "POST", body: "{}" }),
+  // An email from DIRECT RIDE support to one user (sent by the server; the user can reply by email).
+  sendEmail: (userId, subject, message) => api("/chat/email", { method: "POST", body: JSON.stringify({ userId, subject, message }) }),
   uploadPhoto: async (id, file) => {
     const form = new FormData();
     form.append("photo", file);

@@ -94,6 +94,49 @@ async function ensureDefaults() {
     await seededFlag(true);
   })();
   try { await seeding; } finally { seeding = null; }
+  await ensureFixedServices();
+}
+
+// The fixed-price services of the passenger app (REQUEST VIP, OUTSIDE KIGALI Ride and VIP, RENT
+// Sedan and VIP) each need a category to book with. Added once, only where the service and level
+// has none yet, with the starting prices (Admin > Vehicle Categories > Fixed price); REQUEST Ride
+// categories without a fixed price get 10,000 RWF. Administrators can change or remove all of it.
+const REQUEST_RIDE_FARE = 10000;
+const FIXED_SPECS = [
+  { key: "vip", name: "VIP", fixedFare: 250000, service: "request", tier: "vip", description: "Premium car and service.", vehicleType: "suv", icon: "crown", capacity: 4, eligible: ["car"] },
+  { key: "outside-ride", name: "Outside Kigali – Ride", fixedFare: 100000, service: "outside_kigali", tier: "ride", description: "Trips from outside Kigali.", vehicleType: "car", icon: "highway", capacity: 4, eligible: ["car"] },
+  { key: "outside-vip", name: "Outside Kigali – VIP", fixedFare: 250000, service: "outside_kigali", tier: "vip", description: "Premium trips from outside Kigali.", vehicleType: "suv", icon: "crown", capacity: 4, eligible: ["car"] },
+  { key: "rent-sedan", name: "Sedan", fixedFare: 60000, service: "rent", tier: "ride", description: "Suitable for standard personal and business travel.", vehicleType: "car", icon: "car-side", capacity: 4, eligible: ["car"] },
+  { key: "rent-vip", name: "VIP – Jeep / SUV", fixedFare: 80000, service: "rent", tier: "vip", description: "SUV – 4 Seats · SUV – 7 Seats · Sunroof · 12 Seats", vehicleType: "suv", icon: "car-estate", capacity: 12, eligible: ["car", "van"] },
+];
+let fixing = null;
+async function ensureFixedServices() {
+  if (fixing) return fixing;
+  fixing = (async () => {
+    const done = dbReady() ? !!(await Setting.findOne({ key: "fixedServicesSeeded" }).lean()) : !!state.settings?.fixedServicesSeeded;
+    if (done) return;
+    const all = dbReady() ? await VehicleCategory.find({}).lean() : (state.vehicleCategories || []);
+    const live = all.filter((c) => c.status !== "archived");
+    const now = new Date();
+    const add = FIXED_SPECS.filter((f) => !live.some((c) => serviceOf(c) === f.service && tierOf(c) === f.tier) && !all.some((c) => c.key === f.key));
+    const order = all.reduce((m, c) => Math.max(m, Number(c.displayOrder) || 0), 0);
+    const docs = add.map((f, i) => ({
+      key: f.key, name: f.name, service: f.service, tier: f.tier, description: f.description, vehicleType: f.vehicleType, icon: f.icon, image: "",
+      capacity: f.capacity, baseFare: 0, pricePerKm: 0, pricePerMinute: 0, minimumFare: 0, fixedFare: f.fixedFare, currency: "RWF", averageSpeedKmh: 25,
+      eligibleVehicleTypes: f.eligible, status: "published", isAvailable: true, displayOrder: order + i + 1, publishedAt: now, createdBy: "system", updatedBy: "system",
+    }));
+    const rideKeys = live.filter((c) => serviceOf(c) === "request" && tierOf(c) === "ride" && !Number(c.fixedFare)).map((c) => c.key);
+    if (dbReady()) {
+      if (docs.length) await VehicleCategory.insertMany(docs);
+      if (rideKeys.length) await VehicleCategory.updateMany({ key: T({ $in: rideKeys }) }, { $set: { fixedFare: REQUEST_RIDE_FARE } });
+      await Setting.updateOne({ key: "fixedServicesSeeded" }, { value: true }, { upsert: true });
+    } else {
+      (state.vehicleCategories || []).forEach((c) => { if (rideKeys.includes(c.key)) c.fixedFare = REQUEST_RIDE_FARE; });
+      state.vehicleCategories = [...(state.vehicleCategories || []), ...docs.map((d) => ({ _id: makeId("vcat"), ...d, publishedAt: now.toISOString(), createdAt: now.toISOString(), updatedAt: now.toISOString() }))];
+      state.settings = { ...(state.settings || {}), fixedServicesSeeded: true };
+    }
+  })();
+  try { await fixing; } finally { fixing = null; }
 }
 
 // ---------------------------------------------------------------- categories
@@ -191,6 +234,7 @@ function cleanCategoryInput(body = {}, { partial = false } = {}) {
     ["pricePerKm", "Fare per kilometre", {}, true],
     ["pricePerMinute", "Fare per minute", {}, false],
     ["minimumFare", "Minimum fare", {}, false],
+    ["fixedFare", "Fixed price", { max: 100000000 }, false],
     ["averageSpeedKmh", "Average speed", { min: 5, max: 120 }, false],
     ["displayOrder", "Display order", { min: 0, max: 999, integer: true }, false],
   ];
@@ -223,7 +267,7 @@ function cleanCategoryInput(body = {}, { partial = false } = {}) {
 const publishProblem = (c) => {
   if (!BOOKABLE_CURRENCIES.includes(c.currency || "RWF")) return `Only categories priced in ${BOOKABLE_CURRENCIES.join(", ")} can be published, because payments are settled in ${BOOKABLE_CURRENCIES.join(", ")}.`;
   if (!(c.capacity >= 1)) return "Set the passenger capacity before publishing.";
-  if (!(Number(c.baseFare) > 0 || Number(c.pricePerKm) > 0 || Number(c.minimumFare) > 0)) return "Set the fares before publishing.";
+  if (!(Number(c.fixedFare) > 0 || Number(c.baseFare) > 0 || Number(c.pricePerKm) > 0 || Number(c.minimumFare) > 0)) return "Set the fares (or a fixed price) before publishing.";
   return null;
 };
 
@@ -577,7 +621,7 @@ function fareFor(pricing, km, minutes) {
   return Math.max(Number(pricing.minimumFare || 0), round10(raw));
 }
 
-const snapshotOf = (c) => ({ name: c.name, capacity: c.capacity, baseFare: c.baseFare, pricePerKm: c.pricePerKm, pricePerMinute: c.pricePerMinute || 0, minimumFare: c.minimumFare || 0, currency: c.currency || "RWF" });
+const snapshotOf = (c) => ({ name: c.name, fixedFare: Number(c.fixedFare || 0), service: serviceOf(c), capacity: c.capacity, baseFare: c.baseFare, pricePerKm: c.pricePerKm, pricePerMinute: c.pricePerMinute || 0, minimumFare: c.minimumFare || 0, currency: c.currency || "RWF" });
 
 // What passengers see: published categories with live availability around the pickup point.
 async function estimate({ pickup, distanceKm, durationMin, passengers = 1 } = {}) {
@@ -608,25 +652,105 @@ async function estimate({ pickup, distanceKm, durationMin, passengers = 1 } = {}
 }
 
 // Best driver for a booking in this category: nearest online, approved, free and eligible driver.
-async function findDriverForCategory({ pickup, category, passengers = 1, excludeDriverId, maxDistanceKm = MAX_PICKUP_KM }) {
-  const [drivers, byDriver] = await Promise.all([loadDrivers(), vehiclesByDriver()]);
-  let best = null; let bestKm = Infinity; let fallback = null;
+// ---------------------------------------------------------------- matching a driver to a booking
+// Order of preference for a new booking:
+//   1. A free driver (approved, online, no trip in hand) who can serve the category, within reach.
+//      Among them: a driver this passenger rated 4-5 stars before comes first; then drivers close
+//      to the pickup (NEAR_KM), best rating first; then the nearest.
+//   2. Only if no free driver: a driver finishing a trip in about ENDING_SOON_MIN minutes or less,
+//      whose drop-off is within reach of the new pickup and who has no other booking waiting.
+//   3. Nobody: the caller leaves the booking for an administrator to assign (and tells them).
+const NEAR_KM = 5;
+const ENDING_SOON_MIN = 10;
+const CITY_KMH = 25; // average city speed used to estimate the time left on a trip
+const OPEN_RIDE_STATUSES = ["assigned", "time_proposed", "accepted", "arrived", "picked_up", "in_progress"];
+const atOf = (ride, status) => { const h = (ride.statusHistory || []).filter((x) => x.status === status).pop(); return h ? new Date(h.at || h.createdAt).getTime() : null; };
+
+// Drivers this passenger rated 4 or 5 stars: driver id -> best stars given.
+async function favouriteDriversOf(passengerId) {
+  const out = new Map();
+  if (!passengerId) return out;
+  let ratings = [];
+  if (dbReady()) {
+    try { ratings = await require("../models/Rating").find({ fromUser: T(String(passengerId)), fromRole: "passenger", stars: T({ $gte: 4 }) }).select("toUser stars").lean(); } catch (e) { ratings = []; }
+  } else {
+    ratings = (state.ratings || []).filter((r) => String(r.fromUser) === String(passengerId) && r.fromRole === "passenger" && Number(r.stars) >= 4);
+  }
+  ratings.forEach((r) => { const k = String(r.toUser); out.set(k, Math.max(out.get(k) || 0, Number(r.stars))); });
+  return out;
+}
+
+// Minutes left on a trip in progress: from the driver's position when known, else from the
+// planned duration and the time the trip started. null when it cannot be told.
+function minutesLeft(ride, driverLocation) {
+  const km = haversineKm(driverLocation, ride.dropoff);
+  if (km != null) return (km * ROAD_FACTOR / CITY_KMH) * 60;
+  const started = atOf(ride, "in_progress") || atOf(ride, "picked_up");
+  if (started && Number(ride.duration) > 0) return Math.max(0, Number(ride.duration) - (Date.now() - started) / 60000);
+  return null;
+}
+
+// Drivers on a trip that ends soon: driver id -> the ride in progress. Drivers with any other
+// booking open (one already waiting for them) are left out.
+async function tripsInProgressByDriver() {
+  const rides = dbReady()
+    ? await Ride.find({ status: T({ $in: OPEN_RIDE_STATUSES }), driver: T({ $ne: null }) }).select("driver status dropoff duration statusHistory").lean()
+    : (state.rides || []).filter((r) => OPEN_RIDE_STATUSES.includes(r.status) && (r.driver?._id || r.driver));
+  const open = new Map();
+  rides.forEach((r) => { const k = String(r.driver?._id || r.driver); if (!open.has(k)) open.set(k, []); open.get(k).push(r); });
+  const out = new Map();
+  open.forEach((list, k) => { if (list.length === 1 && list[0].status === "in_progress") out.set(k, list[0]); });
+  return out;
+}
+
+async function findDriverForCategory({ pickup, category, passengers = 1, excludeDriverId, maxDistanceKm = MAX_PICKUP_KM, passengerId }) {
+  const [drivers, byDriver, favourites] = await Promise.all([loadDrivers(), vehiclesByDriver(), favouriteDriversOf(passengerId)]);
+  const excluded = new Set([].concat(excludeDriverId || []).filter(Boolean).map(String));
+  const free = []; const busy = []; let fallback = null;
   for (const d of drivers) {
-    if (!d.approved || !d.online || d.busy) continue;
-    if (excludeDriverId && String(excludeDriverId) === d.userId) continue;
+    if (!d.approved || !d.online) continue;
+    if (excluded.has(d.userId)) continue;
     const el = eligibility(category, d, byDriver, passengers);
     if (!el.ok) continue;
+    if (d.busy) { busy.push({ d, vehicle: el.vehicle }); continue; }
     const km = haversineKm(pickup, d.location);
     if (km == null) { if (!fallback) fallback = { d, vehicle: el.vehicle }; continue; }
-    if (km <= maxDistanceKm && km < bestKm) { bestKm = km; best = { d, vehicle: el.vehicle }; }
+    if (km <= maxDistanceKm) free.push({ d, vehicle: el.vehicle, km });
   }
-  const pick = best || (dbReady() ? null : fallback); // offline mode keeps its old "driver without GPS" fallback
+  const fav = (x) => favourites.get(x.d.userId) || 0;
+
+  let pick = null;
+  if (free.length) {
+    free.sort((a, b) => (fav(b) - fav(a))
+      || ((a.km <= NEAR_KM ? 0 : 1) - (b.km <= NEAR_KM ? 0 : 1))
+      || (Number(b.d.rating || 0) - Number(a.d.rating || 0))
+      || (a.km - b.km));
+    pick = free[0];
+  } else if (busy.length) {
+    const trips = await tripsInProgressByDriver();
+    const soon = [];
+    for (const x of busy) {
+      const trip = trips.get(x.d.userId);
+      if (!trip) continue;
+      const left = minutesLeft(trip, x.d.location);
+      if (left == null || left > ENDING_SOON_MIN) continue;
+      const km = haversineKm(trip.dropoff, pickup); // where they will be when the trip ends
+      if (km == null || km > maxDistanceKm) continue;
+      soon.push({ ...x, km, endingSoon: Math.max(1, Math.round(left)) });
+    }
+    // Who reaches the new pickup first: time left plus the drive from their drop-off.
+    const arrival = (x) => x.endingSoon + (x.km * ROAD_FACTOR / CITY_KMH) * 60;
+    soon.sort((a, b) => (fav(b) - fav(a)) || (arrival(a) - arrival(b)));
+    pick = soon[0] || null;
+  }
+  if (!pick && !dbReady()) pick = fallback; // offline mode keeps its old "driver without GPS" fallback
   if (!pick) return null;
   const { d, vehicle } = pick;
   return {
     _id: d.userId, name: d.name, phone: d.phone, rating: d.rating, isOnline: true, verificationStatus: "approved",
     plateNumber: vehicle?.plateNumber || d.plateNumber || "", vehicleModel: vehicle ? [vehicle.make, vehicle.model].filter(Boolean).join(" ") : d.vehicleModel,
     lastLocation: d.location || null, vehicleId: vehicle?._id || null,
+    favourite: fav(pick) > 0, endingSoonMinutes: pick.endingSoon || null,
   };
 }
 
@@ -687,7 +811,7 @@ async function categoryStats(categories) {
 const publicCategory = (c) => ({
   _id: String(c._id), key: c.key, name: c.name, description: c.description || "", vehicleType: c.vehicleType, service: serviceOf(c), tier: tierOf(c), icon: c.icon || "car",
   image: c.image || "", capacity: c.capacity, baseFare: c.baseFare, pricePerKm: c.pricePerKm, pricePerMinute: c.pricePerMinute || 0,
-  minimumFare: c.minimumFare || 0, currency: c.currency || "RWF", isAvailable: c.isAvailable !== false, displayOrder: c.displayOrder || 0,
+  minimumFare: c.minimumFare || 0, fixedFare: Number(c.fixedFare || 0), priceUnit: serviceOf(c) === "rent" ? "day" : "trip", currency: c.currency || "RWF", isAvailable: c.isAvailable !== false, displayOrder: c.displayOrder || 0,
 });
 
 const publicVehicle = (v) => ({

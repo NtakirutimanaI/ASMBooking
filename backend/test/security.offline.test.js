@@ -16,8 +16,14 @@ const { registerDriverManagementTests } = require("./driverManagementCases");
 const { registerTripChargesTests } = require("./tripChargesCases");
 const { registerSignupTests } = require("./signupCases");
 const { registerSettingsTests } = require("./settingsCases");
+const { registerSettlementTests } = require("./settlementCases");
+const { registerDriverMatchingTests } = require("./driverMatchingCases");
+const { registerRatingTests } = require("./ratingCases");
 
 const { creds } = baseTestEnv();
+// Fixed category prices are tested on their own (settlement "fixed prices"); the other
+// pricing tests check the distance prices.
+process.env.FIXED_FARES = "off";
 Object.assign(process.env, {
   SEED_ADMIN_EMAIL: creds.admin.email, SEED_ADMIN_PASSWORD: creds.admin.password,
   SEED_PASSENGER_EMAIL: creds.passenger.email, SEED_PASSENGER_PASSWORD: creds.passenger.password,
@@ -67,6 +73,9 @@ registerDriverManagementTests(ctx);
 registerTripChargesTests(ctx);
 registerSignupTests(ctx);
 registerSettingsTests(ctx);
+registerSettlementTests(ctx);
+registerRatingTests(ctx);
+registerDriverMatchingTests();
 
 test("offline store: new registrations are written hashed", async () => {
   const onDisk = JSON.parse(fs.readFileSync(process.env.FALLBACK_STATE_FILE, "utf8"));

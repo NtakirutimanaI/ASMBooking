@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import PageWelcome from "../components/PageWelcome";
+import { PaymentsTab, DriverBalances, PaymentSplit } from "./Payments";
 import {
-  getSettings, updateSettings, getVehicleCategories,
+  getSettings, getVehicleCategories,
   getPricingOverview, getPricingZones, createPricingZone, updatePricingZone,
   getPricingRules, getPricingRule, createPricingRule, updatePricingRule, editPricingRule, publishPricingRule, deactivatePricingRule, deletePricingRule,
   getRoadSections, createRoadSection, updateRoadSection, verifyRoadSection,
@@ -62,6 +64,12 @@ function Confirm({ title, message, confirmLabel = "Confirm", tone = "primary", o
   );
 }
 
+const PRICING_TABS = [
+  ["regions", "Regions", "map"], ["rules", "Price rules", "tag"], ["zones", "Zones", "landmark"], ["roads", "Road conditions", "route"],
+  ["waiting", "Waiting & parking", "clock"], ["split", "Fare split", "coins"], ["balances", "Wallets & debts", "wallet"], ["payments", "Payments", "banknote"],
+  ["simulator", "Fare simulator", "activity"], ["history", "History", "clock"], ["settings", "Settings", "settings"],
+];
+
 function Tabs({ value, onChange, items }) {
   return (
     <div className="flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1" role="tablist">
@@ -82,7 +90,11 @@ export default function Pricing() {
   const [roads, setRoads] = useState([]);
   const [cats, setCats] = useState([]);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState("regions");
+  // The tab is kept in the address (?tab=), so /payments and other links open the right one.
+  const [params, setParams] = useSearchParams();
+  // No tab in the address (opened from the sidebar): none selected, the animated page icon instead.
+  const tab = params.get("tab") || null;
+  const setTab = useCallback((t) => setParams({ tab: t }, { replace: true }), [setParams]);
   const [editor, setEditor] = useState(null);
   const [zoneForm, setZoneForm] = useState(null);
   const [roadForm, setRoadForm] = useState(null);
@@ -130,7 +142,7 @@ export default function Pricing() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">Pricing & Commission</h1>
-          <p className="text-sm text-slate-500">Fares by location, road condition, time of travel and vehicle category, calculated on the server from the route.</p>
+          <p className="text-sm text-slate-500">Fares, fees, the fare split and every payment in one place.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" icon="activity" onClick={() => setTab("simulator")}>Fare simulator</Button>
@@ -139,12 +151,11 @@ export default function Pricing() {
       </div>
 
       {routing.provider === "none" ? (
-        <div className="flex gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status" data-testid="routing-warning">
-          <Icon name="alert" size={18} className="mt-0.5 shrink-0" />
-          <div>
-            <p className="font-semibold">No route service is configured on the server.</p>
-            <p>Distances are estimated (straight line × 1.3) and shown to passengers as “approximate”. {routing.allowApproximateRoutes ? "Approximate prices are currently allowed." : "Bookings are refused until a route service answers."} Set GOOGLE_MAPS_API_KEY or OSRM_URL on the backend for road distances.</p>
-          </div>
+        // Short notice; the full explanation shows on hover.
+        <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs text-amber-900" role="status" data-testid="routing-warning"
+          title={`No route service is configured. Distances are estimated (straight line × 1.3) and shown as approximate. ${routing.allowApproximateRoutes ? "Approximate prices are allowed." : "Bookings are refused until a route service answers."} Set GOOGLE_MAPS_API_KEY or OSRM_URL on the backend for road distances.`}>
+          <Icon name="alert" size={14} className="shrink-0" />
+          <span>Approximate distances: no route service. {routing.allowApproximateRoutes ? null : <b>Bookings refused.</b>}</span>
         </div>
       ) : null}
 
@@ -157,10 +168,10 @@ export default function Pricing() {
         <StatCard label="Prices in use" value={ov.status === "live" ? "By zone" : "Default"} icon="activity" tone={ov.status === "live" ? "green" : "amber"} hint={`Updated ${when(ov.lastUpdate)}`} compact />
       </div>
 
-      <Tabs value={tab} onChange={setTab} items={[
-        ["regions", "Regions", "map"], ["rules", "Price rules", "tag"], ["zones", "Zones", "landmark"], ["roads", "Road conditions", "route"],
-        ["waiting", "Waiting & parking", "clock"], ["simulator", "Fare simulator", "activity"], ["history", "History", "clock"], ["settings", "Settings", "settings"],
-      ]} />
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1"><Tabs value={tab} onChange={setTab} items={PRICING_TABS} /></div>
+      </div>
+      {!tab ? <PageWelcome icon="tag" title="Pricing & commission" text="Choose what to look at or change: prices by region, rules, zones, roads, waiting and parking, the fare split, wallets and payments." /> : null}
 
       {tab === "regions" ? <RegionsTab ov={ov} zones={zones} rules={rules} onNew={(zone) => setEditor({ rule: emptyRule(zone) })} {...ruleProps} /> : null}
       {tab === "rules" ? <RulesTab rules={rules} zones={zones} zoneById={zoneById} cats={cats} {...ruleProps} /> : null}
@@ -168,8 +179,11 @@ export default function Pricing() {
       {tab === "roads" ? <RoadsTab roads={roads} ov={ov} onAdd={() => setRoadForm({})} onEdit={(r) => setRoadForm(r)} onVerify={(r) => setConfirm({ title: "Confirm road condition", message: `Confirm that “${r.name}” is still ${r.surface} and in ${String(r.condition).replace("_", " ")} condition today?`, confirmLabel: "Confirm condition", onConfirm: async () => { await verifyRoadSection(r._id); setToast("Road condition confirmed."); await load(); } })} onToggle={(r) => setConfirm({ title: r.active === false ? "Use road section" : "Stop using road section", message: `${r.active === false ? "Use" : "Stop using"} “${r.name}” for road surcharges?`, confirmLabel: r.active === false ? "Use it" : "Stop using", tone: r.active === false ? "primary" : "danger", onConfirm: async () => { await updateRoadSection(r._id, { active: r.active === false }); setToast("Road section updated."); await load(); } })} /> : null}
       {tab === "simulator" ? <Simulator ov={ov} cats={cats} rules={rules} preview={preview} setPreview={setPreview} /> : null}
       {tab === "waiting" ? <WaitingParkingTab cats={cats} onSaved={(m) => setToast(m)} /> : null}
+      {tab === "split" ? <PaymentSplit /> : null}
+      {tab === "balances" ? <DriverBalances /> : null}
+      {tab === "payments" ? <PaymentsTab /> : null}
       {tab === "history" ? <HistoryTab /> : null}
-      {tab === "settings" ? <SettingsTab ov={ov} onSaved={(m) => { setToast(m); load(); }} /> : null}
+      {tab === "settings" ? <SettingsTab ov={ov} onSaved={(m) => { setToast(m); load(); }} onOpenSplit={() => setTab("split")} /> : null}
 
       {editor ? <RuleEditor rule={editor.rule} zones={zones} cats={cats} ov={ov} onClose={() => setEditor(null)} onSaved={async (published) => { setEditor(null); setToast(published ? "Prices published." : "Draft saved."); await load(); }} onPreview={async (r) => { setEditor(null); await load(); openPreview(r); }} /> : null}
       {zoneForm ? <ZoneForm zone={zoneForm} ov={ov} onClose={() => setZoneForm(null)} onSaved={async () => { setZoneForm(null); setToast("Zone saved."); await load(); }} /> : null}
@@ -281,7 +295,7 @@ function RulesTab({ rules, zones, zoneById, catName, cats, ...actions }) {
   const [q, setQ] = useState("");
   const list = rules.filter((r) => (!status || r.status === status) && (!region || zoneById[r.zone]?.region === region) && (!cat || r.category === cat) && (!q || r.name.toLowerCase().includes(q.toLowerCase())))
     .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0));
-  const paged = usePaged(list, { size: 10, resetKey: `${status}|${region}|${cat}|${q}` });
+  const paged = usePaged(list, { resetKey: `${status}|${region}|${cat}|${q}` });
   return (
     <Card>
       <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -319,8 +333,8 @@ function RulesTab({ rules, zones, zoneById, catName, cats, ...actions }) {
 
 // ---------------------------------------------------------------------------- rule editor
 
-function NumberField({ label, value, onChange, step = 1, disabled }) {
-  return <Input label={label} type="number" min="0" step={step} value={value ?? ""} disabled={disabled} onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))} />;
+function NumberField({ label, value, onChange, step = 1, disabled, placeholder = "e.g. 0" }) {
+  return <Input label={label} placeholder={placeholder} type="number" min="0" step={step} value={value ?? ""} disabled={disabled} onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))} />;
 }
 
 function RuleEditor({ rule, zones, cats, ov, onClose, onSaved, onPreview }) {
@@ -427,7 +441,7 @@ function RuleEditor({ rule, zones, cats, ov, onClose, onSaved, onPreview }) {
                 {(ov.roadClasses || []).map((rc) => (
                   <tr key={rc.key} className="border-t border-slate-100">
                     <td className="py-1.5 pr-2"><p className="font-semibold text-slate-800">{rc.label}</p><p className="text-xs text-slate-500">{rc.labelRw}</p></td>
-                    {ROAD_FIELDS.map(([k, l]) => <td key={k} className="py-1.5 pr-2"><input aria-label={`${rc.label} ${l}`} type="number" min="0" className="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-sm" value={f.road[rc.key]?.[k] ?? 0} onChange={(e) => setRoad(rc.key, k, e.target.value === "" ? "" : Number(e.target.value))} /></td>)}
+                    {ROAD_FIELDS.map(([k, l]) => <td key={k} className="py-1.5 pr-2"><input aria-label={`${rc.label} ${l}`} placeholder="0" type="number" min="0" className="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-sm" value={f.road[rc.key]?.[k] ?? 0} onChange={(e) => setRoad(rc.key, k, e.target.value === "" ? "" : Number(e.target.value))} /></td>)}
                   </tr>
                 ))}
               </tbody>
@@ -471,7 +485,7 @@ function ZonesTab({ zones, rules, ov, onAdd, onEdit, onToggle }) {
   const [region, setRegion] = useState("");
   const list = zones.filter((z) => !region || z.region === region)
     .sort((a, b) => a.region.localeCompare(b.region) || (a.level === "region" ? -1 : b.level === "region" ? 1 : a.name.localeCompare(b.name)));
-  const paged = usePaged(list, { size: 10, resetKey: region });
+  const paged = usePaged(list, { resetKey: region });
   const count = (id) => rules.filter((r) => r.zone === id && r.status === "published").length;
   const area = (z) => (z.shape?.type === "circle"
     ? `Circle of ${z.shape.radiusKm} km around ${Number(z.shape.center?.[1]).toFixed(4)}, ${Number(z.shape.center?.[0]).toFixed(4)}`
@@ -530,7 +544,7 @@ function ZoneForm({ zone, ov, onClose, onSaved }) {
       footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button icon="save" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save zone"}</Button></>}>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Input label="Name" value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Kigali Airport area" />
-        <Input label="Name in Kinyarwanda (optional)" value={f.nameRw} onChange={(e) => set({ nameRw: e.target.value })} />
+        <Input label="Name in Kinyarwanda (optional)" placeholder="e.g. Ikibuga cy'indege" value={f.nameRw} onChange={(e) => set({ nameRw: e.target.value })} />
         <Select label="Level" value={f.level} onChange={(e) => set({ level: e.target.value, shapeType: e.target.value === "custom" && f.shapeType === "admin" ? "circle" : f.shapeType })}><option value="district">District</option><option value="sector">Sector</option><option value="custom">Custom area (route, airport, town)</option></Select>
         <Select label="Province / City" value={f.region} onChange={(e) => set({ region: e.target.value, district: "" })}>{ov.regions.map((r) => <option key={r.key} value={r.key}>{r.name}</option>)}</Select>
         {f.level !== "custom" ? <Select label="District" value={f.district} onChange={(e) => set({ district: e.target.value })}><option value="">Choose…</option>{districts.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}</Select> : null}
@@ -539,11 +553,11 @@ function ZoneForm({ zone, ov, onClose, onSaved }) {
           {f.level !== "custom" ? <option value="admin">Administrative boundary (from the address)</option> : null}
           <option value="circle">Circle around a point</option><option value="polygon">Drawn area (list of points)</option>
         </Select>
-        <Input label="Priority (higher wins on overlap)" type="number" min="0" value={f.priority} onChange={(e) => set({ priority: e.target.value })} />
+        <Input label="Priority (higher wins on overlap)" placeholder="e.g. 10" type="number" min="0" value={f.priority} onChange={(e) => set({ priority: e.target.value })} />
         {f.shapeType === "circle" ? <>
           <Input label="Centre latitude" type="number" step="0.0001" value={f.lat} onChange={(e) => set({ lat: e.target.value })} placeholder="-1.9686" />
           <Input label="Centre longitude" type="number" step="0.0001" value={f.lng} onChange={(e) => set({ lng: e.target.value })} placeholder="30.1395" />
-          <Input label="Radius (km)" type="number" step="0.1" min="0.1" value={f.radiusKm} onChange={(e) => set({ radiusKm: e.target.value })} />
+          <Input label="Radius (km)" placeholder="e.g. 2" type="number" step="0.1" min="0.1" value={f.radiusKm} onChange={(e) => set({ radiusKm: e.target.value })} />
         </> : null}
         {f.shapeType === "polygon" ? <div className="sm:col-span-2"><Textarea label="Points: one “latitude, longitude” per line (at least 3)" rows={5} value={f.points} onChange={(e) => set({ points: e.target.value })} placeholder={"-1.95, 30.05\n-1.95, 30.10\n-1.99, 30.08"} /></div> : null}
       </div>
@@ -558,7 +572,7 @@ function ZoneForm({ zone, ov, onClose, onSaved }) {
 function RoadsTab({ roads, ov, onAdd, onEdit, onVerify, onToggle }) {
   const [q, setQ] = useState("");
   const list = roads.filter((r) => !q || r.name.toLowerCase().includes(q.toLowerCase()));
-  const paged = usePaged(list, { size: 10, resetKey: q });
+  const paged = usePaged(list, { resetKey: q });
   const label = (k) => (ov.roadClasses || []).find((r) => r.key === k);
   return (
     <Card>
@@ -609,7 +623,7 @@ function RoadForm({ road, onClose, onSaved }) {
         <Input label="Name" value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Nyamata – Ruhuha feeder road" className="sm:col-span-2" />
         <Select label="Surface" value={f.surface} onChange={(e) => set({ surface: e.target.value })}><option value="paved">Paved (tarmac / asphalt)</option><option value="unpaved">Unpaved (dirt / gravel)</option></Select>
         <Select label="Condition" value={f.condition} onChange={(e) => set({ condition: e.target.value })}><option value="good">Good</option><option value="poor">Poor</option><option value="rough">Rough / damaged</option><option value="very_difficult">Very difficult terrain</option></Select>
-        <Input label="Width in metres (optional)" type="number" min="0" value={f.widthMeters} onChange={(e) => set({ widthMeters: e.target.value })} />
+        <Input label="Width in metres (optional)" placeholder="e.g. 50" type="number" min="0" value={f.widthMeters} onChange={(e) => set({ widthMeters: e.target.value })} />
         <Input label="Notes (optional)" value={f.notes} onChange={(e) => set({ notes: e.target.value })} placeholder="e.g. potholes after km 3" />
         <div className="sm:col-span-2"><Textarea label="Road line: one “latitude, longitude” per line along the road (at least 2)" rows={5} value={f.points} onChange={(e) => set({ points: e.target.value })} placeholder={"-2.1500, 30.0900\n-2.1700, 30.1200"} /></div>
       </div>
@@ -631,8 +645,8 @@ function PlacePicker({ label, value, onChange, districts }) {
         {districts.map((d) => <option key={d.name} value={d.name}>{d.name} ({d.province})</option>)}
       </Select>
       <div className="grid grid-cols-2 gap-2">
-        <Input label="Latitude" type="number" step="0.0001" value={value.latitude ?? ""} onChange={(e) => onChange({ ...value, district: "", address: "", latitude: e.target.value === "" ? "" : Number(e.target.value) })} />
-        <Input label="Longitude" type="number" step="0.0001" value={value.longitude ?? ""} onChange={(e) => onChange({ ...value, district: "", address: "", longitude: e.target.value === "" ? "" : Number(e.target.value) })} />
+        <Input label="Latitude" placeholder="e.g. -1.9441" type="number" step="0.0001" value={value.latitude ?? ""} onChange={(e) => onChange({ ...value, district: "", address: "", latitude: e.target.value === "" ? "" : Number(e.target.value) })} />
+        <Input label="Longitude" placeholder="e.g. 30.0619" type="number" step="0.0001" value={value.longitude ?? ""} onChange={(e) => onChange({ ...value, district: "", address: "", longitude: e.target.value === "" ? "" : Number(e.target.value) })} />
       </div>
     </div>
   );
@@ -682,8 +696,8 @@ function Simulator({ ov, cats, rules, preview, setPreview }) {
           <Input label="Travel date and time (Kigali)" type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
           <Select label="Vehicle category" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All published categories</option>{cats.filter((c) => c.status === "published" || preview).map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}</Select>
           <div className="grid grid-cols-2 gap-2">
-            <Input label="Passengers" type="number" min="1" value={passengers} onChange={(e) => setPassengers(Number(e.target.value) || 1)} />
-            <Input label="Bags" type="number" min="0" value={luggage} onChange={(e) => setLuggage(Number(e.target.value) || 0)} />
+            <Input label="Passengers" placeholder="e.g. 2" type="number" min="1" value={passengers} onChange={(e) => setPassengers(Number(e.target.value) || 1)} />
+            <Input label="Bags" placeholder="e.g. 1" type="number" min="0" value={luggage} onChange={(e) => setLuggage(Number(e.target.value) || 0)} />
           </div>
           <Select label="Preview a draft (optional)" value={preview?._id || ""} onChange={(e) => setPreview(drafts.find((d) => d._id === e.target.value) || null)}>
             <option value="">Published prices only</option>
@@ -772,7 +786,7 @@ function HistoryTab() {
   const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
   useEffect(() => { getPricingHistory().then((r) => setRows(r.data || [])).catch((e) => setError(e.message)); }, []);
-  const paged = usePaged(rows || [], { size: 10 });
+  const paged = usePaged(rows || []);
   if (error) return <Card><p className="text-sm text-red-700">{error}</p></Card>;
   if (!rows) return <Loading />;
   return (
@@ -793,7 +807,7 @@ function HistoryTab() {
   );
 }
 
-function SettingsTab({ ov, onSaved }) {
+function SettingsTab({ ov, onSaved, onOpenSplit }) {
   const [engine, setEngine] = useState({ allowApproximateRoutes: !!ov.settings?.allowApproximateRoutes, quoteMinutes: ov.settings?.quoteMinutes || 30 });
   const [legacy, setLegacy] = useState(null);
   const [busy, setBusy] = useState("");
@@ -804,19 +818,18 @@ function SettingsTab({ ov, onSaved }) {
     setBusy("engine"); setError("");
     try { await updatePricingSettings(engine); onSaved("Pricing settings saved."); } catch (e) { setError(e.message); } finally { setBusy(""); }
   };
-  const saveCommission = async () => {
-    setBusy("commission"); setError("");
-    try { await updateSettings(legacy); onSaved("Commission saved."); } catch (e) { setError(e.message); } finally { setBusy(""); }
-  };
   const provider = { google: "Google Directions", osrm: "OSRM" }[ov.routing?.provider] || "Not configured";
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Card>
         <h2 className="mb-1 text-base font-extrabold">Commission</h2>
-        <p className="mb-3 text-xs text-slate-500">Share of each fare kept by DIRECT RIDE. Drivers see the commission and their net amount for every trip.</p>
+        <p className="mb-3 text-xs text-slate-500">Share of each fare kept by DIRECT RIDE: system owner income + payment provider fee. It is set in one place, the fare split.</p>
         {!legacy ? <Loading /> : <>
-          <Input label="Commission rate (0.2 = 20%)" type="number" step="0.01" min="0" max="1" value={legacy.commissionRate ?? ""} placeholder="e.g. 0.2" onChange={(e) => setLegacy({ ...legacy, commissionRate: Number(e.target.value) })} />
-          <Button className="mt-3" icon="save" onClick={saveCommission} disabled={busy === "commission"}>{busy === "commission" ? "Saving…" : "Save commission"}</Button>
+          <dl className="grid grid-cols-2 gap-2 text-sm">
+            <dt className="text-slate-500">Platform commission</dt><dd className="font-extrabold">{Math.round(Number(legacy.commissionRate || 0) * 100)}%</dd>
+            <dt className="text-slate-500">Driver share</dt><dd className="font-extrabold">{legacy.driverPercent ?? 100 - Math.round(Number(legacy.commissionRate || 0) * 100)}%</dd>
+          </dl>
+          <button type="button" onClick={onOpenSplit} className="mt-3 inline-block rounded-lg bg-[#00566C] px-3 py-2 text-sm font-bold text-white">Change in Fare split</button>
         </>}
         <p className="mt-4 text-xs text-slate-500">Each vehicle category's own prices (used where no zone prices are published) are set in <Link to="/vehicle-categories" className="font-semibold text-[#00566C] underline">Vehicle Categories</Link>.</p>
       </Card>
@@ -830,7 +843,7 @@ function SettingsTab({ ov, onSaved }) {
           <input type="checkbox" className="mt-1" checked={engine.allowApproximateRoutes} onChange={(e) => (e.target.checked ? setAsk(true) : setEngine({ ...engine, allowApproximateRoutes: false }))} />
           <span><span className="font-semibold">Allow approximate distances</span><br /><span className="text-xs text-slate-500">When the route service is missing or down, estimate the distance (straight line × 1.3) and label the price “approximate”. When off, passengers cannot book until the route service answers.</span></span>
         </label>
-        <Input className="mt-3" label="A price shown to a passenger stays valid for (minutes)" type="number" min="5" max="240" value={engine.quoteMinutes} onChange={(e) => setEngine({ ...engine, quoteMinutes: Number(e.target.value) })} />
+        <Input className="mt-3" label="A price shown to a passenger stays valid for (minutes)" placeholder="e.g. 15" type="number" min="5" max="240" value={engine.quoteMinutes} onChange={(e) => setEngine({ ...engine, quoteMinutes: Number(e.target.value) })} />
         <Button className="mt-3" icon="save" onClick={saveEngine} disabled={busy === "engine"}>{busy === "engine" ? "Saving…" : "Save settings"}</Button>
       </Card>
       {error ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 lg:col-span-2" role="alert">{error}</p> : null}
@@ -900,6 +913,30 @@ function WaitingParkingTab({ cats, onSaved }) {
           <NumberField label="Receipt photo above (RWF)" value={pk.receiptRequiredAbove} onChange={set("parking", "receiptRequiredAbove")} step={100} />
         </div>
         <p className="mt-2 text-xs text-slate-500">The passenger is notified of each fee and sees the receipt. You can remove a fee from an unpaid trip in Booking &amp; Trip Management.</p>
+      </Card>
+      <Card>
+        <h2 className="mb-1 text-base font-extrabold">Parking places and fees</h2>
+        <p className="mb-3 text-xs text-slate-500">Known places with their fee, including the airport. Drivers choose the place and its fee is added to the fare. A place with fee 0 is not offered to drivers.</p>
+        <div className="space-y-2">
+          {(pk.places || []).map((p, i) => {
+            const setPlace = (patch) => setV({ ...v, parking: { ...pk, places: pk.places.map((x, j) => (j === i ? { ...x, ...patch } : x)) } });
+            return (
+              <div key={p.id || i} className="flex flex-wrap items-end gap-2 rounded-lg border border-slate-200 p-2">
+                <div className="min-w-48 flex-1"><Input label={p.airport ? "Airport" : `Place ${i + 1}`} value={p.name || ""} onChange={(e) => setPlace({ name: e.target.value })} placeholder="e.g. Kigali Heights parking" /></div>
+                <div className="w-32"><NumberField label="Fee (RWF)" value={p.fee} onChange={(val) => setPlace({ fee: val })} step={100} /></div>
+                <label className="flex items-center gap-1 pb-2 text-xs font-semibold"><input type="checkbox" checked={!!p.airport} onChange={(e) => setPlace({ airport: e.target.checked })} />Airport</label>
+                <Button icon="x" size="sm" variant="danger" onClick={() => setV({ ...v, parking: { ...pk, places: pk.places.filter((_, j) => j !== i) } })}>Remove</Button>
+              </div>
+            );
+          })}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-4">
+          <Button icon="plus" size="sm" variant="secondary" onClick={() => setV({ ...v, parking: { ...pk, places: [...(pk.places || []), { name: "", fee: 0, airport: false }] } })}>Add place</Button>
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" checked={!!pk.allowOther} onChange={(e) => setV({ ...v, parking: { ...pk, allowOther: e.target.checked } })} />
+            Allow other places (driver enters the amount; receipt rule applies)
+          </label>
+        </div>
       </Card>
       <Card>
         <h2 className="mb-1 text-base font-extrabold">Fee per minute by vehicle category</h2>

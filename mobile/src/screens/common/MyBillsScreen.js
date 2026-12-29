@@ -15,6 +15,8 @@ import { shareDocumentFile } from "../../utils/documents";
 import { Pager, usePaged } from "../../components/Pager";
 import { useLanguage } from "../../components/LanguageContext";
 import { NotificationBell } from "../../components/NotificationBell";
+import { BrandLoader } from "../../components/BrandLoader";
+import { PassengerBrandBar, usePassengerBrand } from "../../components/PassengerBrandBar";
 
 const GREY = "#7A868C";
 const BILL_STATUS = {
@@ -30,6 +32,7 @@ const refOf = (r) => idOf(r).slice(-6).toUpperCase();
 export function MyBillsScreen({ navigation }) {
   const { user } = useAuth();
   const { t } = useLanguage();
+  const brand = usePassengerBrand();
   const passenger = user?.role === "passenger";
   const [bills, setBills] = useState(null);
   const [paid, setPaid] = useState(null);
@@ -105,18 +108,19 @@ export function MyBillsScreen({ navigation }) {
   };
 
   const header = (
-    <SafeAreaView edges={["top"]} style={styles.header}>
+    <SafeAreaView edges={brand ? [] : ["top"]} style={styles.header}>
       <TouchableOpacity onPress={() => navigation.goBack()} style={styles.back} accessibilityRole="button" accessibilityLabel={t("Back")} testID="bills-back">
         <MaterialCommunityIcons name="arrow-left" size={26} color={Colors.textPrimary} />
       </TouchableOpacity>
       <Text style={styles.title}>{passenger ? t("Bills & receipts") : t("Bills & statements")}</Text>
-      <NotificationBell />
+      {brand ? null : <NotificationBell />}
     </SafeAreaView>
   );
 
   return (
     <View style={styles.page}>
       <StatusBar style="dark" backgroundColor={Colors.white} />
+      <PassengerBrandBar />
       {header}
       {passenger ? (
         <>
@@ -144,7 +148,7 @@ export function MyBillsScreen({ navigation }) {
         </View>
       )}
 
-      {list === null ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} /> : (
+      {list === null ? <BrandLoader /> : (
         <FlatList
           data={paged.rows}
           keyExtractor={(x) => (tab === "receipts" ? `r-${idOf(x)}` : `b-${x._id}`)}

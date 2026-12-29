@@ -5,7 +5,9 @@ const { state, makeId } = require("../utils/fallbackStore");
 
 const dbReady = () => mongoose.connection.readyState === 1;
 const { commissionOf } = require("../utils/money");
-const MIN_WITHDRAWAL = 1000;
+const S = require("../utils/settlement");
+// The minimum withdrawal is set by administrators (Payments > Fare split).
+const minWithdrawal = async () => (await S.getSplit()).minWithdrawal;
 
 const buildSummary = (rides) => {
   const completed = rides.filter((r) => r.status === "completed");
@@ -63,19 +65,51 @@ const buildSummary = (rides) => {
 
 exports.getMyEarnings = asyncHandler(async (req, res) => {
   const driverId = req.user.id;
+  const money = await S.driverMoney(driverId);
+  const wallet = { walletBalance: money.walletBalance, cashDebt: money.cashDebt, systemNumber: money.systemNumber, minWithdrawal: money.split.minWithdrawal, driverPercent: money.split.driverPercent };
   if (!dbReady()) {
     const rides = state.rides.filter((r) => String(r.driver?._id || r.driver) === String(driverId));
-    return res.json({ success: true, data: { source: "fallback", ...buildSummary(rides) } });
+    return res.json({ success: true, data: { source: "fallback", ...buildSummary(rides), ...wallet } });
   }
   const rides = await Ride.find({ driver: driverId }).sort({ createdAt: -1 });
-  res.json({ success: true, data: buildSummary(rides) });
+  res.json({ success: true, data: { ...buildSummary(rides), ...wallet } });
+});
+
+// ---------- wallet and debt (cash debt) ----------
+const send = (res, fn) => fn.then((data) => res.json({ success: true, data })).catch((e) => { res.status(e.statusCode || 500); throw e; });
+
+// Wallet balance, debt, the system number to pay to, and the money log.
+exports.getMyMoney = asyncHandler(async (req, res) => send(res, S.driverMoney(req.user.id)));
+
+// Pays the debt from the wallet.
+exports.payDebtFromWallet = asyncHandler(async (req, res) => send(res, S.payDebtFromWallet({ driverId: req.user.id, amount: req.body?.amount })));
+
+// Sends an MTN MoMo / Airtel Money prompt to the driver's phone to pay the debt.
+exports.payDebtByPhone = asyncHandler(async (req, res) => {
+  const tx = await S.startDebtPayment({ driverId: req.user.id, method: req.body?.method, phone: req.body?.phone, amount: req.body?.amount }).catch((e) => { res.status(e.statusCode || 500); throw e; });
+  res.status(202).json({ success: true, data: { _id: String(tx._id), status: tx.status, amount: tx.amount, method: tx.method } });
+});
+
+// Follows an debt payment prompt until it is approved or declined.
+exports.getDebtPayment = asyncHandler(async (req, res) => {
+  const svc = require("../utils/paymentService");
+  const tx = await svc.findTx(req.params.id, req.user.id);
+  if (!tx || tx.type !== "debt_payment") { res.status(404); throw new Error("Payment not found"); }
+  if (tx.status === "pending") await svc.refreshTransaction(tx).catch(() => {});
+  res.json({ success: true, data: { _id: String(tx._id), status: tx.status, amount: tx.amount, method: tx.method, failureReason: tx.failureReason || "" } });
 });
 
 exports.requestWithdrawal = asyncHandler(async (req, res) => {
   const { amount } = req.body || {};
   const num = Number(amount);
   if (!num || num <= 0) { res.status(400); throw new Error("Valid withdrawal amount is required"); }
+  const MIN_WITHDRAWAL = await minWithdrawal();
   if (num < MIN_WITHDRAWAL) { res.status(400); throw new Error(`Minimum withdrawal amount is ${MIN_WITHDRAWAL.toLocaleString()} RWF`); }
+
+  // Only money in the wallet can be withdrawn, and the debt must be paid first.
+  const money = await S.driverMoney(req.user.id);
+  if (money.cashDebt > 0) { res.status(400); throw new Error(`Pay your debt (${money.cashDebt.toLocaleString()} RWF) before withdrawing.`); }
+  if (num > money.walletBalance) { res.status(400); throw new Error(`You can withdraw up to ${money.walletBalance.toLocaleString()} RWF (your wallet balance).`); }
 
   // Prevent duplicate pending withdrawal requests
   if (!dbReady()) {
@@ -87,7 +121,8 @@ exports.requestWithdrawal = asyncHandler(async (req, res) => {
   }
   const existingPending = await require("../models/Withdrawal").findOne({ driver: req.user.id, status: "pending" });
   if (existingPending) { res.status(400); throw new Error("A withdrawal request is already pending. Please wait for it to be processed."); }
-  return res.json({ success: true, data: { _id: makeId("wd"), driver: String(req.user.id), amount: num, status: "pending", createdAt: new Date().toISOString() }, minWithdrawal: MIN_WITHDRAWAL });
+  const w = await require("../models/Withdrawal").create({ driver: req.user.id, amount: num, status: "pending", method: String(req.body?.method || "mobile_money").slice(0, 30), account: String(req.body?.account || "").slice(0, 40) });
+  return res.json({ success: true, data: w, minWithdrawal: MIN_WITHDRAWAL });
 });
 
 exports.getWithdrawals = asyncHandler(async (req, res) => {

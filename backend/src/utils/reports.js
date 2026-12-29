@@ -84,7 +84,7 @@ async function payments(f) {
 async function commission(f) {
   const rows = (await R.loadRides({ ...f, status: "completed" })).map(({ ride: r, ref, driver, money }) => ({
     ref, date: r.rideEndTime || r.createdAt, driver: driver?.name || "", vehicle: VEHICLE(driver), method: R.methodLabel(r.paymentMethod),
-    fare: money.fare, rate: R.COMMISSION_RATE, commission: money.commission, driverNet: money.driverNet,
+    fare: money.fare, rate: R.commissionRate(), commission: money.commission, driverNet: money.driverNet,
   }));
   return {
     columns: [col("ref", "Booking", "text", 0.8), col("date", "Completed", "date", 1), col("driver", "Driver", "text", 1.3), col("vehicle", "Vehicle", "text", 1.5), col("method", "Method", "text", 0.9), col("fare", "Fare", "money", 1), col("rate", "Rate", "percent", 0.6), col("commission", "Commission", "money", 1), col("driverNet", "Driver earnings", "money", 1.1)],
@@ -93,7 +93,7 @@ async function commission(f) {
     summary: [
       { label: "Completed trips", value: rows.length },
       { label: "Total fares", value: rwf(sum(rows, "fare")), money: sum(rows, "fare") },
-      { label: `Commission (${Math.round(R.COMMISSION_RATE * 100)}%)`, value: rwf(sum(rows, "commission")), money: sum(rows, "commission") },
+      { label: `Commission (${Math.round(R.commissionRate() * 100)}%)`, value: rwf(sum(rows, "commission")), money: sum(rows, "commission") },
       { label: "Driver earnings", value: rwf(sum(rows, "driverNet")), money: sum(rows, "driverNet") },
     ],
   };
@@ -209,7 +209,7 @@ async function platformSummary(f) {
     { metric: "Completed trip fares", value: total("fare"), kind: "money" },
     { metric: "Discounts on completed trips", value: total("discount"), kind: "money" },
     { metric: "Charged on completed trips", value: total("charged"), kind: "money" },
-    { metric: `Platform commission (${Math.round(R.COMMISSION_RATE * 100)}% of fares)`, value: total("commission"), kind: "money" },
+    { metric: `Platform commission (${Math.round(R.commissionRate() * 100)}% of fares)`, value: total("commission"), kind: "money" },
     { metric: "Driver earnings", value: total("driverNet"), kind: "money" },
     { metric: "Payments received (all bookings)", value: paid, kind: "money" },
     { metric: "Unpaid completed trips", value: due, kind: "money" },

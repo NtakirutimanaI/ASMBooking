@@ -13,6 +13,7 @@ import { getAdminRides, getAdminStats } from "../../services/api";
 import { Pager, usePaged } from "../../components/Pager";
 import { SummaryBand, StatusPill, Empty, GREY } from "../../components/ui/Kit";
 import { useLanguage } from "../../components/LanguageContext";
+import { BrandLoader } from "../../components/BrandLoader";
 
 if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental) UIManager.setLayoutAnimationEnabledExperimental(true);
 
@@ -92,7 +93,7 @@ export function AdminLiveMapScreen({ navigation }) {
         </TouchableOpacity>
 
         {panelOpen ? (
-          loading ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 20 }} /> : (
+          loading ? <BrandLoader /> : (
             <FlatList
               data={paged.rows}
               keyExtractor={idOf}

@@ -17,7 +17,7 @@ const STATUS = {
 const VEHICLE_STATUS = { active: "green", inactive: "slate", maintenance: "amber", archived: "purple" };
 // Icons the mobile app shows when a category has no photo (Material Community Icons names).
 const APP_ICONS = [
-  ["car", "Car"], ["car-sports", "Sports / luxury car"], ["car-estate", "Estate car"], ["car-electric", "Electric car"], ["leaf", "Leaf (eco)"],
+  ["car", "Car"], ["car-side", "Car (side)"], ["car-sports", "Sports / luxury car"], ["crown", "Crown (VIP)"], ["car-key", "Car key (rental)"], ["highway", "Highway (long trips)"], ["car-estate", "Estate car"], ["car-electric", "Electric car"], ["leaf", "Leaf (eco)"],
   ["van-passenger", "Passenger van"], ["bus", "Minibus"], ["bus-double-decker", "Bus"], ["motorbike", "Motorbike"],
   ["human-female", "Woman"], ["camera", "Camera (tourism)"], ["taxi", "Taxi"], ["star-outline", "Star"],
 ];
@@ -30,7 +30,7 @@ const serviceLabel = (c) => `${(SERVICES.find(([v]) => v === c.service) || SERVI
 
 const EMPTY = {
   name: "", key: "", description: "", vehicleType: "car", service: "request", tier: "ride", icon: "car", capacity: 4, currency: "RWF",
-  baseFare: "", pricePerKm: "", pricePerMinute: 0, minimumFare: 0, averageSpeedKmh: 25, displayOrder: "",
+  baseFare: "", pricePerKm: "", pricePerMinute: 0, minimumFare: 0, fixedFare: 0, averageSpeedKmh: 25, displayOrder: "",
   eligibleVehicleTypes: [], isAvailable: true,
 };
 const EMPTY_VEHICLE = { plateNumber: "", make: "", model: "", color: "", year: "", capacity: "", driver: "", status: "active", notes: "" };
@@ -124,7 +124,7 @@ export default function VehicleCategories() {
     const cap = Number(f.capacity);
     if (!Number.isInteger(cap) || cap < 1 || cap > 60) return "Passenger capacity must be a whole number from 1 to 60.";
     for (const [k, label] of [["baseFare", "Base fare"], ["pricePerKm", "Fare per km"]]) if (f[k] === "" || !(Number(f[k]) >= 0)) return `${label} is required and cannot be negative.`;
-    for (const [k, label] of [["pricePerMinute", "Fare per minute"], ["minimumFare", "Minimum fare"]]) if (f[k] !== "" && !(Number(f[k]) >= 0)) return `${label} cannot be negative.`;
+    for (const [k, label] of [["pricePerMinute", "Fare per minute"], ["minimumFare", "Minimum fare"], ["fixedFare", "Fixed price"]]) if (f[k] !== "" && !(Number(f[k]) >= 0)) return `${label} cannot be negative.`;
     if (f.averageSpeedKmh !== "" && !(Number(f.averageSpeedKmh) >= 5 && Number(f.averageSpeedKmh) <= 120)) return "Average speed must be between 5 and 120 km/h.";
     if (formFile && !/^image\/(jpeg|png|webp)$/.test(formFile.type)) return "The photo must be a JPG, PNG or WebP image.";
     if (formFile && formFile.size > 5 * 1024 * 1024) return "The photo must be 5 MB or smaller.";
@@ -137,7 +137,7 @@ export default function VehicleCategories() {
     const body = {
       name: form.name, description: form.description, vehicleType: form.vehicleType, service: form.service || "request", tier: form.tier || "ride", icon: form.icon, capacity: Number(form.capacity),
       currency: form.currency, baseFare: Number(form.baseFare), pricePerKm: Number(form.pricePerKm), pricePerMinute: Number(form.pricePerMinute || 0),
-      minimumFare: Number(form.minimumFare || 0), averageSpeedKmh: Number(form.averageSpeedKmh || 25), eligibleVehicleTypes: form.eligibleVehicleTypes,
+      minimumFare: Number(form.minimumFare || 0), fixedFare: Number(form.fixedFare || 0), averageSpeedKmh: Number(form.averageSpeedKmh || 25), eligibleVehicleTypes: form.eligibleVehicleTypes,
       isAvailable: !!form.isAvailable, ...(form.displayOrder !== "" ? { displayOrder: Number(form.displayOrder) } : {}),
     };
     setBusy("save"); setFormError("");
@@ -203,7 +203,7 @@ export default function VehicleCategories() {
     const low = others.reduce((a, b) => (b.fare < a.fare ? b : a));
     return mine >= low.fare ? `This RIDE price (${money(mine, form.currency)} for ${EXAMPLE.km} km) is not below ${low.c.name}, a ${svcName} VIP category (${money(low.fare, low.c.currency)}). RIDE is meant to be cheaper.` : "";
   }, [form, list]);
-  const pagedCats = usePaged(shown, { size: 15, resetKey: `${q}|${status}|${sort}` });
+  const pagedCats = usePaged(shown, { resetKey: `${q}|${status}|${sort}` });
   if (loading) return <Loading />;
 
   const statusFilters = [["", "Active"], ["published", "Published"], ["draft", "Drafts"], ["unpublished", "Unpublished"], ["archived", "Archived"], ["all", "All"]];
@@ -258,22 +258,19 @@ export default function VehicleCategories() {
           {pagedCats.rows.map((c) => {
             const s = STATUS[c.status] || STATUS.draft;
             const st = c.stats || {};
-            const arrivalTitle = st.avgArrivalMin != null ? `Average time from request to driver arrival over ${st.arrivalSamples} trip(s), last 90 days` : "Shown to passengers from the nearest available driver";
             return (
+              // A short summary only; prices, statistics, vehicles and the publish/archive/delete
+              // actions are in the window that View opens (CategoryDetail).
               <div key={c._id} className="card flex flex-col gap-2 !p-3" data-testid={`vc-card-${c.key}`}>
                 <div className="flex items-start gap-3">
-                  <Thumb cat={c} compact className="h-14 w-20 shrink-0" />
+                  <Thumb cat={c} compact className="h-12 w-16 shrink-0" />
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <h3 className="truncate text-sm font-extrabold text-slate-900" title={c.name}>{c.name}</h3>
-                      <span className="shrink-0 text-[11px] text-slate-400">#{c.displayOrder || 0}</span>
-                    </div>
+                    <h3 className="truncate text-sm font-extrabold text-slate-900" title={c.name}>{c.name}</h3>
                     <div className="mt-0.5 flex flex-wrap gap-1">
                       <Badge tone={s.tone} dot>{s.label}</Badge>
                       <Badge tone={c.tier === "vip" ? "amber" : "blue"}>{serviceLabel(c)}</Badge>
                       {c.isAvailable === false && c.status !== "archived" ? <Badge tone="red">Unavailable</Badge> : null}
                     </div>
-                    <p className="mt-0.5 truncate text-[11px] text-slate-500" title={c.description || ""}>{c.description || "No description."}</p>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-slate-50 px-2 py-1.5 text-xs text-slate-600">
@@ -281,27 +278,11 @@ export default function VehicleCategories() {
                   <span className="text-slate-300">·</span>
                   <span title={`Example trip: ${EXAMPLE.km} km, ${EXAMPLE.min} min`}><b className="text-slate-800">{money(fareFor(c, EXAMPLE.km, EXAMPLE.min), c.currency)}</b> / {EXAMPLE.km} km</span>
                   <span className="text-slate-300">·</span>
-                  <span title={arrivalTitle}>Arrival <b className="text-slate-800">{st.avgArrivalMin != null ? `~${st.avgArrivalMin} min` : "Live"}</b></span>
+                  <span><b className="text-slate-800">{st.availableNow || 0}</b> available</span>
                 </div>
-                <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] text-slate-600">
-                  <span>Base {money(c.baseFare, c.currency)}</span>
-                  <span>{money(c.pricePerKm, c.currency)}/km</span>
-                  {c.pricePerMinute ? <span>{money(c.pricePerMinute, c.currency)}/min</span> : null}
-                  {c.minimumFare ? <span>Min {money(c.minimumFare, c.currency)}</span> : null}
-                </div>
-                <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 border-t border-slate-100 pt-1.5 text-[11px] text-slate-500">
-                  <span><b className="text-slate-700">{st.activeVehicles || 0}</b> vehicles</span>
-                  <span><b className="text-slate-700">{st.availableNow || 0}</b> available now</span>
-                  <span><b className="text-slate-700">{st.bookings || 0}</b> bookings</span>
-                  <span><b className="text-slate-700">{money(st.revenue)}</b> revenue</span>
-                </div>
-                <div className="mt-auto flex flex-wrap gap-1">
-                  <Button size="sm" variant="secondary" icon="eye" title="Details & vehicles" onClick={() => openDetail(c)}>Details</Button>
+                <div className="mt-auto flex gap-1">
+                  <Button size="sm" variant="secondary" icon="eye" title="Prices, statistics, vehicles and actions" onClick={() => openDetail(c)}>Details</Button>
                   {c.status !== "archived" ? <Button size="sm" variant="secondary" icon="pencil" onClick={() => startEdit(c)}>Edit</Button> : null}
-                  {["draft", "unpublished"].includes(c.status) ? <Button size="sm" icon="send" disabled={busy === `st-${c._id}`} onClick={() => changeStatus(c, "published")}>Publish</Button> : null}
-                  {c.status === "published" ? <Button size="sm" variant="secondary" icon="eyeOff" disabled={busy === `st-${c._id}`} onClick={() => changeStatus(c, "unpublished")}>Unpublish</Button> : null}
-                  {c.status === "archived" ? <Button size="sm" variant="secondary" icon="refresh" disabled={busy === `st-${c._id}`} onClick={() => changeStatus(c, "unpublished")}>Restore</Button> : null}
-                  {c.status !== "archived" ? <Button size="sm" variant="ghost" icon="trash" className="text-red-600 hover:bg-red-50" onClick={() => askDelete(c)}>Delete</Button> : null}
                 </div>
               </div>
             );
@@ -320,7 +301,7 @@ export default function VehicleCategories() {
               <Button icon="send" disabled={busy === "save"} onClick={() => save(true)}>{busy === "save" ? "Saving…" : "Publish"}</Button>
             </>}
           </>}>
-          <CategoryForm form={form} setF={setF} toggleType={toggleType} options={options} file={formFile} setFile={setFormFile} error={formError} />
+          <CategoryForm form={form} setF={setF} toggleType={toggleType} options={options} file={formFile} setFile={setFormFile} error={formError} priceClash={priceClash} />
         </Modal>
       ) : null}
 
@@ -342,7 +323,7 @@ export default function VehicleCategories() {
   );
 }
 
-function CategoryForm({ form, setF, toggleType, options, file, setFile, error }) {
+function CategoryForm({ form, setF, toggleType, options, file, setFile, error, priceClash }) {
   const preview = useMemo(() => (file ? URL.createObjectURL(file) : ""), [file]);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
   const fileRef = useRef(null);
@@ -360,7 +341,7 @@ function CategoryForm({ form, setF, toggleType, options, file, setFile, error })
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Input label="Vehicle / category name *" value={form.name} onChange={setF("name")} maxLength={60} placeholder="e.g. Ride – 4 Seats" />
-          {form._id ? <Input label="Code" value={form.key} disabled /> : <Input label="Code (optional)" value={form.key} onChange={setF("key")} maxLength={40} placeholder="made from the name" />}
+          {form._id ? <Input label="Code" value={form.key} placeholder="Set automatically" disabled /> : <Input label="Code (optional)" value={form.key} onChange={setF("key")} maxLength={40} placeholder="made from the name" />}
           <div className="sm:col-span-2"><Textarea label="Description" rows={2} value={form.description} onChange={setF("description")} maxLength={300} placeholder="What passengers get with this category" /></div>
           <Select label="Service in the app (trip map button)" value={form.service || "request"} onChange={setF("service")}>
             {SERVICES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -384,21 +365,23 @@ function CategoryForm({ form, setF, toggleType, options, file, setFile, error })
       <div>
         <h3 className="mb-2 text-sm font-extrabold text-slate-800">Capacity and pricing</h3>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Input label="Passenger capacity *" type="number" min={1} max={60} step={1} value={form.capacity} onChange={setF("capacity")} />
+          <Input label="Passenger capacity *" placeholder="e.g. 4" type="number" min={1} max={60} step={1} value={form.capacity} onChange={setF("capacity")} />
           <Select label="Currency" value={form.currency} onChange={setF("currency")}>
             {(options?.currencies || ["RWF"]).map((c) => <option key={c} value={c}>{c}</option>)}
           </Select>
-          <Input label="Base fare *" type="number" min={0} value={form.baseFare} onChange={setF("baseFare")} />
-          <Input label="Fare per km *" type="number" min={0} value={form.pricePerKm} onChange={setF("pricePerKm")} />
-          <Input label="Fare per minute" type="number" min={0} value={form.pricePerMinute} onChange={setF("pricePerMinute")} />
-          <Input label="Minimum fare" type="number" min={0} value={form.minimumFare} onChange={setF("minimumFare")} />
-          <Input label="Average speed (km/h)" type="number" min={5} max={120} value={form.averageSpeedKmh} onChange={setF("averageSpeedKmh")} />
+          <Input label="Base fare *" placeholder="e.g. 1500" type="number" min={0} value={form.baseFare} onChange={setF("baseFare")} />
+          <Input label="Fare per km *" placeholder="e.g. 700" type="number" min={0} value={form.pricePerKm} onChange={setF("pricePerKm")} />
+          <Input label="Fare per minute" placeholder="e.g. 0" type="number" min={0} value={form.pricePerMinute} onChange={setF("pricePerMinute")} />
+          <Input label="Minimum fare" placeholder="e.g. 2000" type="number" min={0} value={form.minimumFare} onChange={setF("minimumFare")} />
+          <Input label={form.service === "rent" ? "Fixed price per day" : "Fixed price per trip"} placeholder="0 = use the fares" type="number" min={0} value={form.fixedFare} onChange={setF("fixedFare")} data-testid="vc-fixed-fare" />
+          <Input label="Average speed (km/h)" placeholder="e.g. 25" type="number" min={5} max={120} value={form.averageSpeedKmh} onChange={setF("averageSpeedKmh")} />
           <Input label="Display order" type="number" min={0} max={999} value={form.displayOrder} onChange={setF("displayOrder")} placeholder="last" />
         </div>
         {nonBookable ? <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">Payments are settled in {(options?.bookableCurrencies || ["RWF"]).join(", ")}, so a category priced in {form.currency} can be saved as a draft but cannot be published.</p> : null}
         <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
           <p className="font-semibold text-slate-700">Fare = base + km × fare per km + minutes × fare per minute, never below the minimum fare (rounded to 10).</p>
           <p className="mt-1">Examples: 2 km / 8 min → <b>{est(2, 8)}</b> · 5 km / 15 min → <b>{est(5, 15)}</b> · 12 km / 30 min → <b>{est(12, 30)}</b></p>
+          <p className="mt-1">A <b>fixed price</b> above 0 replaces this calculation: passengers pay it whatever the distance ({form.service === "rent" ? "per rental day" : form.service === "outside_kigali" ? "per trip; twice with a return trip" : "per trip"}).</p>
           <p className="mt-1">Arrival time shown to passengers is calculated from the nearest available driver, using the average speed above.</p>
         </div>
       </div>
@@ -430,7 +413,7 @@ function CategoryDetail({ detail, options, onClose, onEdit, onRefresh, onStatus,
   const [imgErr, setImgErr] = useState("");
   const fileRef = useRef(null);
   const pagedVehicles = usePaged(detail.vehicles || [], { size: 5, resetKey: detail._id });
-  if (detail.loading) return <Modal title={detail.name} onClose={onClose} wide><Loading /></Modal>;
+  if (detail.loading) return <Modal title={detail.name} onClose={onClose} size="md"><Loading /></Modal>;
   const st = detail.stats || {};
   const s = STATUS[detail.status] || STATUS.draft;
   const drivers = (options?.drivers || []).slice().sort((a, b) => (b.approved - a.approved) || String(a.name).localeCompare(String(b.name)));
@@ -477,18 +460,18 @@ function CategoryDetail({ detail, options, onClose, onEdit, onRefresh, onStatus,
   const setV = (k) => (e) => setVehicle((v) => ({ ...v, [k]: e.target.value }));
 
   return (
-    <Modal wide title={detail.name} subtitle={`Code ${detail.key} · created ${when(detail.createdAt)} · updated ${when(detail.updatedAt)}`} onClose={onClose}
+    <Modal size="md" title={detail.name} subtitle={`Code ${detail.key} · created ${when(detail.createdAt)} · updated ${when(detail.updatedAt)}`} onClose={onClose}
       footer={<>
-        <Button variant="secondary" icon="route" onClick={onBookings}>View bookings</Button>
-        {!archived ? <Button variant="secondary" icon="pencil" onClick={onEdit}>Edit</Button> : null}
-        {["draft", "unpublished"].includes(detail.status) ? <Button icon="send" onClick={() => onStatus("published")}>Publish</Button> : null}
-        {detail.status === "published" ? <Button variant="secondary" icon="eyeOff" onClick={() => onStatus("unpublished")}>Unpublish</Button> : null}
-        {!archived ? <Button variant="secondary" icon="archive" onClick={() => onStatus("archived")}>Archive</Button> : <Button variant="secondary" icon="refresh" onClick={() => onStatus("unpublished")}>Restore</Button>}
-        {!archived ? <Button variant="danger" icon="trash" onClick={onDelete}>Delete</Button> : null}
+        <Button size="sm" variant="secondary" icon="route" onClick={onBookings}>View bookings</Button>
+        {!archived ? <Button size="sm" variant="secondary" icon="pencil" onClick={onEdit}>Edit</Button> : null}
+        {["draft", "unpublished"].includes(detail.status) ? <Button size="sm" icon="send" onClick={() => onStatus("published")}>Publish</Button> : null}
+        {detail.status === "published" ? <Button size="sm" variant="secondary" icon="eyeOff" onClick={() => onStatus("unpublished")}>Unpublish</Button> : null}
+        {!archived ? <Button size="sm" variant="secondary" icon="archive" onClick={() => onStatus("archived")}>Archive</Button> : <Button size="sm" variant="secondary" icon="refresh" onClick={() => onStatus("unpublished")}>Restore</Button>}
+        {!archived ? <Button size="sm" variant="danger" icon="trash" onClick={onDelete}>Delete</Button> : null}
       </>}>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_1fr]">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[200px_1fr]">
         <div className="space-y-2">
-          <Thumb cat={detail} className="h-40 w-full" />
+          <Thumb cat={detail} className="h-24 w-full" />
           {!archived ? (
             <div className="flex gap-2">
               <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => pickImage(e.target.files?.[0])} data-testid="vc-detail-file" />
@@ -507,6 +490,7 @@ function CategoryDetail({ detail, options, onClose, onEdit, onRefresh, onStatus,
             <dt className="text-slate-500">Per km</dt><dd className="text-right font-semibold">{money(detail.pricePerKm, detail.currency)}</dd>
             <dt className="text-slate-500">Per minute</dt><dd className="text-right font-semibold">{money(detail.pricePerMinute, detail.currency)}</dd>
             <dt className="text-slate-500">Minimum</dt><dd className="text-right font-semibold">{money(detail.minimumFare, detail.currency)}</dd>
+            <dt className="text-slate-500">Fixed price</dt><dd className="text-right font-semibold">{Number(detail.fixedFare) > 0 ? `${money(detail.fixedFare, detail.currency)}${detail.service === "rent" ? " / day" : ""}` : "None"}</dd>
             <dt className="text-slate-500">Avg. speed</dt><dd className="text-right font-semibold">{detail.averageSpeedKmh} km/h</dd>
             <dt className="text-slate-500">Open to</dt><dd className="text-right font-semibold">{(detail.eligibleVehicleTypes || []).length ? detail.eligibleVehicleTypes.join(", ") : "Registered only"}</dd>
           </dl>
@@ -534,8 +518,8 @@ function CategoryDetail({ detail, options, onClose, onEdit, onRefresh, onStatus,
                   <Input label="Plate number *" value={vehicle.plateNumber} onChange={setV("plateNumber")} maxLength={20} placeholder="RAD 123 A" />
                   <Input label="Make" value={vehicle.make} onChange={setV("make")} maxLength={40} placeholder="Toyota" />
                   <Input label="Model" value={vehicle.model} onChange={setV("model")} maxLength={60} placeholder="Corolla" />
-                  <Input label="Colour" value={vehicle.color} onChange={setV("color")} maxLength={30} />
-                  <Input label="Year" type="number" value={vehicle.year} onChange={setV("year")} />
+                  <Input label="Colour" placeholder="e.g. White" value={vehicle.color} onChange={setV("color")} maxLength={30} />
+                  <Input label="Year" placeholder="e.g. 2020" type="number" value={vehicle.year} onChange={setV("year")} />
                   <Input label={`Seats (min ${detail.capacity})`} type="number" min={detail.capacity} value={vehicle.capacity} onChange={setV("capacity")} placeholder={String(detail.capacity)} />
                   <Select label="Driver" value={vehicle.driver || ""} onChange={setV("driver")}>
                     <option value="">No driver yet</option>

@@ -6,7 +6,8 @@ const { state, makeId } = require("./fallbackStore");
 const VC = require("./vehicleCategories");
 
 const dbReady = () => mongoose.connection.readyState === 1;
-const COMMISSION = 0.2;
+// The platform share (fare split, set by administrators): see utils/money.js.
+const COMMISSION = 0.2; // fallback only; driverShare uses the current rate
 const PRICE_PER_KM = 2100;
 const DEFAULT_RADIUS_KM = 25;
 
@@ -39,6 +40,7 @@ const toDriverCard = (u) => ({
   _id: String(u._id),
   name: u.name,
   phone: u.phone,
+  profileImage: u.profileImage || u.documents?.profileImage || "",
   plateNumber: u.plateNumber || "",
   vehicleModel: u.vehicleModel || "",
   isOnline: !!u.isOnline,
@@ -47,20 +49,21 @@ const toDriverCard = (u) => ({
   lastLocation: u.lastLocation || null,
 });
 
-const findAvailableDriver = async ({ pickup, vehicleCategory, vehicleCategoryId, passengers, excludeDriverId, maxDistanceKm = DEFAULT_RADIUS_KM } = {}) => {
+const findAvailableDriver = async ({ pickup, vehicleCategory, vehicleCategoryId, passengers, excludeDriverId, passengerId, maxDistanceKm = DEFAULT_RADIUS_KM } = {}) => {
   // Bookings with a vehicle category are matched only to drivers eligible for that category.
   if (vehicleCategory) {
     const category = await VC.getCategory(vehicleCategoryId || vehicleCategory);
-    if (category) return VC.findDriverForCategory({ pickup, category, passengers: Number(passengers) || 1, excludeDriverId, maxDistanceKm });
+    if (category) return VC.findDriverForCategory({ pickup, category, passengers: Number(passengers) || 1, excludeDriverId, passengerId, maxDistanceKm });
   }
   if (dbReady()) {
     let docs = [];
     try { docs = await Driver.find({ isVerified: true }).populate("user", "name phone profileImage plateNumber vehicleModel rating isOnline lastLocation"); } catch (e) { docs = []; }
     let best = null;
     let bestDist = Infinity;
+    const excluded = new Set([].concat(excludeDriverId || []).filter(Boolean).map(String));
     for (const d of docs) {
       const uid = String(d.user?._id || d._id);
-      if (excludeDriverId && String(excludeDriverId) === uid) continue;
+      if (excluded.has(uid)) continue;
       if (!(d.isOnline || d.user?.isOnline)) continue;
       const cats = d.serviceCategories || [];
       if (vehicleCategory && !cats.includes(vehicleCategory) && !cats.includes("car")) continue;
@@ -74,7 +77,8 @@ const findAvailableDriver = async ({ pickup, vehicleCategory, vehicleCategoryId,
     if (best) return best;
     return null;
   }
-  const cands = state.users.filter((u) => u.role === "driver" && u.isOnline && isVerified(u) && String(u._id) !== String(excludeDriverId || ""));
+  const skip = new Set([].concat(excludeDriverId || []).filter(Boolean).map(String));
+  const cands = state.users.filter((u) => u.role === "driver" && u.isOnline && isVerified(u) && !skip.has(String(u._id)));
   let best = null;
   let bestDist = Infinity;
   for (const u of cands) {
@@ -105,7 +109,51 @@ const applyMatchedVehicle = (ride, driver) => {
   if (driver?.vehicleId) { ride.vehicle = String(driver.vehicleId); ride.assignedPlateNumber = driver.plateNumber || ride.assignedPlateNumber; }
 };
 
-const matchArgs = (ride, extra = {}) => ({ pickup: ride.pickup, vehicleCategory: ride.vehicleCategory, vehicleCategoryId: ride.vehicleCategoryId, passengers: ride.passengers, ...extra });
+const matchArgs = (ride, extra = {}) => ({ pickup: ride.pickup, vehicleCategory: ride.vehicleCategory, vehicleCategoryId: ride.vehicleCategoryId, passengers: ride.passengers, passengerId: String(ride.passenger?._id || ride.passenger || ""), excludeDriverId: [...(ride.skippedDrivers || [])], ...extra });
+
+// How long a matched driver has to accept: ACCEPT_MINUTES, plus the rest of their current trip
+// when they are finishing one. The sweeper passes the ride on after that (utils/rideSweeper.js).
+const ACCEPT_MINUTES = 3;
+const setAcceptBy = (ride, driver) => {
+  const mins = ACCEPT_MINUTES + (Number(driver?.endingSoonMinutes) || 0);
+  ride.acceptBy = new Date(Date.now() + mins * 60000);
+  if (!(ride instanceof mongoose.Model)) ride.acceptBy = ride.acceptBy.toISOString();
+  ride.adminAlertedAt = undefined;
+};
+// Remembers a driver who declined or did not answer, so the ride is not offered to them again.
+const skipDriver = (ride, driverId) => {
+  if (!driverId) return;
+  const list = [...(ride.skippedDrivers || [])].map(String);
+  if (!list.includes(String(driverId))) list.push(String(driverId));
+  ride.skippedDrivers = list;
+};
+
+// Why the system chose this driver, for the trip history and the administrators.
+const matchNote = (driver, verb = "Auto-matched to") => `${verb} ${driver.name}${driver.favourite ? " (a driver the passenger rated highly)" : ""}${driver.endingSoonMinutes ? ` (finishing a nearby trip in about ${driver.endingSoonMinutes} min)` : ""}`;
+// The driver and passenger messages for a new match.
+const announceMatch = (ride, driver, { reassigned = false } = {}) => {
+  const route = `${ride.pickup?.address || "-"} -> ${ride.dropoff?.address || "-"}`;
+  const passengerId = ride.passenger?._id || ride.passenger;
+  if (driver.endingSoonMinutes) {
+    pushNotification(driver._id, "Next ride after this trip", `Your next ride, right after the current trip: ${route}. Accept it when you are ready.`, ride._id);
+    pushNotification(passengerId, reassigned ? "Driver reassigned" : "Driver matched", `${driver.name} will come for you right after finishing a nearby trip (about ${driver.endingSoonMinutes} min).`, ride._id);
+    return;
+  }
+  if (reassigned) {
+    pushNotification(driver._id, "New ride assigned", `Reassigned ride: ${route}`, ride._id);
+    pushNotification(passengerId, "Driver reassigned", `Another driver (${driver.name}) is on the way.`, ride._id);
+    return;
+  }
+  pushNotification(driver._id, "New ride request", `New ride: ${route}. Accept to start.`, ride._id);
+  pushNotification(passengerId, "Driver matched", `Driver ${driver.name} is being assigned to your ride.`, ride._id);
+};
+
+// Tells every administrator that a booking is waiting for them to assign a driver.
+const notifyAdminsToAssign = async (ride, isFallback, why) => {
+  const ref = String(ride._id || "").slice(-6).toUpperCase();
+  const admins = isFallback ? state.users.filter((u) => u.role === "admin") : await User.find({ role: "admin" }).select("_id").lean();
+  admins.forEach((a) => pushNotification(a._id, "Ride needs a driver", `Trip #${ref} (${ride.pickup?.address || "-"} -> ${ride.dropoff?.address || "-"}): ${why} Please assign a driver.`, ride._id));
+};
 
 const computeFinalFare = (ride) => {
   const calculated = fareForRide(ride);
@@ -126,31 +174,57 @@ const enrichFallbackRide = (ride) => {
   return copy;
 };
 
+// The passenger's trip code (security code): created once a driver is assigned, sent to the
+// passenger and the administrators. The passenger gives it to the driver, who needs it to start
+// the trip. It stays the same if the trip is reassigned to another driver.
+const issueTripCode = async (ride, isFallback) => {
+  let code = ride.otp;
+  if (!code && !isFallback && ride._id) code = (await Ride.findById(ride._id).select("+otp").lean())?.otp;
+  if (code) { ride.otp = code; return code; }
+  code = String(require("crypto").randomInt(100000, 1000000));
+  ride.otp = code;
+  if (!isFallback) await Ride.updateOne({ _id: ride._id }, { otp: code });
+  const ref = String(ride._id || "").slice(-6).toUpperCase();
+  const passengerId = ride.passenger?._id || ride.passenger;
+  pushNotification(passengerId, "Your trip code", `Your trip code is ${code}. Give it to your driver when you get in the car: the trip cannot start without it. Keep it private.`, ride._id);
+  const admins = isFallback ? state.users.filter((u) => u.role === "admin") : await User.find({ role: "admin" }).select("_id").lean();
+  admins.forEach((a) => pushNotification(a._id, "Trip code issued", `Trip #${ref}: the passenger's trip code is ${code}.`, ride._id));
+  return code;
+};
+
+// The system picks a driver only while administrators have automatic assignment on (Settings).
+const { isAutoAssignOn } = require("./assignmentSettings");
+// Why nobody else was picked: told to the administrators.
+const noOtherNote = async () => ((await isAutoAssignOn()) ? " and no other driver is available" : "; manual assignment is on, so please assign a driver");
+const autoMatch = async (ride) => ((await isAutoAssignOn()) ? findAvailableDriver(matchArgs(ride)) : null);
+
 const autoAssign = async (ride, isFallback) => {
+  if (!(await isAutoAssignOn())) return { assigned: false, driver: null, manual: true };
   const driver = await findAvailableDriver(matchArgs(ride));
   if (!driver) return { assigned: false, driver: null };
   if (!ride.priceOnConfirmation) ride.fare = fareForRide(ride);
   applyMatchedVehicle(ride, driver);
+  setAcceptBy(ride, driver);
   if (isFallback) {
     ride.driver = driver._id;
     ride.status = "assigned";
     ride.assignedByAdmin = false;
     ride.statusHistory = ride.statusHistory || [];
-    ride.statusHistory.push({ status: "assigned", at: new Date().toISOString(), by: "system", note: `Auto-matched to ${driver.name}` });
+    ride.statusHistory.push({ status: "assigned", at: new Date().toISOString(), by: "system", note: matchNote(driver) });
   } else {
     ride.driver = driver._id;
     ride.status = "assigned";
     ride.assignedByAdmin = false;
-    ride.statusHistory.push({ status: "assigned", at: new Date(), by: "system", note: `Auto-matched to ${driver.name}` });
+    ride.statusHistory.push({ status: "assigned", at: new Date(), by: "system", note: matchNote(driver) });
     await ride.save();
   }
-  pushNotification(driver._id, "New ride request", `New ride: ${ride.pickup?.address || "-"} -> ${ride.dropoff?.address || "-"}. Accept to start.`, ride._id);
-  pushNotification(ride.passenger?._id || ride.passenger, "Driver matched", `Driver ${driver.name} is being assigned to your ride.`, ride._id);
+  announceMatch(ride, driver);
+  await issueTripCode(ride, isFallback);
   return { assigned: true, driver };
 };
 
 // Driver's share of a fare: parking is paid back in full (the driver paid it), the rest after commission.
-const driverShare = (fare, parking = 0) => Math.round((Math.max(0, fare - parking)) * (1 - COMMISSION) + parking);
+const driverShare = (fare, parking = 0) => Math.round((Math.max(0, fare - parking)) * (1 - require("./money").commissionRate()) + parking);
 
 // Ends the fare: the agreed price plus waiting and parking (utils/tripCharges.js).
 const finalizeRide = async (ride, isFallback) => {
@@ -202,15 +276,17 @@ const finalizeRide = async (ride, isFallback) => {
     }
   }
   if (!isFallback) await ride.save();
-  const rwf = (n) => `${Math.round(n).toLocaleString()} RWF`;
+  const rwf = (n) => `${Math.round(n).toLocaleString("en-US")} RWF`;
   const parts = [];
   if (charges.pickupWaiting.fee) parts.push(`waiting at pickup ${charges.pickupWaiting.chargedMinutes} min: ${rwf(charges.pickupWaiting.fee)}`);
   if (charges.stopWaiting.fee) parts.push(`waiting at stops ${charges.stopWaiting.chargedMinutes} min: ${rwf(charges.stopWaiting.fee)}`);
   if (charges.parking.fee) parts.push(`parking: ${rwf(charges.parking.fee)}`);
   const detail = parts.length ? ` Trip ${rwf(base)} + ${parts.join(", ")}.` : "";
   const passengerId = ride.passenger?._id || ride.passenger;
-  if (balance > 0) pushNotification(passengerId, "Trip completed: amount to pay", `Your trip is completed. Total ${rwf(ride.fare)}.${detail} You already paid ${rwf(ride.fare - balance)}; please pay the remaining ${rwf(balance)}.`, ride._id);
-  else pushNotification(passengerId, "Trip completed", `Your trip is completed. Fare: ${rwf(ride.fare)}.${detail}${ride.paymentStatus === "paid" ? "" : " Please confirm payment."}`, ride._id);
+  // Two separate messages: the trip itself, then what there is to pay.
+  pushNotification(passengerId, "Trip completed", `You have arrived. Your trip is completed. Total fare: ${rwf(ride.fare)}.${detail}`, ride._id);
+  if (balance > 0) pushNotification(passengerId, "Payment due", `You already paid ${rwf(ride.fare - balance)}. Please pay the remaining ${rwf(balance)}.`, ride._id);
+  else if (ride.paymentStatus !== "paid") pushNotification(passengerId, "Payment due", `Please pay ${rwf(ride.fare)} for your trip: wallet, MTN MoMo, Airtel Money or cash to the driver.`, ride._id);
   return ride.fare;
 };
 
@@ -229,49 +305,60 @@ const reassignOrCancel = async ({ rideId, rejectingDriverId, reason, byRole = "d
     if (!ride) return { ride: null, error: "Ride not found", status: 404 };
     if (expectedDriverId && String(ride.driver?._id || ride.driver) !== String(expectedDriverId)) return { ride: null, error: "Not your assigned ride", status: 403 };
     if (!rejectable.includes(ride.status)) return { ride: null, error: "Ride cannot be rejected in current status", status: 400 };
-    const alt = await findAvailableDriver(matchArgs(ride, { excludeDriverId: rejectingDriverId }));
+    skipDriver(ride, rejectingDriverId);
+    const alt = await autoMatch(ride);
     if (alt) {
       ride.driver = alt._id;
       applyMatchedVehicle(ride, alt);
+      setAcceptBy(ride, alt);
       ride.status = "assigned";
       ride.assignedByAdmin = false;
-      ride.statusHistory.push({ status: "assigned", at: new Date(), by: "system", note: `Reassigned to ${alt.name} after rejection` });
+      ride.statusHistory.push({ status: "assigned", at: new Date(), by: "system", note: `${matchNote(alt, "Reassigned to")} after rejection` });
       await ride.save();
-      pushNotification(alt._id, "New ride assigned", `Reassigned ride: ${ride.pickup?.address} -> ${ride.dropoff?.address}`, ride._id);
-      pushNotification(String(ride.passenger), "Driver reassigned", `Another driver (${alt.name}) is on the way.`, ride._id);
+      announceMatch(ride, alt, { reassigned: true });
+      await issueTripCode(ride, false);
       return { ride: await Ride.findById(ride._id).populate("passenger driver", "name phone allowDriverCalls"), reassigned: true };
     }
-    ride.status = "cancelled";
-    ride.cancelledBy = byRole;
-    ride.cancellationReason = reason;
-    ride.statusHistory.push({ status: "cancelled", at: new Date(), by: byRole, note: reason });
+    // Nobody else can take it: back to the administrators to assign by hand (not cancelled).
+    ride.driver = null;
+    ride.assignedByAdmin = false;
+    ride.status = "requested";
+    ride.statusHistory.push({ status: "requested", at: new Date(), by: byRole, note: `Driver declined: ${reason}. Waiting for an administrator to assign a driver.` });
     await ride.save();
-    pushNotification(String(ride.passenger), "Ride cancelled", `No driver available: ${reason}`, ride._id);
-    return { ride, reassigned: false };
+    pushNotification(String(ride.passenger), "Finding another driver", "Your driver could not take this ride. We are finding you another driver.", ride._id);
+    ride.adminAlertedAt = new Date();
+    await ride.save();
+    await notifyAdminsToAssign(ride, false, `the driver declined (${reason})${await noOtherNote()}.`);
+    return { ride, reassigned: false, needsAdmin: true };
   }
   const ride = state.rides.find((r) => String(r._id) === String(rideId));
   if (!ride) return { ride: null, error: "Ride not found", status: 404 };
   if (expectedDriverId && String(ride.driver?._id || ride.driver) !== String(expectedDriverId)) return { ride: null, error: "Not your assigned ride", status: 403 };
   if (!rejectable.includes(ride.status)) return { ride: null, error: "Ride cannot be rejected in current status", status: 400 };
-  const alt = await findAvailableDriver(matchArgs(ride, { excludeDriverId: rejectingDriverId }));
+  skipDriver(ride, rejectingDriverId);
+  const alt = await autoMatch(ride);
   if (alt) {
     ride.driver = alt._id;
     applyMatchedVehicle(ride, alt);
+    setAcceptBy(ride, alt);
     ride.status = "assigned";
     ride.assignedByAdmin = false;
     ride.statusHistory = ride.statusHistory || [];
-    ride.statusHistory.push({ status: "assigned", at: new Date().toISOString(), by: "system", note: `Reassigned to ${alt.name} after rejection` });
-    pushNotification(alt._id, "New ride assigned", `Reassigned ride: ${ride.pickup?.address} -> ${ride.dropoff?.address}`, ride._id);
-    pushNotification(ride.passenger?._id || ride.passenger, "Driver reassigned", `Another driver (${alt.name}) is on the way.`, ride._id);
+    ride.statusHistory.push({ status: "assigned", at: new Date().toISOString(), by: "system", note: `${matchNote(alt, "Reassigned to")} after rejection` });
+    announceMatch(ride, alt, { reassigned: true });
+    await issueTripCode(ride, true);
     return { ride: enrichFallbackRide(ride), reassigned: true };
   }
-  ride.status = "cancelled";
-  ride.cancelledBy = byRole;
-  ride.cancellationReason = reason;
+  // Nobody else can take it: back to the administrators to assign by hand (not cancelled).
+  ride.driver = null;
+  ride.assignedByAdmin = false;
+  ride.status = "requested";
   ride.statusHistory = ride.statusHistory || [];
-  ride.statusHistory.push({ status: "cancelled", at: new Date().toISOString(), by: byRole, note: reason });
-  pushNotification(ride.passenger?._id || ride.passenger, "Ride cancelled", `No driver available: ${reason}`, ride._id);
-  return { ride: enrichFallbackRide(ride), reassigned: false };
+  ride.statusHistory.push({ status: "requested", at: new Date().toISOString(), by: byRole, note: `Driver declined: ${reason}. Waiting for an administrator to assign a driver.` });
+  pushNotification(ride.passenger?._id || ride.passenger, "Finding another driver", "Your driver could not take this ride. We are finding you another driver.", ride._id);
+  ride.adminAlertedAt = new Date().toISOString();
+  await notifyAdminsToAssign(ride, true, `the driver declined (${reason})${await noOtherNote()}.`);
+  return { ride: enrichFallbackRide(ride), reassigned: false, needsAdmin: true };
 };
 
 // ---- Access control helpers -------------------------------------------------
@@ -285,7 +372,7 @@ const isRideDriver = (user, ride) => !!user && !!driverIdOf(ride) && driverIdOf(
 const canViewRide = (user, ride) => !!user && (user.role === "admin" || isRidePassenger(user, ride) || isRideDriver(user, ride));
 
 // The trip code is shown only to the ride's passenger, and only while it is useful.
-const OTP_VISIBLE_STATUSES = ["accepted", "arrived", "picked_up"];
+const OTP_VISIBLE_STATUSES = ["assigned", "time_proposed", "accepted", "arrived", "picked_up"];
 
 // Returns a plain copy of a ride that is safe to send to `viewer`.
 const sanitizeRide = (ride, viewer) => {
@@ -293,6 +380,13 @@ const sanitizeRide = (ride, viewer) => {
   const plain = typeof ride.toObject === "function" ? ride.toObject() : { ...ride };
   const showOtp = viewer && isRidePassenger(viewer, plain) && OTP_VISIBLE_STATUSES.includes(plain.status);
   if (!showOtp) delete plain.otp;
+  // Dispatch bookkeeping is for administrators only; drivers keep their answer deadline (acceptBy).
+  if (!viewer || viewer.role !== "admin") { delete plain.skippedDrivers; delete plain.adminAlertedAt; delete plain.remindedAt; }
+  // Street ride: no passenger account; show the name and phone the driver typed.
+  if (plain.streetRide && !plain.passenger) {
+    const sp = plain.streetPassenger || {};
+    plain.passenger = { _id: "", name: sp.name || "Street passenger", phone: sp.phone || "", street: true };
+  }
   // "Allow drivers to call me" off: only the passenger and administrators see the number.
   if (plain.passenger && typeof plain.passenger === "object") {
     const pass = { ...plain.passenger };
@@ -317,5 +411,6 @@ module.exports = {
   dbReady, COMMISSION, PRICE_PER_KM, DEFAULT_RADIUS_KM,
   toCoordArray, haversineKm, isVerified, pushNotification, toDriverCard,
   findAvailableDriver, computeFinalFare, fareForRide, enrichFallbackRide, autoAssign,
-  finalizeRide, recomputeDriverStatsFallback, reassignOrCancel, driverShare,
+  finalizeRide, recomputeDriverStatsFallback, reassignOrCancel, driverShare, issueTripCode, matchNote, autoMatch, noOtherNote,
+  matchArgs, setAcceptBy, skipDriver, announceMatch, notifyAdminsToAssign, applyMatchedVehicle, ACCEPT_MINUTES,
 };

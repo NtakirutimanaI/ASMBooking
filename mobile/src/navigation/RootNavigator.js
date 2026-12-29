@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { NavigationContainer } from "@react-navigation/native";
-import { createStackNavigator } from "@react-navigation/stack";
+import { createStackNavigator, CardStyleInterpolators } from "@react-navigation/stack";
+import { PageShell } from "../components/PageShell";
 import { AuthProvider, useAuth } from "../context/AuthContext";
 import { AuthStack } from "./AuthStack";
 import { HeaderLogo } from "../components/BrandLogo";
@@ -23,9 +24,13 @@ import { DriverRegistrationScreen } from "../screens/driver/DriverRegistrationSc
 import { DriverTripScreen } from "../screens/driver/DriverTripScreen";
 import { DriverApplicationStatusScreen } from "../screens/driver/DriverApplicationStatusScreen";
 import { HamburgerButton } from "../components/HamburgerButton";
+import { passengerNavHeader, BRANDED_ROLES } from "../components/PassengerBrandBar";
 import { PolicyGate, PoliciesScreen } from "../components/policies/PolicyUI";
 import { MyBillsScreen } from "../screens/common/MyBillsScreen";
+import { DriverDocumentsScreen } from "../screens/driver/DriverDocumentsScreen";
+import { DriverStreetRideScreen } from "../screens/driver/DriverStreetRideScreen";
 import { themedNavigator, navigationTheme } from "../ui/navigation";
+import { setPalette } from "../theme/engine";
 import { useLanguage } from "../components/LanguageContext";
 import { ChatProvider } from "../context/ChatContext";
 import { ChatInboxScreen } from "../screens/common/ChatInboxScreen";
@@ -45,9 +50,13 @@ const LogoTitle = ({ children }) => (
   </View>
 );
 const Stack = themedNavigator(createStackNavigator());
+const CONTAINER_SCREENS = ["Auth", "DriverMain", "ClientMain", "Admin"];
 
 function AppContent() {
   const { user, loading } = useAuth();
+  // Driver accounts: only the passenger yellow, orange and black (theme/engine.js). Set before
+  // the screens below render, so every driver page picks it up.
+  setPalette(user?.role === "driver" ? "driver" : "default");
   // The opening screen stays up briefly when the app starts, even if sign-in is checked at once.
   const [opening, setOpening] = useState(true);
   useEffect(() => {
@@ -59,17 +68,24 @@ function AppContent() {
     return <SplashScreen />;
   }
 
-  const policies = <Stack.Screen name="Policies" component={PoliciesScreen} options={{ title: "Privacy & terms", headerShown: true }} />;
+  // Passengers: every page with a top bar shows the Home band (logo, "Welcome back," and the name).
+  const brandHeader = BRANDED_ROLES.includes(user?.role) ? { header: passengerNavHeader } : {};
+  const policies = <Stack.Screen name="Policies" component={PoliciesScreen} options={{ title: "Privacy & terms", headerShown: true, ...brandHeader }} />;
   // Messages (inbox) and a conversation: the same screens for passengers, drivers and administrators.
   const messaging = (
     <>
-      <Stack.Screen name="Messages" component={ChatInboxScreen} options={{ title: "Messages", headerShown: true }} />
+      <Stack.Screen name="Messages" component={ChatInboxScreen} options={{ title: "Messages", headerShown: true, ...brandHeader }} />
       <Stack.Screen name="ChatRoom" component={ChatRoomScreen} options={{ headerShown: false }} />
     </>
   );
   const nav = (
     // Passengers and drivers: the notifications bell on the right of every page with a top bar.
-    <Stack.Navigator screenOptions={{ headerShown: false, headerTitle: LogoTitle, ...(user && user.role !== "admin" ? { headerRight: () => <NotificationBell style={{ marginRight: 4 }} /> } : null) }}>
+    // Opening a page: the current page stays visible with the loader until the new page has its
+    // first content, then the new page fades in (components/PageShell.js). Pages that hold a
+    // whole navigator (the drawers, sign-in) are not wrapped.
+    <Stack.Navigator
+      screenLayout={({ route, children }) => (CONTAINER_SCREENS.includes(route.name) ? children : <PageShell>{children}</PageShell>)}
+      screenOptions={{ headerShown: false, headerTitle: LogoTitle, cardStyle: { backgroundColor: "transparent" }, detachPreviousScreen: false, cardStyleInterpolator: CardStyleInterpolators.forFadeFromCenter, ...(user && user.role !== "admin" ? { headerRight: () => <NotificationBell style={{ marginRight: 4 }} /> } : null) }}>
       {!user ? (
         <Stack.Screen name="Auth" component={AuthStack} />
       ) : user.role === "driver" && !isApprovedDriver(user) ? (
@@ -89,6 +105,8 @@ function AppContent() {
           {messaging}
           {policies}
           <Stack.Screen name="MyBills" component={MyBillsScreen} />
+          <Stack.Screen name="DriverDocuments" component={DriverDocumentsScreen} />
+          <Stack.Screen name="DriverStreetRide" component={DriverStreetRideScreen} />
           {/* Shared with passengers: one Settings and one Safety & support page for both. */}
           <Stack.Screen name="ClientSettings" component={ClientSettingsScreen} />
           <Stack.Screen name="ClientSafety" component={ClientSafetyScreen} />
@@ -110,7 +128,7 @@ function AppContent() {
           <Stack.Screen name="AirportShuttle" component={ClientAirportShuttleScreen} options={{ headerShown: false }} />
           <Stack.Screen name="ClientNotifications" component={ClientNotificationsScreen} options={{ headerShown: false }} />
           <Stack.Screen name="ClientEditProfile" component={ClientEditProfileScreen} options={{ headerShown: false }} />
-          <Stack.Screen name="ClientRideDetails" component={ClientRideDetailsScreen} options={{ title: "Ride details", headerLeft: () => <HamburgerButton />, headerShown: true }} />
+          <Stack.Screen name="ClientRideDetails" component={ClientRideDetailsScreen} options={{ title: "Ride details", headerLeft: () => <HamburgerButton />, headerShown: true, ...brandHeader }} />
           {policies}
           {/* Passengers: the page has its own header (receipts and bills). */}
           <Stack.Screen name="MyBills" component={MyBillsScreen} options={{ headerShown: false }} />

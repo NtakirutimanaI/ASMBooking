@@ -2,7 +2,11 @@ const mongoose = require("mongoose");
 
 const rideSchema = new mongoose.Schema(
   {
-    passenger: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    // Street rides (started by the driver for a passenger without the app) have no passenger
+    // account: streetPassenger keeps the name and phone the driver typed.
+    passenger: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: function () { return !this.streetRide; } },
+    streetRide: { type: Boolean, default: undefined },
+    streetPassenger: { name: { type: String, trim: true, maxlength: 80 }, phone: { type: String, trim: true, maxlength: 20 } },
     driver: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     pickup: {
       address: { type: String, required: true, trim: true },
@@ -35,6 +39,8 @@ const rideSchema = new mongoose.Schema(
     vehicleCategoryId: { type: String },
     categorySnapshot: {
       name: { type: String },
+      fixedFare: { type: Number }, // the category's fixed price at booking (per day for RENT)
+      service: { type: String },
       capacity: { type: Number },
       baseFare: { type: Number },
       pricePerKm: { type: Number },
@@ -45,6 +51,12 @@ const rideSchema = new mongoose.Schema(
     passengers: { type: Number, min: 1, max: 60 },
     vehicle: { type: String },
     assignedByAdmin: { type: Boolean, default: false },
+    // Automatic dispatch (utils/rideSweeper.js): the matched driver must accept by `acceptBy`;
+    // drivers who declined or did not answer are not offered this ride again.
+    acceptBy: { type: Date },
+    skippedDrivers: { type: [String], default: undefined },
+    adminAlertedAt: { type: Date }, // administrators told once that the ride needs them
+    remindedAt: { type: Date }, // pickup reminder sent
     status: {
       type: String,
       enum: ["requested", "assigned", "time_proposed", "accepted", "arrived", "picked_up", "in_progress", "completed", "cancelled"],
@@ -66,11 +78,16 @@ const rideSchema = new mongoose.Schema(
     // Trip start code: shown only to the passenger, verified when the driver starts the trip.
     // Excluded from queries by default; load explicitly with .select("+otp").
     otp: { type: String, select: false },
+    // End Trip by the driver: when, and how the fare was shared (utils/settlement.js).
+    settledAt: { type: Date },
+    settlement: { type: mongoose.Schema.Types.Mixed },
     pickupConfirmed: { type: Boolean, default: false },
     // Airport shuttle: flight number / arrival info typed by the passenger, for the driver.
     flightDetails: { type: String, trim: true, maxlength: [250, "Flight details can be at most 250 characters"] },
     // RENT: when the passenger gives the car back ("YYYY-MM-DD HH:MM"); the pickup time is requestedTime.
     rentalUntil: { type: String, trim: true, maxlength: 16 },
+    rentalDays: { type: Number, min: 1 }, // RENT with a price per day: the days charged
+    returnTrip: { type: Boolean, default: false }, // OUTSIDE KIGALI: there and back, charged twice
     ratedByPassenger: { type: Boolean, default: false },
     ratedByDriver: { type: Boolean, default: false },
     statusHistory: [
@@ -93,6 +110,8 @@ const rideSchema = new mongoose.Schema(
         amount: { type: Number, required: true, min: 0 },
         note: { type: String, trim: true, maxlength: 120 },
         receipt: { type: String }, // private file reference
+        placeId: { type: String }, // a known place with a fee set by administrators
+        airport: { type: Boolean },
         addedAt: { type: Date, default: Date.now },
         addedBy: { type: String },
         status: { type: String, enum: ["added", "removed"], default: "added" },

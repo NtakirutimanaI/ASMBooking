@@ -103,7 +103,7 @@ function Inbox() {
   const fresh = list.filter((n) => !n.read).length;
   return (
     <Card>
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
         <h2 className="text-base font-extrabold">Inbox</h2>
         <span className="text-sm text-slate-500">{fresh ? `${fresh} new` : "Ride updates and alerts"}</span>
         <div className="ml-auto flex gap-1">
@@ -118,14 +118,17 @@ function Inbox() {
         <ul className="divide-y divide-slate-100">
           {paged.rows.map((n) => (
             <li key={String(n._id)}>
-              <button type="button" disabled={!n.ride} onClick={() => navigate("/bookings")} className={`flex w-full items-start gap-3 px-1 py-3 text-left ${n.ride ? "hover:bg-[#F5F6F7]" : "cursor-default"}`}>
-                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#E0F0F4] text-[#00566C]"><Icon name="bell" size={17} /></span>
+              {/* One compact row: title and time on one line, the message on one line (full text on hover). */}
+              <button type="button" disabled={!n.ride} onClick={() => navigate("/bookings")} title={n.message || ""} className={`flex w-full items-center gap-2.5 px-1 py-1.5 text-left ${n.ride ? "hover:bg-[#F5F6F7]" : "cursor-default"}`}>
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#E0F0F4] text-[#00566C]"><Icon name="bell" size={14} /></span>
                 <span className="min-w-0 flex-1">
-                  <span className={`block text-sm ${n.read ? "font-semibold text-slate-700" : "font-extrabold text-slate-900"}`}>{n.title || "Notification"}</span>
-                  {n.message ? <span className="block text-sm text-slate-600">{n.message}</span> : null}
-                  <span className="text-xs text-slate-500">{when(n.createdAt)}</span>
+                  <span className="flex items-baseline gap-2">
+                    <span className={`min-w-0 flex-1 truncate text-sm ${n.read ? "font-semibold text-slate-700" : "font-extrabold text-slate-900"}`}>{n.title || "Notification"}</span>
+                    <span className="shrink-0 text-xs text-slate-500">{when(n.createdAt)}</span>
+                  </span>
+                  {n.message ? <span className="block truncate text-sm text-slate-600">{n.message}</span> : null}
                 </span>
-                {!n.read ? <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full bg-[#DC2626]" aria-label="New" /> : null}
+                {!n.read ? <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#DC2626]" aria-label="New" /> : null}
               </button>
             </li>
           ))}

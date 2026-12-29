@@ -32,7 +32,7 @@ async function chargesView(req, ride) {
     waitStops: (ride.waitStops || []).map((s) => ({ _id: String(s._id || ""), startedAt: s.startedAt, endedAt: s.endedAt || null })),
     parkingFees: (ride.parkingFees || []).map((e) => ({
       _id: String(e._id), amount: e.amount, note: e.note || "", addedAt: e.addedAt, status: e.status || "added",
-      removedReason: e.removedReason || "", receiptUrl: e.receipt ? fileLink(e.receipt, baseUrl(req)) : "",
+      removedReason: e.removedReason || "", placeId: e.placeId || "", airport: !!e.airport, receiptUrl: e.receipt ? fileLink(e.receipt, baseUrl(req)) : "",
     })),
   };
 }
@@ -86,28 +86,62 @@ exports.waitStop = asyncHandler(async (req, res) => {
 });
 
 // multipart: amount, note, receipt (photo, optional unless above the set amount)
+// Parking can be added from arrival at pickup, and after "Arrived at destination" until the
+// passenger pays (or the driver ends the trip).
+const PARKING_OPEN = ["arrived", "picked_up", "in_progress"];
+const parkingOpen = (ride) => PARKING_OPEN.includes(ride.status)
+  || (ride.status === "completed" && !ride.settledAt && !["paid", "processing"].includes(ride.paymentStatus));
+
+// A finished, unpaid ride whose parking changed: the fare is worked out again.
+async function refreshFinishedFare(ride) {
+  if (ride.status !== "completed" || ride.baseFare == null) return;
+  const charges = TC.computeWith(await TC.policyOf(ride), ride);
+  const oldShare = driverShare(Number(ride.fare), Number(ride.extraCharges?.parking?.fee || 0));
+  ride.extraCharges = { ...charges, at: new Date().toISOString(), adjusted: true };
+  ride.fare = Number(ride.baseFare) + charges.total;
+  if (ride.pricing?.final) { ride.pricing.final = { ...ride.pricing.final, parkingFee: charges.parking.fee, total: ride.fare }; if (typeof ride.markModified === "function") ride.markModified("pricing"); }
+  if (typeof ride.markModified === "function") ride.markModified("extraCharges");
+  // The driver's running total follows the change.
+  const diff = driverShare(ride.fare, charges.parking.fee) - oldShare;
+  const driverId = String(ride.driver?._id || ride.driver || "");
+  if (driverId && diff) {
+    if (dbReady()) await require("../models/Driver").updateOne({ user: driverId }, { $inc: { earnings: diff } }).catch(() => {});
+    else { const d = (state.users || []).find((u) => String(u._id) === driverId); if (d) d.earnings = Math.max(0, (d.earnings || 0) + diff); }
+  }
+}
+
+// The known parking places (fees set by administrators), for the driver's trip screen.
+exports.getParkingPlaces = asyncHandler(async (req, res) => res.json({ success: true, data: await TC.parkingPlaces() }));
+
 exports.addParking = asyncHandler(async (req, res) => {
   const ride = await driverRide(req, res);
-  if (!["arrived", "picked_up", "in_progress"].includes(ride.status)) fail(res, 400, "Parking can be added from arrival at pickup until the trip ends.");
+  if (!parkingOpen(ride)) fail(res, 400, ride.status === "completed" ? "This trip is already paid: parking can no longer be added." : "Parking can be added from arrival at pickup until the passenger pays.");
   const policy = await TC.policyOf(ride);
   const pk = policy.parking;
   if (!pk.enabled) fail(res, 400, "Parking fees are not charged to passengers. Ask an administrator to switch them on.");
-  const amount = Number(req.body?.amount);
+  const { places, allowOther } = await TC.parkingPlaces();
+  const placeId = String(req.body?.placeId || "");
+  const place = placeId ? places.find((p) => p.id === placeId) : null;
+  if (placeId && !place) fail(res, 400, "This parking place is not on the list. Choose another one.");
+  if (!place && !allowOther) fail(res, 400, "Choose the parking place from the list: its fee is set by DIRECT RIDE.");
+  const amount = place ? place.fee : Number(req.body?.amount);
   if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000 || Math.round(amount) !== amount) fail(res, 400, "Enter the parking amount in RWF (a whole number).");
   const active = (ride.parkingFees || []).filter((e) => e.status !== "removed");
   if (active.length >= pk.maxEntries) fail(res, 400, `A trip can have at most ${pk.maxEntries} parking fees.`);
   const total = active.reduce((s, e) => s + Number(e.amount || 0), 0);
   if (pk.maxPerTrip > 0 && total + amount > pk.maxPerTrip) fail(res, 400, `Parking for one trip is limited to ${rwf(pk.maxPerTrip)} (already ${rwf(total)}).`);
-  if (pk.receiptRequiredAbove > 0 && amount > pk.receiptRequiredAbove && !req.file) fail(res, 400, `Add a photo of the parking receipt for amounts above ${rwf(pk.receiptRequiredAbove)}.`);
-  const note = String(req.body?.note || "").replace(/[<>]/g, "").trim().slice(0, 120);
+  // A listed place has a known fee: no receipt is needed.
+  if (!place && pk.receiptRequiredAbove > 0 && amount > pk.receiptRequiredAbove && !req.file) fail(res, 400, `Add a photo of the parking receipt for amounts above ${rwf(pk.receiptRequiredAbove)}.`);
+  const note = place ? place.name : String(req.body?.note || "").replace(/[<>]/g, "").trim().slice(0, 120);
   const receipt = req.file ? await storePrivate(req.file, "parking", "parking receipt", { allowPdf: false }) : undefined;
-  const entry = { amount, note, receipt, addedAt: now(), addedBy: String(req.user.id), status: "added" };
+  const entry = { amount, note, receipt, addedAt: now(), addedBy: String(req.user.id), status: "added", ...(place ? { placeId: place.id, airport: !!place.airport } : {}) };
   if (!dbReady()) entry._id = makeId("prk");
   ride.parkingFees = ride.parkingFees || [];
   ride.parkingFees.push(entry);
   if (!ride.chargePolicy) ride.chargePolicy = policy;
+  await refreshFinishedFare(ride);
   await save(ride);
-  pushNotification(passengerIdOf(ride), "Parking fee added", `Your driver paid ${rwf(amount)} for parking${note ? ` (${note})` : ""}. It will be added to your fare.`, ride._id);
+  pushNotification(passengerIdOf(ride), "Parking fee added", `${rwf(amount)} parking${note ? ` (${note})` : ""} was added to your fare.${ride.status === "completed" ? ` New total: ${rwf(ride.fare)}.` : ""}`, ride._id);
   res.status(201).json({ success: true, data: out(req, ride) });
 });
 
@@ -120,9 +154,10 @@ function removeEntry(ride, entryId, by, reason) {
 
 exports.removeParking = asyncHandler(async (req, res) => {
   const ride = await driverRide(req, res);
-  if (!["arrived", "picked_up", "in_progress"].includes(ride.status)) fail(res, 400, "Parking fees can be changed only before the trip ends.");
+  if (!parkingOpen(ride)) fail(res, 400, "Parking fees can be changed only until the passenger pays.");
   const e = removeEntry(ride, req.params.entryId, req.user.id, "Removed by the driver");
   if (!e) fail(res, 404, "Parking fee not found");
+  await refreshFinishedFare(ride);
   await save(ride);
   pushNotification(passengerIdOf(ride), "Parking fee removed", `The parking fee of ${rwf(e.amount)} was removed from your trip.`, ride._id);
   res.json({ success: true, data: out(req, ride) });
@@ -148,21 +183,8 @@ exports.adminRemoveParking = asyncHandler(async (req, res) => {
   if (reason.length < 3) fail(res, 400, "Give a reason (sent to the passenger and the driver).");
   const e = removeEntry(ride, req.params.entryId, req.user.id, reason);
   if (!e) fail(res, 404, "Parking fee not found");
-  if (ride.status === "completed" && ride.baseFare != null) {
-    const charges = TC.computeWith(await TC.policyOf(ride), ride);
-    const oldShare = driverShare(Number(ride.fare), Number(ride.extraCharges?.parking?.fee || 0));
-    ride.extraCharges = { ...charges, at: new Date().toISOString(), adjusted: true };
-    ride.fare = Number(ride.baseFare) + charges.total;
-    if (ride.pricing?.final) { ride.pricing.final = { ...ride.pricing.final, parkingFee: charges.parking.fee, total: ride.fare }; if (typeof ride.markModified === "function") ride.markModified("pricing"); }
-    if (typeof ride.markModified === "function") ride.markModified("extraCharges");
-    // The driver's running total follows the change.
-    const diff = driverShare(ride.fare, charges.parking.fee) - oldShare;
-    const driverId = String(ride.driver?._id || ride.driver || "");
-    if (driverId && diff) {
-      if (dbReady()) await require("../models/Driver").updateOne({ user: driverId }, { $inc: { earnings: diff } }).catch(() => {});
-      else { const d = (state.users || []).find((u) => String(u._id) === driverId); if (d) d.earnings = Math.max(0, (d.earnings || 0) + diff); }
-    }
-  }
+  if (ride.settledAt) fail(res, 409, "The driver already ended this trip.");
+  await refreshFinishedFare(ride);
   await save(ride);
   const msg = `A parking fee of ${rwf(e.amount)} was removed from the trip. Reason: ${reason}.${ride.status === "completed" ? ` New fare: ${rwf(ride.fare)}.` : ""}`;
   pushNotification(passengerIdOf(ride), "Parking fee removed", msg, ride._id);

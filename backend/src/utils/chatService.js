@@ -72,6 +72,17 @@ async function loadUsers(ids) {
 
 const avatarOf = (u) => (u && (u.profileImage || u.documents?.profileImage)) || null;
 
+// The photo shown for "DIRECT RIDE Support": an administrator's profile photo, if one was added.
+async function supportPhoto() {
+  if (!dbReady()) {
+    const withPhoto = (state.users || []).filter((u) => u.role === "admin" && avatarOf(u));
+    withPhoto.sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
+    return withPhoto.length ? avatarOf(withPhoto[0]) : null;
+  }
+  const a = await User.findOne({ role: "admin", profileImage: T({ $nin: [null, ""] }) }).sort({ updatedAt: -1 }).select("profileImage").lean();
+  return a?.profileImage || null;
+}
+
 // What one user may see about another. Phone and e-mail only for administrators.
 function profileFor(u, viewer, extra = {}) {
   if (!u) return null;
@@ -95,7 +106,7 @@ function profileFor(u, viewer, extra = {}) {
 
 // How a message sender is shown: administrators appear as "DIRECT RIDE Support" to passengers and drivers.
 function senderFor(u, senderId, senderRole, viewer) {
-  if (senderRole === "admin" && viewer.role !== "admin") return { _id: "support", name: SUPPORT_NAME, role: "admin", avatar: null, support: true };
+  if (senderRole === "admin" && viewer.role !== "admin") return { _id: "support", name: SUPPORT_NAME, role: "admin", avatar: avatarOf(u), support: true };
   if (!u) return { _id: String(senderId), name: ROLE_LABEL[senderRole] || "User", role: senderRole, avatar: null };
   return { _id: String(u._id), name: u.name || ROLE_LABEL[u.role] || "User", role: u.role, avatar: avatarOf(u) };
 }
@@ -491,19 +502,20 @@ async function describeConversations(user, convs) {
   const peopleIds = convs.flatMap((c) => [...c.participants, c.user].filter(Boolean));
   const users = await loadUsers(peopleIds);
   const admins = await adminIds();
+  const supportAvatar = user.role === "admin" ? null : await supportPhoto();
 
-  return convs.map((c) => describeOne(user, c, { ride: rides.get(c._id), users, admins, unread: unread.get(c._id) || 0, last: lastMsgs.get(c._id) }))
+  return convs.map((c) => describeOne(user, c, { ride: rides.get(c._id), users, admins, supportAvatar, unread: unread.get(c._id) || 0, last: lastMsgs.get(c._id) }))
     .sort((a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0));
 }
 
-function describeOne(user, c, { ride, users, admins, unread = 0, last }) {
+function describeOne(user, c, { ride, users, admins, unread = 0, last, supportAvatar = null }) {
   const uid = String(user.id);
   let counterpart;
   let members = [];
   if (c.type === "support") {
     counterpart = user.role === "admin"
       ? profileFor(users.get(c.user), user)
-      : { _id: "support", name: SUPPORT_NAME, role: "admin", roleLabel: "Customer support", avatar: null, support: true, online: supportOnline(admins), lastSeen: null };
+      : { _id: "support", name: SUPPORT_NAME, role: "admin", roleLabel: "Customer support", avatar: supportAvatar, support: true, online: supportOnline(admins), lastSeen: null };
   } else {
     const rs = rideSummary(ride);
     members = c.participants.map((id) => profileFor(users.get(id), user)).filter(Boolean);
@@ -542,7 +554,8 @@ async function describeConversation(user, conv, ride) {
   const users = await loadUsers([...conv.participants, conv.user].filter(Boolean));
   const admins = await adminIds();
   const unreadCount = (await describeConversations(user, [conv]))[0]?.unread || 0;
-  return describeOne(user, conv, { ride: ride === undefined ? await findRide(conv.ride) : ride, users, admins, unread: unreadCount });
+  const supportAvatar = user.role === "admin" ? null : await supportPhoto();
+  return describeOne(user, conv, { ride: ride === undefined ? await findRide(conv.ride) : ride, users, admins, unread: unreadCount, supportAvatar });
 }
 
 async function unreadTotal(user) {

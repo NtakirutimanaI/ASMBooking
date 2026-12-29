@@ -7,6 +7,8 @@ import { useChat } from "../chat/ChatContext";
 import { Avatar, EMOJIS, Ticks, TypingDots, dayLabel, laterStatus, lastSeenText, listTime, timeOf } from "../chat/ChatParts";
 import { Badge, Button, Empty, Modal, Pager, usePaged } from "../components/ui";
 import Icon from "../components/Icon";
+import Complaints from "./Support";
+import PageWelcome from "../components/PageWelcome";
 
 const MAX_TEXT = 2000;
 const TYPING_SAFETY_MS = 8000;
@@ -19,6 +21,8 @@ function mergeMessages(prev, incoming) {
   });
   return [...byId.values()].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
 }
+
+const MESSAGE_TABS = [["chats", "Chats", "chat", "/messages?tab=chats"], ["complaints", "Complaints", "headset", "/messages?tab=complaints"]];
 
 export default function Messages() {
   const { id } = useParams();
@@ -37,14 +41,36 @@ export default function Messages() {
       .catch((e) => setOpening(e.message || "Could not open this conversation"));
   }, [params, navigate]);
 
+  // Two tabs: chats, and complaints (lost items, accidents, disputes).
+  const complaints = params.get("tab") === "complaints";
+  // Opened from the sidebar (no tab, no conversation): none selected, the animated page icon instead.
+  const welcome = !id && !params.get("tab") && !params.get("ride") && !params.get("user");
+  const tabs = (
+    <div className="flex items-center gap-1" role="tablist">
+      {MESSAGE_TABS.map(([k, label, icon, to]) => {
+        const on = !welcome && (k === "complaints") === complaints;
+        return (
+          <button key={k} type="button" role="tab" aria-selected={on} onClick={() => navigate(to)} data-testid={`messages-tab-${k}`}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-bold ${on ? "bg-[#00566C] text-white" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"}`}>
+            <Icon name={icon} size={15} />{label}
+          </button>
+        );
+      })}
+    </div>
+  );
+  if (complaints) return <div className="space-y-3">{tabs}<Complaints /></div>;
+  if (welcome) return <div className="space-y-3">{tabs}<PageWelcome icon="chat" title="Messages" text="Chat with passengers and drivers, or handle complaints such as lost items, accidents and disputes." /></div>;
+
   return (
-    <div className="flex h-[calc(100vh-7.5rem)] min-h-[480px] overflow-hidden rounded-xl border border-slate-200 bg-white lg:h-[calc(100vh-3rem)]">
+    <div className="space-y-2">
+    {tabs}
+    <div className="flex h-[calc(100vh-7.75rem)] min-h-[420px] overflow-hidden rounded-xl border border-slate-200 bg-white lg:h-[calc(100vh-8.75rem)]">
       <div className={`${id ? "hidden md:flex" : "flex"} w-full flex-col border-r border-slate-200 md:w-80 xl:w-96`}>
         <Inbox activeId={id} />
       </div>
       <div className={`${id ? "flex" : "hidden md:flex"} min-w-0 flex-1 flex-col`}>
         {opening ? <div className="m-auto max-w-sm p-6 text-center text-sm text-red-600">{opening}</div>
-          : id ? <Room key={id} conversationId={id} onBack={() => navigate("/messages")} />
+          : id ? <Room key={id} conversationId={id} onBack={() => navigate("/messages?tab=chats")} />
             : (
               <div className="dr-chat-wall m-auto flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center">
                 <img src="/direct_ride.png" alt="" className="h-16 w-16 object-contain opacity-80" />
@@ -53,6 +79,7 @@ export default function Messages() {
               </div>
             )}
       </div>
+    </div>
     </div>
   );
 }
@@ -118,7 +145,7 @@ function Inbox({ activeId }) {
       .filter((c) => !q || [c.title, c.counterpart?.name, c.ride?.ref, ...(c.members || []).map((m) => m.name)].some((v) => String(v || "").toLowerCase().includes(q)))
       .sort((a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0));
   }, [items, search, filter]);
-  const paged = usePaged(shown, { size: 10, resetKey: `${search}|${filter}` });
+  const paged = usePaged(shown, { resetKey: `${search}|${filter}` });
   const unreadChats = items.filter((c) => c.unread > 0).length;
 
   return (
@@ -163,7 +190,7 @@ function Inbox({ activeId }) {
               key={c._id}
               type="button"
               onClick={() => navigate(`/messages/${c._id}`)}
-              className={`flex w-full items-center gap-3 border-b border-slate-100 px-3 py-2.5 text-left transition-colors ${activeId === c._id ? "bg-[#E0F0F4]" : unread ? "bg-[#F5F6F7] hover:bg-[#E0F0F4]/60" : "hover:bg-slate-50"}`}
+              className={`flex w-full items-center gap-3 border-b border-slate-100 px-3 py-2.5 text-left transition-colors ${c.type === "support" ? "border-l-4 border-l-red-600 " : ""}${activeId === c._id ? "bg-[#E0F0F4]" : unread ? "bg-[#F5F6F7] hover:bg-[#E0F0F4]/60" : "hover:bg-slate-50"}`}
             >
               {c.type === "ride" && c.members?.length > 1 ? (
                 <div className="relative h-11 w-11 shrink-0">
@@ -176,9 +203,11 @@ function Inbox({ activeId }) {
                   <p className={`min-w-0 flex-1 truncate text-sm ${unread ? "font-extrabold text-slate-900" : "font-semibold text-slate-800"}`}>{c.title}</p>
                   <span className={`shrink-0 text-[11px] ${unread ? "font-bold text-[#00566C]" : "text-slate-400"}`}>{listTime(c.lastMessageAt)}</span>
                 </div>
-                <p className="truncate text-[11px] font-semibold text-[#00566c]">
-                  {c.type === "ride" ? `Ride chat${c.ride?.ref ? ` · ${c.ride.ref}` : ""}` : `Support · ${c.counterpart?.roleLabel || ""}`}
-                </p>
+                {c.type === "ride" ? (
+                  <p className="truncate text-[11px] font-semibold text-[#00566c]">{`Ride chat${c.ride?.ref ? ` · ${c.ride.ref}` : ""}`}</p>
+                ) : (
+                  <p className="truncate text-[11px] font-semibold text-red-600"><span className="mr-1 rounded bg-red-600 px-1.5 py-px text-[10px] font-black text-white">SUPPORT</span>{c.counterpart?.roleLabel || ""}</p>
+                )}
                 <div className="flex items-center gap-2">
                   {t ? (
                     <p className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-xs font-bold text-[#00566C]"><TypingDots small /> {t} is typing…</p>
@@ -189,7 +218,7 @@ function Inbox({ activeId }) {
                       <span className="truncate">{lm?.text || ""}</span>
                     </p>
                   )}
-                  {unread ? <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#F5A800] px-1.5 text-[11px] font-black text-[#003D50]">{c.unread > 99 ? "99+" : c.unread}</span> : null}
+                  {unread ? <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#EBBD3D] px-1.5 text-[11px] font-black text-[#003D50]">{c.unread > 99 ? "99+" : c.unread}</span> : null}
                 </div>
               </div>
             </button>
@@ -207,7 +236,7 @@ function UserPicker({ onClose, onPick }) {
   const [q, setQ] = useState("");
   useEffect(() => { getUsers().then((r) => setUsers((r.data || []).filter((u) => u.role === "passenger" || u.role === "driver"))).catch(() => setUsers([])); }, []);
   const list = (users || []).filter((u) => !q.trim() || [u.name, u.email, u.phone].some((v) => String(v || "").toLowerCase().includes(q.trim().toLowerCase())));
-  const paged = usePaged(list, { size: 10, resetKey: q });
+  const paged = usePaged(list, { resetKey: q });
   return (
     <Modal title="New message" subtitle="Message a passenger or driver as DIRECT RIDE Support" onClose={onClose}>
       <label className="mb-3 flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2">
@@ -440,7 +469,7 @@ function Room({ conversationId, onBack }) {
             <button type="button" onClick={() => setInfo((v) => !v)} className="min-w-0 flex-1 text-left">
               <p className="truncate text-sm font-extrabold text-slate-900">{conv.title}</p>
               <p className={`truncate text-xs ${typingNames.length ? "font-bold text-[#00566C]" : cp?.online && !group ? "text-green-700" : "text-slate-500"}`}>{subtitle}</p>
-              <p className="truncate text-[11px] font-bold text-[#00566c]">
+              <p className={`truncate text-[11px] font-bold ${group ? "text-[#00566c]" : "text-red-600"}`}>
                 {[group ? "Ride chat" : `Support · ${cp?.roleLabel || ""}`, conv.ride?.ref, conv.ride?.category, conv.ride?.plate].filter(Boolean).join(" · ")}
               </p>
             </button>
@@ -456,7 +485,13 @@ function Room({ conversationId, onBack }) {
             {loadingMore ? <p className="py-2 text-center text-xs text-slate-500">Loading earlier messages…</p> : null}
             {!loading && !rows.length ? (
               <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
-                <Avatar person={cp} size={56} />
+                <span className="dr-pop-in relative flex h-24 w-24 items-center justify-center" aria-hidden="true">
+                  <span className="dr-ring absolute inset-4 rounded-full border-2 border-[#00566C]" />
+                  <span className="dr-ring dr-ring2 absolute inset-4 rounded-full border-2 border-[#EBBD3D]" />
+                  <span className="dr-orbit absolute inset-0"><span className="absolute left-1/2 top-0.5 h-2.5 w-2.5 -translate-x-1/2 rounded-full bg-[#EBBD3D] shadow" /></span>
+                  <span className="dr-orbit dr-orbit2 absolute inset-2"><span className="absolute bottom-0 left-1/2 h-2 w-2 -translate-x-1/2 rounded-full bg-[#16A34A]" /></span>
+                  <span className="dr-float relative rounded-full ring-4 ring-[#FFE3A3]"><Avatar person={cp} size={56} /></span>
+                </span>
                 <p className="text-sm font-extrabold text-slate-800">No messages yet</p>
                 <p className="max-w-xs text-xs text-slate-500">Messages are delivered instantly: ✓ sent, ✓✓ delivered, green ✓✓ read.</p>
               </div>
@@ -563,6 +598,7 @@ function Row({ label, value, href }) {
 }
 
 function InfoPanel({ conv, onClose, onPhoto }) {
+  const [emailTo, setEmailTo] = useState(null);
   const people = conv.type === "ride" ? conv.members || [] : [conv.counterpart];
   const ride = conv.ride;
   return (
@@ -586,6 +622,7 @@ function InfoPanel({ conv, onClose, onPhoto }) {
               </div>
               <Row label="Phone" value={p.phone} href={p.phone ? `tel:${p.phone}` : null} />
               <Row label="Email" value={p.email} href={p.email ? `mailto:${p.email}` : null} />
+              {p.email ? <Button variant="secondary" icon="mail" onClick={() => setEmailTo(p)}>Send email</Button> : null}
               {p.role === "driver" ? (
                 <>
                   <Row label="Vehicle" value={[v.category || v.type, v.model, v.color].filter(Boolean).map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(" · ")} />
@@ -607,7 +644,37 @@ function InfoPanel({ conv, onClose, onPhoto }) {
           </div>
         ) : null}
       </div>
+      {emailTo ? <EmailComposer to={emailTo} onClose={() => setEmailTo(null)} /> : null}
     </aside>
   );
 }
 
+
+// An email from DIRECT RIDE support to one user, sent by the server (as in the admin app).
+function EmailComposer({ to, onClose }) {
+  const [subject, setSubject] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const send = async () => {
+    if (!subject.trim() || !message.trim()) { setMsg("Write a subject and a message."); return; }
+    setBusy(true); setMsg("");
+    try { await chatApi.sendEmail(to._id, subject.trim(), message.trim()); setMsg(`Email sent to ${to.email}.`); setSubject(""); setMessage(""); }
+    catch (e) { setMsg(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={`Email ${to.name}`} subtitle={to.email} onClose={onClose}
+      footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose}>Close</Button><Button icon="send" onClick={send} disabled={busy}>{busy ? "Sending…" : "Send email"}</Button></div>}>
+      <div className="space-y-3">
+        <label className="block text-sm"><span className="font-semibold">Subject</span>
+          <input value={subject} maxLength={120} onChange={(e) => setSubject(e.target.value)} placeholder="e.g. About your trip on 25 December" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#00566C]" />
+        </label>
+        <label className="block text-sm"><span className="font-semibold">Message</span>
+          <textarea value={message} maxLength={3000} rows={7} onChange={(e) => setMessage(e.target.value)} placeholder="e.g. Hello, we have looked into your request and…" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#00566C]" />
+        </label>
+        <p className="text-xs text-slate-500">Signed “DIRECT RIDE support”. Replies go to the support email set in Settings.</p>
+        {msg ? <p className="text-sm text-slate-700" role="status">{msg}</p> : null}
+      </div>
+    </Modal>
+  );
+}

@@ -8,7 +8,9 @@
 // Charges are worked out from times recorded on the ride:
 //   - pickup waiting: from "arrived" to "picked_up"/"in_progress" in the status history,
 //   - stop waiting: ride.waitStops [{ startedAt, endedAt }], started and ended by the driver,
-//   - parking: ride.parkingFees [{ amount, note, receipt }], added by the driver (paid at cost).
+//   - parking: ride.parkingFees [{ amount, note, receipt, placeId }], added by the driver (paid at
+//     cost). Known places (e.g. the airport) have a fee set by administrators: the driver picks
+//     the place and its fee is used. Another amount is allowed only if administrators allow it.
 const mongoose = require("mongoose");
 const Setting = require("../models/Setting");
 const { state } = require("./fallbackStore");
@@ -20,7 +22,13 @@ const httpError = (status, message, code) => Object.assign(new Error(message), {
 const DEFAULTS = () => ({
   pickupWaiting: { enabled: false, freeMinutes: 5, feePerMinute: 100, maxMinutes: 60 },
   stopWaiting: { enabled: false, freeMinutes: 3, feePerMinute: 100, maxMinutes: 120 },
-  parking: { enabled: false, maxPerTrip: 10000, maxEntries: 5, receiptRequiredAbove: 2000 },
+  parking: {
+    enabled: false, maxPerTrip: 10000, maxEntries: 5, receiptRequiredAbove: 2000,
+    // Drivers may also type an amount for a place not on the list (with the receipt rule).
+    allowOther: false,
+    // Known parking places and their fee. A place with fee 0 is not offered to drivers yet.
+    places: [{ id: "airport", name: "Kigali International Airport", fee: 0, airport: true }],
+  },
   // Optional per vehicle category (by key): { pickupFeePerMinute, stopFeePerMinute }. Empty = default.
   categories: {},
 });
@@ -32,6 +40,28 @@ const num = (v, label, min, max, { integer = false } = {}) => {
   }
   return n;
 };
+
+const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "place";
+function cleanPlaces(list) {
+  if (!Array.isArray(list)) throw httpError(400, "Parking places must be a list.");
+  if (list.length > 50) throw httpError(400, "At most 50 parking places.");
+  const seen = new Set();
+  return list.map((p, i) => {
+    const name = String(p?.name || "").replace(/[<>]/g, "").trim().slice(0, 80);
+    if (name.length < 2) throw httpError(400, `Parking place ${i + 1}: enter its name.`);
+    const fee = num(p?.fee, `Parking fee for ${name}`, 0, 1000000, { integer: true });
+    let id = /^[a-z0-9-]{1,40}$/.test(String(p?.id || "")) ? String(p.id) : slug(name);
+    while (seen.has(id)) id = `${id.slice(0, 34)}-${Math.random().toString(36).slice(2, 6)}`;
+    seen.add(id);
+    return { id, name, fee, airport: !!p?.airport };
+  });
+}
+
+// The parking places drivers can pick (fee set), for the trip screen.
+async function parkingPlaces() {
+  const pk = (await getSettings()).parking;
+  return { places: (pk.places || []).filter((p) => p.fee > 0), allowOther: !!pk.allowOther };
+}
 
 function clean(input = {}, current = DEFAULTS()) {
   const src = { ...current, ...input };
@@ -63,6 +93,8 @@ function clean(input = {}, current = DEFAULTS()) {
       maxPerTrip: num(pk.maxPerTrip, "Parking: maximum per trip", 0, 1000000),
       maxEntries: num(pk.maxEntries, "Parking: maximum entries per trip", 1, 20, { integer: true }),
       receiptRequiredAbove: num(pk.receiptRequiredAbove, "Parking: receipt required above", 0, 1000000),
+      allowOther: !!pk.allowOther,
+      places: cleanPlaces(pk.places),
     },
     categories,
   };
@@ -161,4 +193,4 @@ function computeWith(policy, ride, now = new Date()) {
 
 async function compute(ride, now) { return computeWith(await policyOf(ride), ride, now); }
 
-module.exports = { DEFAULTS, getSettings, saveSettings, policyFor, policyForBooking, policyOf, computeWith, compute, httpError };
+module.exports = { parkingPlaces, DEFAULTS, getSettings, saveSettings, policyFor, policyForBooking, policyOf, computeWith, compute, httpError };

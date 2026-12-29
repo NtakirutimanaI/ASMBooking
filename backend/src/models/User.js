@@ -65,6 +65,8 @@ const userSchema = new mongoose.Schema(
     accountStatus: { type: String, enum: ["active", "deactivated", "deleted"], default: "active" },
     // In-app wallet (RWF). Changed only through the wallet helpers, which keep a transaction log.
     walletBalance: { type: Number, default: 0, min: 0 },
+    // Drivers: money owed to DIRECT RIDE from cash trips ("debt"), cleared by debt payments.
+    cashDebt: { type: Number, default: 0, min: 0 },
     deactivatedAt: { type: Date },
     deletedAt: { type: Date },
     plateNumber: { type: String, trim: true, maxlength: 30 },

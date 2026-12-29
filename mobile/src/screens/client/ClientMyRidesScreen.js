@@ -7,12 +7,15 @@ import { StatusBar } from "../../ui/statusBar";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import MaterialCommunityIcons from "../../ui/icons";
 import { Colors } from "../../theme/colors";
-import { getMyRides, cancelRide, createRating, rebookRide, rescheduleRide } from "../../services/api";
+import { getMyRides, cancelRide, rebookRide, rescheduleRide } from "../../services/api";
+import { RateTripForm } from "../../components/RateTrip";
 import { PayRideSheet } from "../../components/payments/PaymentUI";
 import { PAYMENT_STATUS_LABEL, methodLabel } from "../../constants/payments";
 import { useLanguage } from "../../components/LanguageContext";
 import { Pager, usePaged } from "../../components/Pager";
 import { pickRideTime, scheduledDate } from "../../utils/rideTime";
+import { BrandLoader } from "../../components/BrandLoader";
+import { Skeleton } from "../../components/Motion";
 
 const GREY = "#7A868C";
 const ACTIVE = ["requested", "accepted", "assigned", "arrived", "picked_up", "in_progress"];
@@ -72,8 +75,6 @@ export function ClientMyRidesScreen() {
   const [filter, setFilter] = useState("all");
   const [ratingModal, setRatingModal] = useState(null);
   const [payRide, setPayRide] = useState(null);
-  const [stars, setStars] = useState(5);
-  const [comment, setComment] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -129,20 +130,6 @@ export function ClientMyRidesScreen() {
     Linking.openURL(`tel:${String(phone).replace(/[^\d+]/g, "")}`).catch(() => Alert.alert(t("Call driver"), phone));
   };
 
-  const submitRating = async () => {
-    if (!ratingModal) return;
-    const n = parseInt(stars, 10);
-    if (!n || n < 1 || n > 5) { Alert.alert(t("Rate your driver"), t("Choose 1 to 5 stars.")); return; }
-    try {
-      await createRating({ rideId: ratingModal.rideId, toUserId: ratingModal.driverId, stars: n, comment });
-      setRatingModal(null); setComment(""); setStars(5);
-      Alert.alert(t("Thank you"), t("Your rating was sent."));
-      load();
-    } catch (e) {
-      Alert.alert(t("Rate your driver"), e.message || t("Could not send your rating."));
-    }
-  };
-
   const renderItem = ({ item }) => {
     const id = idOf(item);
     const status = String(item.status || "").toLowerCase();
@@ -188,6 +175,7 @@ export function ClientMyRidesScreen() {
         {paid ? <Text style={styles.paid} keepColor>✓ {t("Paid")}</Text> : null}
         {item.flightDetails ? <Text style={styles.meta} numberOfLines={1}>✈ {item.flightDetails}</Text> : null}
         {item.rentalUntil ? <Text style={styles.meta} numberOfLines={1}>{t("Rental until {0}", { 0: item.rentalUntil })}</Text> : null}
+        {item.returnTrip ? <Text style={styles.meta} numberOfLines={1}>{t("Return Trip")}</Text> : null}
         {item.paymentError && !paid ? <Text style={styles.payError} numberOfLines={2}>{item.paymentError}</Text> : null}
 
         {driver?.name ? (
@@ -220,7 +208,7 @@ export function ClientMyRidesScreen() {
               </TouchableOpacity>
             ) : null}
             {canRate ? (
-              <TouchableOpacity onPress={() => { setRatingModal({ rideId: id, driverId: String(driverId) }); setStars(5); setComment(""); }} style={[styles.btn, styles.btnLine]} accessibilityRole="button" testID={`booking-rate-${id}`}>
+              <TouchableOpacity onPress={() => { setRatingModal({ rideId: id, driverId: String(driverId), driverName: driver?.name }); }} style={[styles.btn, styles.btnLine]} accessibilityRole="button" testID={`booking-rate-${id}`}>
                 <MaterialCommunityIcons name="star-outline" size={16} color={Colors.primary} />
                 <Text style={styles.btnLineText} keepColor>{t("Rate")}</Text>
               </TouchableOpacity>
@@ -268,7 +256,7 @@ export function ClientMyRidesScreen() {
       </View>
 
       {loading ? (
-        <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} />
+        <Skeleton rows={4} style={{ padding: 14 }} />
       ) : (
         <FlatList
           data={paged.rows}
@@ -294,19 +282,11 @@ export function ClientMyRidesScreen() {
       <Modal visible={!!ratingModal} transparent animationType="fade" onRequestClose={() => setRatingModal(null)}>
         <View style={styles.modalBg}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{t("Rate your driver")}</Text>
-            <View style={styles.starRow}>
-              {[1, 2, 3, 4, 5].map((s) => (
-                <TouchableOpacity key={s} onPress={() => setStars(s)} style={styles.starBtn} accessibilityRole="button" accessibilityLabel={`${s}`}>
-                  <MaterialCommunityIcons name={s <= stars ? "star" : "star-outline"} size={36} color={s <= stars ? Colors.accent : "#C5CCD0"} />
-                </TouchableOpacity>
-              ))}
-            </View>
-            <TextInput style={styles.modalInput} value={comment} onChangeText={setComment} placeholder={t("How was your trip? (optional)")} placeholderTextColor="#9AA5AB" multiline textAlignVertical="top" />
-            <View style={styles.modalActions}>
-              <TouchableOpacity onPress={() => setRatingModal(null)} style={[styles.btn, styles.btnLine, styles.flex]}><Text style={styles.btnLineText} keepColor>{t("Close")}</Text></TouchableOpacity>
-              <TouchableOpacity onPress={submitRating} style={[styles.btn, styles.btnMain, styles.flex]}><Text style={styles.btnMainText} keepColor>{t("Send")}</Text></TouchableOpacity>
-            </View>
+            {ratingModal ? (
+              <RateTripForm compact ride={{ _id: ratingModal.rideId, driver: { _id: ratingModal.driverId, name: ratingModal.driverName } }}
+                onClose={() => setRatingModal(null)}
+                onDone={() => { setRatingModal(null); Alert.alert(t("Thank you"), t("Your rating was sent.")); load(); }} />
+            ) : null}
           </View>
         </View>
       </Modal>

@@ -11,10 +11,11 @@ import * as ImagePicker from "expo-image-picker";
 import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
 import {
-  getAdminDrivers, getAdminDriver, getAdminDriverOptions, createAdminDriver, updateAdminDriver, uploadAdminDriverDocument,
+  getAdminDrivers, getAdminDriver, getAdminDriverOptions, createAdminDriver, updateAdminDriver, uploadAdminDriverDocument, reviewAdminDriverDocument,
   submitAdminDriver, reviewAdminDriver, setAdminDriverStatus,
 } from "../../services/api";
 import { Pager, usePaged } from "../../components/Pager";
+import { BrandLoader } from "../../components/BrandLoader";
 
 // Same pill colours as the rest of the app: amber waiting, teal to fix, green done, red stopped.
 const VERIFY = {
@@ -136,7 +137,7 @@ export function AdminDriversScreen({ navigation }) {
       </View>
 
       {error ? <Text style={s.error}>{error}</Text> : null}
-      {loading ? <View style={s.center}><ActivityIndicator color={Colors.primary} /></View> : (
+      {loading ? <BrandLoader /> : (
         <FlatList
           contentContainerStyle={s.list}
           data={paged.rows}
@@ -218,6 +219,8 @@ function DriverDetail({ id, onClose, onChanged, onEdit, onMessage }) {
   const [decision, setDecision] = useState("approve");
   const [reason, setReason] = useState("");
   const [marks, setMarks] = useState({});
+  // Approve / Reject one document on its own (outside a full application review).
+  const [rejecting, setRejecting] = useState({}); // key -> note being typed
   const [suspendReason, setSuspendReason] = useState("");
   const [askSuspend, setAskSuspend] = useState(false);
 
@@ -241,6 +244,13 @@ function DriverDetail({ id, onClose, onChanged, onEdit, onMessage }) {
     if (img) await run(`doc-${key}`, () => uploadAdminDriverDocument(id, key, img), `${label} uploaded.`);
   };
 
+  const reviewDoc = async (key, label, status) => {
+    const note = String(rejecting[key] || "").trim();
+    if (status === "rejected" && note.length < 3) { Alert.alert("Reason needed", "Say why the document is not accepted."); return; }
+    const done = await run(`rev-${key}`, () => reviewAdminDriverDocument(id, key, status, note), status === "approved" ? `${label} approved. The driver was notified.` : `${label} not accepted. The driver was asked for a new one.`);
+    if (done) setRejecting((x) => { const n = { ...x }; delete n[key]; return n; });
+  };
+
   const decide = async () => {
     const done = await run("review", () => reviewAdminDriver(id, { decision, reason, documents: marks }), {
       approve: "Driver approved and notified.", reject: "Application rejected. The driver was notified.", corrections: "Corrections requested. The driver was notified.",
@@ -259,7 +269,7 @@ function DriverDetail({ id, onClose, onChanged, onEdit, onMessage }) {
           <Text style={s.modalTitle} numberOfLines={1}>{d?.name || "Driver"}</Text>
           {d ? <TouchableOpacity onPress={() => onEdit(d)} accessibilityLabel="Edit driver"><MaterialCommunityIcons name="pencil-outline" size={22} color={Colors.primary} /></TouchableOpacity> : <View style={{ width: 22 }} />}
         </View>
-        {!d ? <View style={s.center}>{err ? <Text style={s.error}>{err}</Text> : <ActivityIndicator color={Colors.primary} />}</View> : (
+        {!d ? <View style={s.center}>{err ? <Text style={s.error}>{err}</Text> : <BrandLoader />}</View> : (
           <ScrollView contentContainerStyle={{ padding: spacing.md, paddingBottom: 40 }}>
             <View style={s.profileTop}>
               {d.profileImage ? <Image source={{ uri: d.profileImage }} style={s.bigAvatar} /> : <View style={[s.bigAvatar, s.avatarEmpty]}><Text style={s.avatarText}>{(d.name || "D").slice(0, 1)}</Text></View>}
@@ -290,7 +300,7 @@ function DriverDetail({ id, onClose, onChanged, onEdit, onMessage }) {
             {askSuspend ? (
               <View style={s.box}>
                 <Text style={s.label}>Reason for suspension (sent to the driver)</Text>
-                <TextInput style={[s.input, { minHeight: 60 }]} multiline value={suspendReason} onChangeText={setSuspendReason} />
+                <TextInput style={[s.input, { minHeight: 60 }]} multiline value={suspendReason} onChangeText={setSuspendReason} placeholder="e.g. Repeated late pickups" />
                 <View style={s.row}>
                   <Action icon="pause" label="Suspend driver" danger busy={busy === "status"} onPress={async () => {
                     if (suspendReason.trim().length < 3) { Alert.alert("Reason needed", "Write why the driver is suspended."); return; }
@@ -312,7 +322,7 @@ function DriverDetail({ id, onClose, onChanged, onEdit, onMessage }) {
                 {decision !== "approve" ? (
                   <>
                     <Text style={s.label}>{decision === "reject" ? "Reason (sent to the driver)" : "What must be corrected (sent to the driver)"}</Text>
-                    <TextInput style={[s.input, { minHeight: 70 }]} multiline value={reason} onChangeText={setReason} />
+                    <TextInput style={[s.input, { minHeight: 70 }]} multiline value={reason} onChangeText={setReason} placeholder="e.g. The licence photo is not clear" />
                   </>
                 ) : <Text style={s.small}>Approving accepts every document. Mark documents "Not accepted" below and choose Corrections if one must be replaced.</Text>}
                 <View style={s.row}>
@@ -348,6 +358,20 @@ function DriverDetail({ id, onClose, onChanged, onEdit, onMessage }) {
                       </View>
                     ) : null}
                     {mark?.status === "rejected" ? <TextInput style={[s.input, { marginTop: 4, paddingVertical: 6 }]} placeholder="What is wrong?" value={mark.note || ""} onChangeText={(t) => setMarks((m) => ({ ...m, [key]: { ...m[key], note: t } }))} /> : null}
+                    {/* Waiting for review (or not accepted): decide on this document alone. */}
+                    {!reviewing && doc.uploaded && doc.status !== "approved" ? (
+                      <View style={[s.row, { marginTop: 4 }]}>
+                        <TouchableOpacity disabled={!!busy} onPress={() => reviewDoc(key, label, "approved")} style={[s.miniBtn, { backgroundColor: "#138744" }]} testID={`doc-approve-${key}`}>
+                          {busy === `rev-${key}` ? <ActivityIndicator color="#fff" size="small" /> : <Text style={[s.miniText, { color: "#fff" }]}>Approve</Text>}
+                        </TouchableOpacity>
+                        {rejecting[key] === undefined ? (
+                          <TouchableOpacity disabled={!!busy} onPress={() => setRejecting((x) => ({ ...x, [key]: "" }))} style={s.miniBtn} testID={`doc-reject-${key}`}><Text style={s.miniText}>Reject</Text></TouchableOpacity>
+                        ) : (
+                          <TouchableOpacity disabled={!!busy} onPress={() => reviewDoc(key, label, "rejected")} style={[s.miniBtn, { backgroundColor: Colors.danger }]} testID={`doc-reject-send-${key}`}><Text style={[s.miniText, { color: "#fff" }]}>Send rejection</Text></TouchableOpacity>
+                        )}
+                      </View>
+                    ) : null}
+                    {!reviewing && rejecting[key] !== undefined ? <TextInput style={[s.input, { marginTop: 4, paddingVertical: 6 }]} placeholder="Why is it not accepted?" value={rejecting[key]} onChangeText={(t) => setRejecting((x) => ({ ...x, [key]: t }))} /> : null}
                   </View>
                   <TouchableOpacity onPress={() => upload(key, label)} disabled={!!busy} accessibilityLabel={`Upload ${label}`}>
                     {busy === `doc-${key}` ? <ActivityIndicator color={Colors.primary} /> : <MaterialCommunityIcons name="upload" size={22} color={Colors.primary} />}

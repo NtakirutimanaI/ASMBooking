@@ -11,12 +11,16 @@ import { getNotifications, markNotificationsRead } from "../../services/api";
 import { Pager, usePaged } from "../../components/Pager";
 import { useLanguage } from "../../components/LanguageContext";
 import { useAuth } from "../../context/AuthContext";
+import { BrandLoader } from "../../components/BrandLoader";
+import { Skeleton } from "../../components/Motion";
+import { PassengerBrandBar, usePassengerBrand } from "../../components/PassengerBrandBar";
+import { SmsPopup, isSmsNotification } from "../../components/SmsPopup";
 
 const GREY = "#7A868C";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// Never show one-time codes in the history.
-const sanitizeMessage = (msg) => (msg ? String(msg).replace(/\b\d{4,6}\b/g, "[code]") : "");
+// Old one-time codes are hidden in the history; the trip code message is meant to be read.
+const sanitizeMessage = (msg, title) => (!msg ? "" : /trip code/i.test(String(title || "")) ? String(msg) : String(msg).replace(/\b\d{4,6}\b/g, "[code]"));
 const rideIdOf = (item) => {
   const r = item?.ride;
   const id = r && typeof r === "object" ? r._id || r.id : r;
@@ -44,6 +48,7 @@ export function ClientNotificationsScreen() {
   const isDriver = user?.role === "driver";
   const navigation = useNavigation();
   const { t } = useLanguage();
+  const brand = usePassengerBrand();
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -97,19 +102,20 @@ export function ClientNotificationsScreen() {
     return out;
   }, [paged.rows, t]);
 
-  // "Just now", "5 min ago", "3 h ago", then the clock time.
+  // The time it was received ("14:05"), and how long ago when recent ("5 min ago").
   const timeText = (iso) => {
     const d = new Date(iso || 0);
-    if (Number.isNaN(d.getTime()) || !d.getTime()) return "";
+    if (Number.isNaN(d.getTime()) || !d.getTime()) return { clock: "", ago: "" };
     const mins = Math.floor((Date.now() - d.getTime()) / 60000);
     const clock = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-    if (mins < 1) return t("Just now");
-    if (mins < 60) return t("{0} min ago", { 0: mins });
-    if (mins < 6 * 60) return t("{0} h ago", { 0: Math.floor(mins / 60) });
-    return clock;
+    const ago = mins < 1 ? t("Just now") : mins < 60 ? t("{0} min ago", { 0: mins }) : mins < 6 * 60 ? t("{0} h ago", { 0: Math.floor(mins / 60) }) : "";
+    return { clock, ago };
   };
 
+  // Debt notifications open like a text message (SmsPopup).
+  const [sms, setSms] = useState(null);
   const onPress = (item) => {
+    if (isSmsNotification(item.title)) { setSms(item); return; }
     const rideId = rideIdOf(item);
     // Drivers open the trip; passengers open the booking; administrators open Trips.
     if (rideId && user?.role === "admin") navigation.navigate("Admin", { screen: "AdminRides" });
@@ -124,6 +130,7 @@ export function ClientNotificationsScreen() {
     const kind = kindOf(n.title);
     const rideId = rideIdOf(n);
     const expanded = open === row.key;
+    const when = timeText(n.createdAt);
     return (
       <TouchableOpacity onPress={() => onPress(n)} activeOpacity={0.75} style={[styles.card, isNew && styles.cardNew]} accessibilityRole="button" accessibilityHint={rideId ? t("Opens the booking") : undefined} testID={`notification-${row.key}`}>
         {isNew ? <View style={styles.newBar} /> : null}
@@ -133,9 +140,12 @@ export function ClientNotificationsScreen() {
         <View style={styles.body}>
           <View style={styles.topRow}>
             <Text style={[styles.title, !isNew && styles.titleRead]} numberOfLines={2}>{n.title || t("Notification")}</Text>
-            <Text style={[styles.time, isNew && styles.timeNew]}>{timeText(n.createdAt)}</Text>
+            <View style={styles.timeBox}>
+              <Text style={[styles.time, isNew && styles.timeNew]}>{when.clock}</Text>
+              {when.ago ? <Text style={styles.ago}>{when.ago}</Text> : null}
+            </View>
           </View>
-          <Text style={styles.message} numberOfLines={expanded ? undefined : 3}>{sanitizeMessage(n.message)}</Text>
+          <Text style={styles.message} numberOfLines={expanded ? undefined : 3}>{sanitizeMessage(n.message, n.title)}</Text>
           {rideId ? (
             <View style={styles.footer}>
               <View style={styles.chip}>
@@ -153,7 +163,8 @@ export function ClientNotificationsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.page} edges={["top"]}>
+    <SafeAreaView style={styles.page} edges={brand ? [] : ["top"]}>
+      <PassengerBrandBar />
       <View style={styles.header}>
         {navigation.canGoBack() ? (
           <TouchableOpacity onPress={() => navigation.goBack()} style={styles.back} accessibilityRole="button" accessibilityLabel={t("Back")} testID="notifications-back">
@@ -191,7 +202,7 @@ export function ClientNotificationsScreen() {
         renderItem={renderRow}
         contentContainerStyle={styles.list}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} colors={[Colors.primary]} />}
-        ListHeaderComponent={loading ? <ActivityIndicator color={Colors.primary} style={styles.loader} /> : error ? (
+        ListHeaderComponent={loading ? <Skeleton rows={5} style={{ marginTop: 14 }} /> : error ? (
           <TouchableOpacity onPress={load} style={styles.errorBox}><Text style={styles.errorText}>{error} · {t("tapToRetry")}</Text></TouchableOpacity>
         ) : null}
         ListEmptyComponent={!loading && !error ? (
@@ -202,6 +213,12 @@ export function ClientNotificationsScreen() {
           </View>
         ) : null}
         ListFooterComponent={<Pager paged={paged} style={{ marginTop: 6 }} />}
+      />
+      <SmsPopup
+        message={sms}
+        onClose={() => setSms(null)}
+        actionLabel={isDriver && /^debt added/i.test(sms?.title || "") ? t("Pay debt") : null}
+        onAction={() => { setSms(null); navigation.navigate("DriverMain", { screen: "DriverEarnings" }); }}
       />
     </SafeAreaView>
   );
@@ -236,7 +253,9 @@ const styles = StyleSheet.create({
   topRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   title: { flex: 1, fontSize: 15, fontWeight: "800", color: Colors.textPrimary },
   titleRead: { fontWeight: "700", color: "#2F3A40" },
-  time: { fontSize: 12, color: GREY, marginTop: 2 },
+  timeBox: { alignItems: "flex-end", marginTop: 2 },
+  time: { fontSize: 12.5, fontWeight: "700", color: GREY },
+  ago: { fontSize: 11, color: GREY, marginTop: 1 },
   timeNew: { color: Colors.primary, fontWeight: "700" },
   message: { fontSize: 14, lineHeight: 20, color: "#4A555B", marginTop: 4 },
   footer: { flexDirection: "row", alignItems: "center", marginTop: 10 },

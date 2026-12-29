@@ -70,7 +70,7 @@ export function AdminProfileScreen() {
         <Text style={styles.label}>{t("Phone")}</Text>
         <TextInput style={styles.input} value={phone} onChangeText={setPhone} placeholder={t("Phone number")} keyboardType="phone-pad" />
         <Text style={styles.label}>{t("Email")}</Text>
-        <TextInput style={[styles.input, styles.readOnly]} value={user?.email || ""} editable={false} />
+        <TextInput style={[styles.input, styles.readOnly]} value={user?.email || ""} editable={false} placeholder="No email on file" />
         <TouchableOpacity style={[styles.saveBtn, saving && { opacity: 0.7 }]} onPress={save} disabled={saving} testID="admin-profile-save">
           {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText} keepColor>{t("SAVE")}</Text>}
         </TouchableOpacity>

@@ -59,9 +59,8 @@ setUploadOrigin(API_BASE.replace(/\/api$/, ""));
 const friendlyNetworkError = (err) => {
   const msg = String(err?.message || err || "");
   if (isNetworkError(msg)) {
-    return typeof __DEV__ !== "undefined" && __DEV__
-      ? `No connection to the server (${API_BASE}). This needs the internet; try again when you are back online.`
-      : "No internet connection. This needs the internet; try again when you are back online.";
+    if (typeof __DEV__ !== "undefined" && __DEV__) console.log(`No connection to the server (${API_BASE})`);
+    return "No internet connection. This needs the internet; try again when you are back online.";
   }
   return msg || "Request failed";
 };
@@ -129,15 +128,36 @@ const appendImage = async (form, key, image) => {
     const blob = await (await fetch(uri)).blob();
     form.append(key, blob, /\.\w+$/.test(name) ? name : `${key}.${ext}`);
   } else {
+    // Sent by sendForm through XMLHttpRequest, which reads the file from its uri.
     form.append(key, { uri, name, type });
   }
 };
 
+// On a phone, files go through React Native's XMLHttpRequest: Expo replaces fetch with its own,
+// which cannot send { uri } file parts ("Unsupported FormDataPart implementation").
+const xhrSend = (url, method, headers, form) => new Promise((resolve, reject) => {
+  const x = new XMLHttpRequest();
+  x.open(method, url);
+  Object.entries(headers).forEach(([k, v]) => x.setRequestHeader(k, v));
+  x.timeout = 120000;
+  x.onload = () => {
+    let json = {};
+    try { json = JSON.parse(x.responseText || "{}"); } catch (_) { json = {}; }
+    resolve({ ok: x.status >= 200 && x.status < 300, status: x.status, json: async () => json });
+  };
+  x.onerror = () => reject(new TypeError("Network request failed"));
+  x.ontimeout = () => reject(new TypeError("Network request timed out"));
+  x.send(form);
+});
+
 const sendForm = async (endpoint, method, form) => {
   const token = await getToken();
+  const headers = { Accept: "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) };
   let res;
   try {
-    res = await fetch(`${API_BASE}${endpoint}`, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: form });
+    res = Platform.OS === "web"
+      ? await fetch(`${API_BASE}${endpoint}`, { method, headers, body: form })
+      : await xhrSend(`${API_BASE}${endpoint}`, method, headers, form);
   } catch (e) {
     if (isNetworkError(e)) setOnline(false);
     throw new Error(friendlyNetworkError(e));
@@ -178,7 +198,10 @@ export const updateProfile = async (data) => {
     });
     if (data.notificationPrefs) form.append("notificationPrefs", JSON.stringify(data.notificationPrefs));
     await appendImage(form, "profileImage", image);
-    return sendForm("/auth/profile", "PUT", form);
+    const res = await sendForm("/auth/profile", "PUT", form);
+    // Never report success for a photo the server did not keep.
+    if (!res?.data?.profileImage) throw new Error("The photo was not saved. Please try again.");
+    return res;
   }
   const payload = { ...data };
   if (image && typeof image === "object") delete payload.profileImage;
@@ -208,6 +231,9 @@ export const checkVoucher = async (code, fare) => post("/payments/vouchers/check
 export const rebookRide = async (rideId) => api(`/rides/${rideId}/rebook`, { method: "POST" });
 export const rescheduleRide = async (rideId, requestedTime) => api(`/rides/${rideId}/reschedule`, { method: "PUT", body: JSON.stringify({ requestedTime }) });
 
+// Street rides (Initiate Ride): a passenger met on the street, cash. pickup/dropoff: { address, latitude, longitude }.
+export const previewStreetRide = async (body) => post("/drivers/street-rides/preview", body);
+export const startStreetRide = async (body) => post("/drivers/street-rides", body);
 export const toggleAvailability = async (payload) =>
   api("/drivers/availability", { method: "PUT", body: JSON.stringify(typeof payload === "boolean" ? { isOnline: payload } : payload) });
 export const getDriverAvailability = async () => api("/drivers/availability");
@@ -219,11 +245,16 @@ export const arriveRide = async (rideId) => api(`/drivers/rides/${rideId}/arrive
 // The passenger's start code (OTP) is required by the server.
 export const startTrip = async (rideId, otp) => api(`/drivers/rides/${rideId}/start`, { method: "PUT", body: JSON.stringify({ otp }) });
 export const completeRide = async (rideId) => api(`/drivers/rides/${rideId}/complete`, { method: "PUT" });
+// End Trip (after the passenger paid): shares the fare; cashReceived confirms a cash payment.
+export const endTrip = async (rideId, cashReceived = false) => api(`/drivers/rides/${rideId}/end`, { method: "PUT", body: JSON.stringify({ cashReceived }) });
 // Waiting at stops and parking paid during a trip (rules set by admins).
 export const waitStop = async (rideId, action) => api(`/drivers/rides/${rideId}/wait`, { method: "PUT", body: JSON.stringify({ action }) });
-export const addParkingFee = async (rideId, { amount, note, receipt }) => {
+// Known parking places (fees set by administrators) and whether drivers may type another amount.
+export const getParkingPlaces = async () => api("/drivers/parking-places");
+export const addParkingFee = async (rideId, { amount, note, receipt, placeId }) => {
   const form = new FormData();
-  form.append("amount", String(amount));
+  if (placeId) form.append("placeId", placeId);
+  if (amount) form.append("amount", String(amount));
   if (note) form.append("note", note);
   if (receipt?.uri) await appendImage(form, "receipt", receipt);
   return sendForm(`/drivers/rides/${rideId}/parking`, "POST", form);
@@ -258,6 +289,14 @@ export const getAdminDriver = async (id) => api(`/admin/drivers/${id}`);
 export const getAdminDriverOptions = async () => api("/admin/drivers/options");
 export const createAdminDriver = async (fields, documents) => sendForm("/admin/drivers", "POST", await driverForm(fields, documents));
 export const updateAdminDriver = async (id, fields, documents) => sendForm(`/admin/drivers/${id}`, "PUT", await driverForm(fields, documents));
+// One document approved or rejected on its own (any driver, approved or not).
+export const reviewAdminDriverDocument = async (id, key, status, note) => api(`/admin/drivers/${id}/documents/${key}/review`, { method: "PUT", body: JSON.stringify({ status, note }) });
+// Documents Center: the driver uploads one missing or rejected document; it waits for review.
+export const uploadMyDocument = async (key, image) => {
+  const form = new FormData();
+  await appendImage(form, "file", image);
+  return sendForm(`/drivers/documents/${key}`, "POST", form);
+};
 export const uploadAdminDriverDocument = async (id, key, image) => {
   const form = new FormData();
   await appendImage(form, "file", image);
@@ -314,6 +353,16 @@ export const chatApi = {
 export const getMyEarnings = async () => api("/earnings/me");
 export const requestWithdrawal = async (amount, method, account) => api("/earnings/withdraw", { method: "POST", body: JSON.stringify({ amount, method, account }) });
 export const getWithdrawals = async () => api("/earnings/withdrawals");
+// Driver wallet and debt (cash debt).
+export const getDriverMoney = async () => api("/earnings/wallet");
+export const payDebtFromWallet = async (amount) => api("/earnings/debt/wallet", { method: "POST", body: JSON.stringify({ amount }) });
+export const payDebtByPhone = async (method, phone, amount) => api("/earnings/debt/pay", { method: "POST", body: JSON.stringify({ method, phone, amount }) });
+export const getDebtPayment = async (id) => api(`/earnings/debt/payments/${id}`);
+// Administrators: fare split, driver balances, confirming debt paid outside the app.
+export const getPaymentSplit = async () => api("/admin/payment-split");
+export const savePaymentSplit = async (data) => api("/admin/payment-split", { method: "PUT", body: JSON.stringify(data) });
+export const getDriverBalances = async () => api("/admin/driver-balances");
+export const confirmDebtPayment = async (driverId, amount, reference) => api(`/admin/drivers/${driverId}/debt-payment`, { method: "POST", body: JSON.stringify({ amount, reference }) });
 // fields: plain values; documents: { key: { uri, name, type } } for newly picked photos.
 export const registerDriver = async (fields, documents = {}) => {
   const form = new FormData();
@@ -405,6 +454,10 @@ export const getSignupSettings = async () => api("/admin/signup-settings");
 export const saveSignupSettings = async (body) => put("/admin/signup-settings", body);
 export const getContactSettings = async () => api("/admin/contact-settings");
 export const saveContactSettings = async (body) => put("/admin/contact-settings", body);
+export const getSoundSettings = async () => api("/admin/sound-settings");
+export const saveSoundSettings = async (body) => put("/admin/sound-settings", body);
+export const getAssignmentSettings = async () => api("/admin/assignment-settings");
+export const saveAssignmentSettings = async (body) => put("/admin/assignment-settings", body);
 // Share links of a stored document, and taking one back.
 export const getDocumentShares = async (id) => api(`/documents/${id}/shares`);
 export const revokeDocumentShare = async (shareId) => api(`/documents/shares/${shareId}`, { method: "DELETE" });

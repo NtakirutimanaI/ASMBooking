@@ -5,7 +5,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { io } from "socket.io-client";
 import { useNavigate } from "react-router-dom";
-import { chatApi, getToken, SOCKET_ORIGIN } from "../api";
+import { chatApi, getToken, SOCKET_ORIGIN, getSoundSettings } from "../api";
+// The notification sound: the tone administrators chose in Settings (utils/sounds.js).
+import { playNotificationSound, setAdminTone } from "../utils/sounds";
 
 const SEND_TIMEOUT_MS = 10000;
 const GIVE_UP_AFTER_MS = 30000;
@@ -139,6 +141,11 @@ export function ChatProvider({ enabled, children }) {
   }, []);
 
   // ---- connection --------------------------------------------------------------------------
+  // The administrators' notification tone (Settings > Notification sounds).
+  useEffect(() => {
+    if (enabled) getSoundSettings().then((r) => setAdminTone(r?.data?.admin)).catch(() => {});
+  }, [enabled]);
+
   useEffect(() => {
     if (!enabled) return undefined;
     const s = io(SOCKET_ORIGIN, {
@@ -166,6 +173,7 @@ export function ChatProvider({ enabled, children }) {
         const visible = activeConv.current === p.conversationId && document.visibilityState === "visible";
         if (!visible) {
           refreshUnread();
+          if (alertsRef.current) playNotificationSound();
           if (alertsRef.current && notificationsSupported() && Notification.permission === "granted") {
             try {
               const n = new Notification(m.sender?.name || "New message", {
@@ -181,7 +189,16 @@ export function ChatProvider({ enabled, children }) {
       emitLocal("message", p);
     });
     s.on("chat:status", (p) => emitLocal("status", p));
-    s.on("notification", (p) => emitLocal("notification", p));
+    // An administrator changed the notification tones: use the new one at once.
+    s.on("settings:sounds", (v) => setAdminTone(v?.admin));
+    // Every notification rings; it also shows as a browser notification when allowed.
+    s.on("notification", (p) => {
+      emitLocal("notification", p);
+      playNotificationSound();
+      if (p && notificationsSupported() && Notification.permission === "granted" && document.visibilityState !== "visible") {
+        try { const n = new Notification(p.title || "DIRECT RIDE", { body: p.message || "", icon: "/direct_ride.png", tag: String(p._id || "") }); n.onclick = () => { window.focus(); navigate("/notifications"); n.close(); }; } catch { /* blocked */ }
+      }
+    });
     s.on("driver:location", (p) => emitLocal("driver:location", p));
     s.on("driver:status", (p) => emitLocal("driver:status", p));
     s.on("chat:typing", (p) => emitLocal("typing", p));

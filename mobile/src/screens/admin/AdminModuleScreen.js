@@ -21,13 +21,15 @@ import {
   publishPricingRule, deactivatePricingRule, deletePricingRule, simulateFare,
   getTripChargeSettings, saveTripChargeSettings, updateAdminSettings,
   createPricingZone, updatePricingZone, getRoadSections, createRoadSection, updateRoadSection, verifyRoadSection,
-  updatePricingSettings, getPricingHistory, getSignupSettings, saveSignupSettings, getContactSettings, saveContactSettings,
+  updatePricingSettings, getPricingHistory, getSignupSettings, saveSignupSettings, getContactSettings, saveContactSettings, getSoundSettings, saveSoundSettings, getAssignmentSettings, saveAssignmentSettings, getPaymentSplit, savePaymentSplit, getDriverBalances, confirmDebtPayment,
   getAdminPolicyAcceptances, getAdminActionLog, getDocumentShares, revokeDocumentShare,
 } from "../../services/api";
 import { shareDocumentFile, shareLinkText } from "../../utils/documents";
 import { PolicyText } from "../../components/policies/PolicyUI";
 import { Pager, usePaged } from "../../components/Pager";
 import { AppPreferences } from "../../components/AppPreferences";
+import { BrandLoader } from "../../components/BrandLoader";
+import { TONES, previewTone, setSoundSettings } from "../../utils/notifySound";
 
 const GREEN = "#00566C";
 const TEXT = "#1F2A30";
@@ -89,7 +91,7 @@ function Page({ state, intro, children }) {
           <TouchableOpacity onPress={reload}><Text style={s.retry}>Retry</Text></TouchableOpacity>
         </View>
       ) : null}
-      {loading && !state.data ? <ActivityIndicator color={GREEN} style={{ marginTop: 30 }} /> : children}
+      {loading && !state.data ? <BrandLoader /> : children}
     </ScrollView>
   );
 }
@@ -108,7 +110,7 @@ function Stats({ items }) {
             <MaterialCommunityIcons name={it.icon} size={17} color="#C9DCE2" />
           </View>
           <View style={s.statBody}>
-            <Text style={[s.statValue, { color: "#F5A800", fontSize: valueSize(it.value) }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{it.value}</Text>
+            <Text style={[s.statValue, { color: "#EBBD3D", fontSize: valueSize(it.value) }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{it.value}</Text>
             <Text style={s.statLabel} numberOfLines={2}>{it.label}</Text>
           </View>
         </View>
@@ -189,10 +191,13 @@ const loadFinance = async () => {
   return { stats: stats.data || {}, rides: rides.data || [], withdrawals: withdrawals.data || [] };
 };
 
-export function AdminFinanceScreen() {
+// Payments: shown as the Payments tab of Pricing & commission; `top` is that page's tab row.
+export function AdminFinanceScreen({ route, top = null }) {
   const state = useAdminData(loadFinance);
   const [busy, setBusy] = useState("");
-  const [tab, setTab] = useState("withdrawals");
+  const [tab, setTab] = useState(top ? "withdrawals" : route?.params?.tab || "withdrawals");
+  // Opened from elsewhere on a given tab (e.g. Pricing > Commission opens the fare split).
+  React.useEffect(() => { if (route?.params?.tab) setTab(route.params.tab); }, [route?.params?.tab]);
   const { stats = {}, rides = [], withdrawals = [] } = state.data || {};
 
   const payments = useMemo(() => rides
@@ -226,7 +231,8 @@ export function AdminFinanceScreen() {
   const pagedWithdrawals = usePaged(withdrawals, { resetKey: tab });
   const pagedPayments = usePaged(payments, { resetKey: tab });
   return (
-    <Page state={state} intro="Payments received, platform commission and driver payouts.">
+    <Page state={state} intro={top ? null : "Payments received, platform commission and driver payouts."}>
+      {top}
       <Stats items={[
         { label: "Total Customer Payments", value: rwf(stats.totalRevenue), icon: "cash-multiple", color: PURPLE },
         { label: "Platform Revenue", value: rwf(stats.platformRevenue), icon: "percent-outline" },
@@ -248,8 +254,12 @@ export function AdminFinanceScreen() {
       <Chips value={tab} onChange={setTab} options={[
         { value: "withdrawals", label: `Withdrawals (${pendingCount} pending)` },
         { value: "payments", label: `Ride payments (${payments.length})` },
+        // Inside Pricing & commission these two have their own tabs.
+        ...(top ? [] : [{ value: "balances", label: "Driver wallets & debts" }, { value: "split", label: "Fare split" }]),
       ]} />
-      {tab === "withdrawals" ? (
+      {tab === "balances" ? <DriverBalancesPanel /> : null}
+      {tab === "split" ? <PaymentSplitPanel /> : null}
+      {tab === "balances" || tab === "split" ? null : tab === "withdrawals" ? (
         withdrawals.length ? (
           <>
             {pagedWithdrawals.rows.map((w) => (
@@ -277,6 +287,80 @@ export function AdminFinanceScreen() {
   );
 }
 
+// ---------- Fare split and driver debt (also in the web console: Payments) ----------
+const SPLIT_FIELDS = [["driverPercent", "Driver share (%)", "e.g. 80"], ["systemPercent", "System owner income (%)", "e.g. 17"], ["providerPercent", "Payment provider fee (%)", "e.g. 3"]];
+function PaymentSplitPanel() {
+  const part = usePart(async () => (await getPaymentSplit()).data || {});
+  const [v, setV] = useState(null);
+  const [busy, setBusy] = useState(false);
+  React.useEffect(() => { if (part.data) setV(part.data); }, [part.data]);
+  if (!v) return <PartState part={part} title="Fare split" />;
+  const total = SPLIT_FIELDS.reduce((a, [k]) => a + (Number(v[k]) || 0), 0);
+  const changed = JSON.stringify(v) !== JSON.stringify(part.data);
+  const save = async () => {
+    setBusy(true);
+    try { await savePaymentSplit({ ...v, driverPercent: Number(v.driverPercent), systemPercent: Number(v.systemPercent), providerPercent: Number(v.providerPercent), minWithdrawal: Number(v.minWithdrawal) || 0 }); await part.reload(); Alert.alert("Saved", "New trips are shared this way when the driver taps End Trip."); }
+    catch (e) { Alert.alert("Could not save", e.message || "Please try again."); } finally { setBusy(false); }
+  };
+  return (
+    <Section title="Fare split">
+      <View style={s.card}>
+        <Text style={s.note}>How each paid fare is shared when the driver ends the trip. System owner + provider fee is the platform commission used in reports and bills. Parking goes to the driver in full. Total must be 100%.</Text>
+        {SPLIT_FIELDS.map(([k, label, hint]) => <Field key={k} label={label} placeholder={hint} value={String(v[k] ?? "")} onChangeText={(t) => setV((x) => ({ ...x, [k]: t.replace(/[^0-9.]/g, "") }))} keyboardType="numeric" testID={`split-${k}`} />)}
+        <Text style={[s.note, { color: total === 100 ? GREEN : RED, fontWeight: "800" }]}>Total: {total}%</Text>
+        <Field label="System number (drivers pay debt here)" value={v.systemNumber || ""} onChangeText={(t) => setV((x) => ({ ...x, systemNumber: t }))} keyboardType="phone-pad" placeholder="e.g. 0788123456" testID="split-number" />
+        <Field label="Name on the system number" value={v.systemNumberName || ""} onChangeText={(t) => setV((x) => ({ ...x, systemNumberName: t }))} placeholder="e.g. DIRECT RIDE Ltd" testID="split-number-name" />
+        <Field label="Minimum driver withdrawal (RWF)" value={String(v.minWithdrawal ?? "")} onChangeText={(t) => setV((x) => ({ ...x, minWithdrawal: t.replace(/[^0-9]/g, "") }))} keyboardType="numeric" placeholder="e.g. 5000" testID="split-min-withdrawal" />
+        <View style={s.actions}><SmallButton label={busy ? "Saving..." : "Save fare split"} disabled={busy || !changed || total !== 100} onPress={save} testID="split-save" /></View>
+      </View>
+    </Section>
+  );
+}
+
+function DriverBalancesPanel() {
+  const part = usePart(async () => (await getDriverBalances()).data || []);
+  const [confirming, setConfirming] = useState(null); // { driver, amount, reference }
+  const [busy, setBusy] = useState(false);
+  const list = part.data || [];
+  const paged = usePaged(list);
+  if (!part.data) return <PartState part={part} title="Driver wallets & debts" />;
+  const owed = list.reduce((a, d) => a + d.cashDebt, 0);
+  const confirm = async () => {
+    const amount = Number(confirming.amount);
+    if (!(amount > 0)) return Alert.alert("Amount", "Enter the amount the driver sent.");
+    setBusy(true);
+    try { await confirmDebtPayment(confirming.driver._id, amount, confirming.reference); setConfirming(null); await part.reload(); Alert.alert("Confirmed", "The driver's debt was reduced."); }
+    catch (e) { Alert.alert("Could not confirm", e.message || "Please try again."); } finally { setBusy(false); }
+  };
+  return (
+    <Section title={`Driver wallets & debts · ${rwf(owed)} owed`}>
+      {list.length ? (
+        <>
+          {paged.rows.map((d) => (
+            <Row key={d._id} icon={d.cashDebt ? "hand-coin" : "wallet"} color={d.cashDebt ? RED : GREEN} title={d.name || "Driver"} sub={[d.phone, d.plateNumber].filter(Boolean).join(" · ")} meta={`Wallet ${rwf(d.walletBalance)} · Debt ${rwf(d.cashDebt)}`}>
+              {d.cashDebt > 0 ? (
+                confirming?.driver?._id === d._id ? (
+                  <View style={{ gap: 6 }}>
+                    <Field label="Amount received (RWF)" value={confirming.amount} onChangeText={(t) => setConfirming((c) => ({ ...c, amount: t.replace(/[^0-9]/g, "") }))} keyboardType="numeric" placeholder="e.g. 15000" testID="debt-amount" />
+                    <Field label="Reference (transaction ID)" value={confirming.reference} onChangeText={(t) => setConfirming((c) => ({ ...c, reference: t }))} placeholder="e.g. MP241225.1430.A12345" testID="debt-ref" />
+                    <View style={s.actions}>
+                      <SmallButton label={busy ? "Saving..." : "Confirm payment"} disabled={busy} onPress={confirm} testID="debt-confirm" />
+                      <SmallButton label="Cancel" outline color={RED} onPress={() => setConfirming(null)} />
+                    </View>
+                  </View>
+                ) : (
+                  <View style={s.actions}><SmallButton label="Confirm debt payment" onPress={() => setConfirming({ driver: d, amount: String(d.cashDebt), reference: "" })} /></View>
+                )
+              ) : null}
+            </Row>
+          ))}
+          <Pager paged={paged} />
+        </>
+      ) : <Empty text="No driver has money in the wallet or debt." />}
+    </Section>
+  );
+}
+
 // ---------- Pricing & Commission / Promotions & Marketing ----------
 const loadPromotions = async () => {
   const [promos, settings] = await Promise.all([getAdminPromotions(), getAdminSettings().catch(() => ({ data: null }))]);
@@ -292,12 +376,13 @@ const promoStatus = (p) => {
 };
 
 // Pricing & Commission: fares by location and the platform commission (web console: /pricing).
-export function AdminPricingScreen() {
-  return <AdminPromotionsScreen part="pricing" />;
+// Pricing & commission: prices, fees, the fare split, driver wallets and every payment.
+export function AdminPricingScreen({ route }) {
+  return <AdminPromotionsScreen part="pricing" route={route} />;
 }
 
 // Promotions & Marketing: discount vouchers (web console: /promotions).
-export function AdminPromotionsScreen({ part = "promotions" }) {
+export function AdminPromotionsScreen({ part = "promotions", route }) {
   const state = useAdminData(loadPromotions);
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -332,7 +417,7 @@ export function AdminPromotionsScreen({ part = "promotions" }) {
   const pagedPromos = usePaged(promos);
   const commission = pricing ? `${Math.round(Number(pricing.commissionRate || 0) * 100)}%` : "-";
   if (part === "pricing") {
-    return <PricingTabs state={state} commission={commission} />;
+    return <PricingTabs state={state} commission={commission} route={route} />;
   }
   return (
     <Page state={state} intro="Discount vouchers for passengers.">
@@ -380,14 +465,50 @@ const WP_PARTS = [
   { key: "stopWaiting", title: "Waiting at stops", text: "Stops the driver times during the trip. Each stop has its own free minutes.", fields: [["freeMinutes", "Free minutes per stop"], ["feePerMinute", "Fee per minute (RWF)"], ["maxMinutes", "Most minutes charged"]] },
   { key: "parking", title: "Parking fees", text: "Paid by the driver, added to the fare at cost. No commission is taken on parking.", fields: [["maxPerTrip", "Most per trip (RWF)"], ["maxEntries", "Most fees per trip"], ["receiptRequiredAbove", "Receipt photo above (RWF)"]] },
 ];
+// Known parking places and their fee (the airport has its own). Drivers pick from this list.
+function ParkingPlacesEditor({ parking, onChange }) {
+  const places = parking.places || [];
+  const setPlace = (i, patch) => onChange({ ...parking, places: places.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
+  return (
+    <View style={{ marginTop: 6, gap: 6 }}>
+      <Text style={[s.kvValue, { marginTop: 4 }]}>Parking places and fees</Text>
+      <Text style={s.note}>Drivers choose the place; its fee is added to the fare. A place with fee 0 is not offered.</Text>
+      {places.map((p, i) => (
+        <View key={p.id || i} style={[s.card, { padding: 10, gap: 4 }]}>
+          <View style={s.switchRow}>
+            <MaterialCommunityIcons name={p.airport ? "airplane" : "parking"} size={18} color={p.airport ? AMBER : GREEN} />
+            <Text style={[s.kvLabel, { flex: 1 }]}>{p.airport ? "Airport" : `Place ${i + 1}`}</Text>
+            <TouchableOpacity onPress={() => onChange({ ...parking, places: places.filter((_, j) => j !== i) })} accessibilityLabel="Remove place" testID={`place-remove-${i}`}>
+              <MaterialCommunityIcons name="trash-can-outline" size={20} color={RED} />
+            </TouchableOpacity>
+          </View>
+          <Field label="Name" value={p.name || ""} onChangeText={(t) => setPlace(i, { name: t })} placeholder="e.g. Kigali Heights parking" testID={`place-name-${i}`} />
+          <Field label="Fee (RWF)" value={String(p.fee ?? "")} onChangeText={(t) => setPlace(i, { fee: t.replace(/[^\d]/g, "") })} keyboardType="numeric" placeholder="0" testID={`place-fee-${i}`} />
+          <View style={s.switchRow}><Text style={[s.note, { flex: 1 }]}>This is an airport</Text><Switch value={!!p.airport} onValueChange={(on) => setPlace(i, { airport: on })} /></View>
+        </View>
+      ))}
+      <View style={s.actions}>
+        <SmallButton label="Add place" outline onPress={() => onChange({ ...parking, places: [...places, { name: "", fee: "", airport: false }] })} testID="place-add" />
+      </View>
+      <View style={s.switchRow}>
+        <View style={{ flex: 1 }}><Text style={s.kvValue}>Allow other places</Text><Text style={s.note}>Drivers may type an amount for a place not listed (receipt rule applies).</Text></View>
+        <Switch value={!!parking.allowOther} onValueChange={(on) => onChange({ ...parking, allowOther: on })} testID="parking-allow-other" />
+      </View>
+    </View>
+  );
+}
+
 function WaitingParkingSettings() {
   const [v, setV] = useState(null);
   const [saved, setSaved] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [cats, setCats] = useState([]);
   useFocusEffect(useCallback(() => {
     getTripChargeSettings().then((r) => { setV(r.data); setSaved(r.data); setError(""); }).catch((e) => setError(e.message || "Could not load"));
+    getAdminVehicleCategories({ status: "all" }).then((r) => setCats(Array.isArray(r.data) ? r.data : r.data?.items || [])).catch(() => setCats([]));
   }, []));
+  const setCat = (key, field, val) => setV((x) => ({ ...x, categories: { ...(x.categories || {}), [key]: { ...(x.categories?.[key] || {}), [field]: val } } }));
   const changed = v && JSON.stringify(v) !== JSON.stringify(saved);
   const set = (part, key, val) => setV((x) => ({ ...x, [part]: { ...x[part], [key]: val } }));
   const save = async () => {
@@ -398,7 +519,14 @@ function WaitingParkingSettings() {
         body[p.key] = { ...v[p.key] };
         for (const [f] of p.fields) body[p.key][f] = Number(String(v[p.key][f]).replace(",", "."));
       }
-      const r = await saveTripChargeSettings({ ...body, categories: v.categories });
+      body.parking.places = (v.parking.places || []).map((p) => ({ ...p, fee: Number(p.fee) || 0 }));
+      const categories = {};
+      Object.entries(v.categories || {}).forEach(([k, row]) => {
+        const out = {};
+        ["pickupFeePerMinute", "stopFeePerMinute"].forEach((f) => { if (row?.[f] !== "" && row?.[f] != null) out[f] = Number(row[f]); });
+        if (Object.keys(out).length) categories[k] = out;
+      });
+      const r = await saveTripChargeSettings({ ...body, categories });
       setV(r.data); setSaved(r.data);
       Alert.alert("Saved", "Waiting & parking rules apply to new bookings.");
     } catch (e) {
@@ -410,7 +538,7 @@ function WaitingParkingSettings() {
   return (
     <Section title="Waiting & parking" right={v ? WP_PARTS.filter((p) => v[p.key]?.enabled).length ? "On" : "Off" : ""}>
       {error ? <Text style={s.errorText}>{error}</Text> : null}
-      {!v ? (!error ? <ActivityIndicator color={GREEN} /> : null) : (
+      {!v ? (!error ? <BrandLoader /> : null) : (
         <View style={s.card}>
           {WP_PARTS.map((p, i) => (
             <View key={p.key} style={i > 0 && [s.divider, { paddingTop: 10, marginTop: 6 }]}>
@@ -424,9 +552,26 @@ function WaitingParkingSettings() {
               {v[p.key].enabled ? p.fields.map(([f, label]) => (
                 <Field key={f} label={label} value={String(v[p.key][f] ?? "")} onChangeText={(t) => set(p.key, f, t.replace(/[^\d.]/g, ""))} keyboardType="numeric" placeholder="0" />
               )) : null}
+              {p.key === "parking" && v.parking.enabled ? <ParkingPlacesEditor parking={v.parking} onChange={(pk) => setV((x) => ({ ...x, parking: pk }))} /> : null}
             </View>
           ))}
-          <Text style={s.note}>Rides keep the rules shown when they were booked. Fees per vehicle category can be set on the web console.</Text>
+          {cats.length ? (
+            <View style={[s.divider, { paddingTop: 10, marginTop: 6, gap: 4 }]}>
+              <Text style={s.kvValue}>Fee per minute by vehicle category</Text>
+              <Text style={s.note}>Leave empty to use the fee above.</Text>
+              {cats.map((c) => (
+                <View key={c._id || c.key} style={{ flexDirection: "row", gap: 8, alignItems: "flex-end" }}>
+                  <Text style={[s.kvLabel, { flex: 1, paddingBottom: 12 }]} numberOfLines={2}>{c.name}</Text>
+                  {[["pickupFeePerMinute", "At pickup", "pickupWaiting"], ["stopFeePerMinute", "At stops", "stopWaiting"]].map(([f, label, part]) => (
+                    <View key={f} style={{ width: 100 }}>
+                      <Field label={label} value={String(v.categories?.[c.key]?.[f] ?? "")} onChangeText={(t) => setCat(c.key, f, t.replace(/[^\d.]/g, ""))} keyboardType="numeric" placeholder={String(v[part]?.feePerMinute ?? "")} />
+                    </View>
+                  ))}
+                </View>
+              ))}
+            </View>
+          ) : null}
+          <Text style={s.note}>Rides keep the rules shown when they were booked.</Text>
           <View style={s.actions}>
             <SmallButton label={busy ? "Saving..." : "Save rules"} disabled={busy || !changed} onPress={save} testID="wp-save" />
             {changed ? <SmallButton label="Undo" color={MUTED} outline onPress={() => setV(saved)} /> : null}
@@ -461,7 +606,7 @@ function LocationPricing() {
     return data.rules.filter((r) => ids.has(r.zone) && r.status !== "inactive").sort((a, b) => (a.status === b.status ? a.name.localeCompare(b.name) : a.status === "published" ? -1 : 1));
   }, [data, region]));
   if (error) return <Section title="Location pricing"><View style={s.card}><Text style={s.note}>{error}</Text><SmallButton label="Try again" onPress={load} /></View></Section>;
-  if (!data) return <Section title="Location pricing"><ActivityIndicator color={GREEN} /></Section>;
+  if (!data) return <Section title="Location pricing"><BrandLoader /></Section>;
   const { ov, zones } = data;
   const reg = ov.regions.find((r) => r.key === region) || ov.regions[0];
   const zoneName = (id) => zones.find((z) => z._id === id)?.name || "";
@@ -790,6 +935,8 @@ export function AdminSettingsScreen() {
 
   return (
     <Page state={state} intro="How the platform is connected and configured right now.">
+      <AssignmentSettingsPanel />
+      <SoundSettingsPanel />
       <ContactSettingsPanel />
       <SignupSettingsPanel />
       <Section title="Server">
@@ -1023,17 +1170,27 @@ export function AdminPoliciesScreen() {
 }
 
 // ---------- Pricing & commission: the same parts as the web console ----------
-const PRICING_TABS = [{ value: "prices", label: "Prices" }, { value: "zones", label: "Zones" }, { value: "roads", label: "Roads" }, { value: "history", label: "History" }, { value: "settings", label: "Settings" }];
-function PricingTabs({ state, commission }) {
-  const [tab, setTab] = useState("prices");
+const PRICING_TABS = [
+  { value: "prices", label: "Prices" }, { value: "zones", label: "Zones" }, { value: "roads", label: "Roads" },
+  { value: "split", label: "Fare split" }, { value: "balances", label: "Wallets & debts" }, { value: "payments", label: "Payments" },
+  { value: "history", label: "History" }, { value: "settings", label: "Settings" },
+];
+function PricingTabs({ state, commission, route }) {
+  const [tab, setTab] = useState(route?.params?.tab || "prices");
+  // Opened on a given tab (e.g. Home > Total Revenue opens Payments).
+  React.useEffect(() => { if (route?.params?.tab) setTab(route.params.tab); }, [route?.params?.tab]);
+  const chips = <Chips value={tab} onChange={setTab} options={PRICING_TABS} testID="pricing-tab" />;
+  if (tab === "payments") return <AdminFinanceScreen top={chips} />;
   return (
-    <Page state={state} intro={`Fares by location, zones, road conditions and commission (${commission}). Same prices as the web console.`}>
-      <Chips value={tab} onChange={setTab} options={PRICING_TABS} testID="pricing-tab" />
+    <Page state={state} intro={`Fares, fees, commission (${commission}), the fare split and every payment. Same as the web console.`}>
+      {chips}
+      {tab === "split" ? <PaymentSplitPanel /> : null}
+      {tab === "balances" ? <DriverBalancesPanel /> : null}
       {tab === "prices" ? <><WaitingParkingSettings /><LocationPricing /></> : null}
       {tab === "zones" ? <ZonesPanel /> : null}
       {tab === "roads" ? <RoadsPanel /> : null}
       {tab === "history" ? <PricingHistoryPanel /> : null}
-      {tab === "settings" ? <PricingSettingsPanel onSaved={state.reload} /> : null}
+      {tab === "settings" ? <PricingSettingsPanel onSaved={state.reload} onOpenSplit={() => setTab("split")} /> : null}
     </Page>
   );
 }
@@ -1048,7 +1205,7 @@ function usePart(fn) {
 }
 const PartState = ({ part, title }) => (part.error
   ? <Section title={title}><View style={s.card}><Text style={s.note}>{part.error}</Text><SmallButton label="Try again" onPress={part.reload} /></View></Section>
-  : <Section title={title}><ActivityIndicator color={GREEN} /></Section>);
+  : <Section title={title}><BrandLoader /></Section>);
 const parsePoints = (text) => String(text || "").split(/\n+/).map((l) => l.trim()).filter(Boolean).map((l) => { const [lat, lng] = l.split(/[\s,;]+/).map(Number); return [lng, lat]; });
 const pointsText = (pts) => (pts || []).map(([lng, lat]) => `${lat}, ${lng}`).join("\n");
 const LEVELS = [{ value: "district", label: "District" }, { value: "sector", label: "Sector" }, { value: "custom", label: "Custom area" }];
@@ -1088,7 +1245,7 @@ function ZonesPanel() {
       {form ? (
         <View style={s.card} testID="zone-form">
           <Field label="Name" value={form.name} onChangeText={set("name")} placeholder="e.g. Kigali Airport area" />
-          <Field label="Name in Kinyarwanda (optional)" value={form.nameRw} onChangeText={set("nameRw")} />
+          <Field label="Name in Kinyarwanda (optional)" value={form.nameRw} onChangeText={set("nameRw")} placeholder="e.g. Ikibuga cy'indege" />
           <Text style={s.fieldLabel}>Level</Text>
           <Chips value={form.level} onChange={(v) => setForm((f) => ({ ...f, level: v, shapeType: v === "custom" && f.shapeType === "admin" ? "circle" : f.shapeType }))} options={LEVELS} />
           <Text style={s.fieldLabel}>Province / City</Text>
@@ -1103,10 +1260,10 @@ function ZonesPanel() {
           {form.shapeType === "circle" ? <View style={s.twoCol}>
             <View style={s.flex1}><Field label="Latitude" value={form.lat} onChangeText={set("lat")} keyboardType="numeric" placeholder="-1.9686" /></View>
             <View style={s.flex1}><Field label="Longitude" value={form.lng} onChangeText={set("lng")} keyboardType="numeric" placeholder="30.1395" /></View>
-            <View style={s.flex1}><Field label="Radius km" value={form.radiusKm} onChangeText={set("radiusKm")} keyboardType="numeric" /></View>
+            <View style={s.flex1}><Field label="Radius km" value={form.radiusKm} onChangeText={set("radiusKm")} keyboardType="numeric" placeholder="e.g. 2" /></View>
           </View> : null}
           {form.shapeType === "polygon" ? <Field label="Points: one “latitude, longitude” per line (3 or more)" value={form.points} onChangeText={set("points")} multiline placeholder={"-1.95, 30.05\n-1.95, 30.10\n-1.99, 30.08"} /> : null}
-          <Field label="Priority (higher wins on overlap)" value={form.priority} onChangeText={set("priority")} keyboardType="numeric" />
+          <Field label="Priority (higher wins on overlap)" value={form.priority} onChangeText={set("priority")} keyboardType="numeric" placeholder="e.g. 10" />
           <View style={s.actions}>
             <SmallButton label={busy === "save" ? "Saving..." : "Save zone"} disabled={!!busy} onPress={save} testID="zone-save" />
             <SmallButton label="Cancel" color={MUTED} outline onPress={() => setForm(null)} />
@@ -1162,7 +1319,7 @@ function RoadsPanel() {
           <Chips value={form.surface} onChange={set("surface")} options={SURFACES} />
           <Text style={s.fieldLabel}>Condition</Text>
           <Chips value={form.condition} onChange={set("condition")} options={CONDITIONS} />
-          <Field label="Width in metres (optional)" value={form.widthMeters} onChangeText={set("widthMeters")} keyboardType="numeric" />
+          <Field label="Width in metres (optional)" value={form.widthMeters} onChangeText={set("widthMeters")} keyboardType="numeric" placeholder="e.g. 50" />
           <Field label="Notes (optional)" value={form.notes} onChangeText={set("notes")} placeholder="e.g. potholes after km 3" />
           <Field label="Road line: one “latitude, longitude” per line (2 or more)" value={form.points} onChangeText={set("points")} multiline placeholder={"-2.1500, 30.0900\n-2.1700, 30.1200"} />
           <Text style={s.note}>Saving records the condition as confirmed today, in your name.</Text>
@@ -1207,7 +1364,7 @@ function PricingHistoryPanel() {
   );
 }
 
-function PricingSettingsPanel({ onSaved }) {
+function PricingSettingsPanel({ onSaved, onOpenSplit }) {
   const part = usePart(async () => { const [o, st] = await Promise.all([getPricingOverview(), getAdminSettings()]); return { ov: o.data, settings: st.data || {} }; });
   const [rate, setRate] = useState(null);
   const [engine, setEngine] = useState(null);
@@ -1219,13 +1376,6 @@ function PricingSettingsPanel({ onSaved }) {
   }, [part.data]);
   if (!part.data || rate === null || !engine) return <PartState part={part} title="Commission" />;
   const { ov, settings } = part.data;
-  const saveRate = async () => {
-    const n = Number(rate);
-    if (!Number.isFinite(n) || n < 0 || n > 100) { Alert.alert("Commission", "Enter a percentage between 0 and 100."); return; }
-    setBusy("rate");
-    try { await updateAdminSettings({ ...settings, commissionRate: n / 100 }); await part.reload(); onSaved?.(); Alert.alert("Commission saved"); }
-    catch (e) { Alert.alert("Could not save", e.message || "Please try again."); } finally { setBusy(""); }
-  };
   const saveEngine = async () => {
     const m = Number(engine.quoteMinutes);
     if (!Number.isFinite(m) || m < 5 || m > 240) { Alert.alert("Quote time", "Use 5 to 240 minutes."); return; }
@@ -1238,9 +1388,10 @@ function PricingSettingsPanel({ onSaved }) {
     <>
       <Section title="Commission">
         <View style={s.card}>
-          <Field label="Platform commission per completed trip (%)" value={rate} onChangeText={setRate} keyboardType="numeric" placeholder="e.g. 20" testID="commission-rate" />
-          <Text style={s.note}>Drivers keep the rest of the fare and see the commission on every trip. Each category's own prices are set in Vehicle categories.</Text>
-          <View style={s.actions}><SmallButton label={busy === "rate" ? "Saving..." : "Save commission"} disabled={!!busy} onPress={saveRate} testID="commission-save" /></View>
+          <View style={s.kv}><Text style={s.kvLabel}>Platform commission (system owner + payment provider fee)</Text><Text style={s.kvValue}>{rate}%</Text></View>
+          <View style={[s.kv, s.divider]}><Text style={s.kvLabel}>Driver share</Text><Text style={s.kvValue}>{settings.driverPercent ?? 100 - Number(rate)}%</Text></View>
+          <Text style={s.note}>Set in Payments → Fare split, the one place for the commission. Each category's own prices are set in Vehicle categories.</Text>
+          <View style={s.actions}><SmallButton label="Change in Fare split" onPress={onOpenSplit} testID="commission-open-split" /></View>
         </View>
       </Section>
       <Section title="Route service and quotes">
@@ -1253,7 +1404,7 @@ function PricingSettingsPanel({ onSaved }) {
               ? confirmAsk("Allow approximate distances", "Prices will use estimated distances whenever the route service is unavailable. Passengers see that the distance is approximate.", "Allow", () => setEngine((e) => ({ ...e, allowApproximateRoutes: true })))
               : setEngine((e) => ({ ...e, allowApproximateRoutes: false })))} />
           </View>
-          <Field label="A price shown to a passenger stays valid for (minutes)" value={engine.quoteMinutes} onChangeText={(v) => setEngine((e) => ({ ...e, quoteMinutes: v }))} keyboardType="numeric" />
+          <Field label="A price shown to a passenger stays valid for (minutes)" value={engine.quoteMinutes} onChangeText={(v) => setEngine((e) => ({ ...e, quoteMinutes: v }))} keyboardType="numeric" placeholder="e.g. 15" />
           <View style={s.actions}><SmallButton label={busy === "engine" ? "Saving..." : "Save settings"} disabled={!!busy} onPress={saveEngine} /></View>
         </View>
       </Section>
@@ -1263,6 +1414,98 @@ function PricingSettingsPanel({ onSaved }) {
 
 // ---------- Settings: what passengers see (contact) and are asked (sign-up) ----------
 const CONTACT_FIELDS = [["website", "Website", "https://directride.rw"], ["email", "Contact email", "help@directride.rw"], ["phone", "Contact phone", "+250788000000"]];
+// Notification sounds: the tone each kind of account hears when a notification or a message
+// arrives. Tap a tone to hear it; Save applies it on every phone straight away.
+const SOUND_ROLES = [["passenger", "Passengers"], ["driver", "Drivers"], ["admin", "Administrators"]];
+// How bookings get a driver: the system picks one (auto) or an administrator assigns every booking (manual).
+const ASSIGN_MODES = [
+  { key: "auto", icon: "robot-outline", title: "Auto assign", text: "The system gives each new booking to a driver straight away: a free online driver, the passenger's favourite, or one finishing a trip nearby. If nobody answers in 3 minutes it tries the next driver, and asks you only when no driver is available." },
+  { key: "manual", icon: "account-check-outline", title: "Manual assign", text: "The system never picks a driver. Every new booking waits for an administrator, and you are notified to assign a driver in Trips." },
+];
+function AssignmentSettingsPanel() {
+  const part = usePart(async () => (await getAssignmentSettings()).data || {});
+  const [mode, setMode] = useState(null);
+  const [busy, setBusy] = useState(false);
+  React.useEffect(() => { if (part.data?.mode) setMode(part.data.mode); }, [part.data]);
+  if (!mode) return <PartState part={part} title="Driver assignment" />;
+  const changed = mode !== part.data?.mode;
+  const save = async () => {
+    setBusy(true);
+    try {
+      await saveAssignmentSettings({ mode });
+      await part.reload();
+      Alert.alert("Saved", mode === "auto" ? "Auto assign is on. New bookings get a driver automatically." : "Manual assign is on. Every new booking waits for an administrator to assign a driver.");
+    } catch (e) { Alert.alert("Could not save", e.message || "Please try again."); } finally { setBusy(false); }
+  };
+  return (
+    <Section title="Driver assignment" right={part.data?.mode === "auto" ? "Auto" : "Manual"}>
+      <View style={s.card}>
+        {ASSIGN_MODES.map((m) => {
+          const on = mode === m.key;
+          return (
+            <TouchableOpacity key={m.key} onPress={() => setMode(m.key)} style={[s.assignOption, on && s.assignOptionOn]} accessibilityRole="radio" accessibilityState={{ selected: on }} testID={`assign-${m.key}`}>
+              <MaterialCommunityIcons name={on ? "radiobox-marked" : "radiobox-blank"} size={22} color={on ? GREEN : MUTED} />
+              <View style={s.flex1}>
+                <View style={s.assignHead}>
+                  <MaterialCommunityIcons name={m.icon} size={18} color={on ? GREEN : TEXT} />
+                  <Text style={[s.rowTitle, on && { color: GREEN }]}>{m.title}</Text>
+                  {part.data?.mode === m.key ? <Text style={s.assignActive}>Active</Text> : null}
+                </View>
+                <Text style={s.note}>{m.text}</Text>
+              </View>
+            </TouchableOpacity>
+          );
+        })}
+        <Text style={s.note}>Applies to new bookings and to bookings still waiting for a driver. Drivers already assigned keep their trips.</Text>
+        <View style={s.actions}><SmallButton label={busy ? "Saving..." : "Save"} disabled={busy || !changed} onPress={save} testID="assign-save" /></View>
+      </View>
+    </Section>
+  );
+}
+
+function SoundSettingsPanel() {
+  const part = usePart(async () => (await getSoundSettings()).data || {});
+  const [v, setV] = useState(null);
+  const [busy, setBusy] = useState(false);
+  React.useEffect(() => { if (part.data) setV(part.data); }, [part.data]);
+  if (!v) return <PartState part={part} title="Notification sounds" />;
+  const changed = JSON.stringify(v) !== JSON.stringify(part.data);
+  const pick = (r, key) => { setV((x) => ({ ...x, [r]: key })); previewTone(key); };
+  const save = async () => {
+    setBusy(true);
+    try {
+      const res = await saveSoundSettings(v);
+      setSoundSettings(res?.data || v); // this phone too, at once
+      await part.reload();
+      Alert.alert("Saved", "Every phone now plays the selected tones for new notifications and messages.");
+    } catch (e) { Alert.alert("Could not save", e.message || "Please try again."); } finally { setBusy(false); }
+  };
+  return (
+    <Section title="Notification sounds">
+      <View style={s.card}>
+        {SOUND_ROLES.map(([r, label]) => (
+          <View key={r} style={s.soundGroup}>
+            <Text style={s.fieldLabel}>{label}</Text>
+            <View style={s.soundRow}>
+              {TONES.map((tone) => {
+                const on = v[r] === tone.key;
+                return (
+                  <TouchableOpacity key={tone.key} onPress={() => pick(r, tone.key)} style={[s.soundChip, on && s.soundChipOn]} accessibilityRole="radio" accessibilityState={{ selected: on }} testID={`sound-${r}-${tone.key}`}>
+                    <MaterialCommunityIcons name={tone.file ? (on ? "volume-high" : "music-note-outline") : "volume-off"} size={16} color={on ? Colors.white : GREEN} keepColor />
+                    <Text style={[s.soundChipText, on && s.soundChipTextOn]} keepColor>{tone.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        ))}
+        <Text style={s.note}>Tap a tone to hear it. Played when a notification or a chat message arrives while the app is open, at the phone's media volume (silent mode stays silent).</Text>
+        <View style={s.actions}><SmallButton label={busy ? "Saving..." : "Save sounds"} disabled={busy || !changed} onPress={save} testID="sounds-save" /></View>
+      </View>
+    </Section>
+  );
+}
+
 function ContactSettingsPanel() {
   const part = usePart(async () => (await getContactSettings()).data || {});
   const [v, setV] = useState(null);
@@ -1328,7 +1571,7 @@ function PolicyAcceptances({ policy, onClose }) {
   const paged = usePaged(part.data?.recent || []);
   return (
     <Section title={`Accepted · ${policy.title} v${policy.version}`} right={part.data ? `${count(part.data.total)}` : ""}>
-      {!part.data ? <ActivityIndicator color={GREEN} /> : part.data.recent?.length
+      {!part.data ? <BrandLoader /> : part.data.recent?.length
         ? paged.rows.map((a) => <Row key={`${a.user}-${a.policy}`} icon="account-check-outline" title={a.userName || a.name || String(a.user).slice(-8).toUpperCase()} sub={`v${a.version}${a.channel ? ` · ${a.channel}` : ""}`} meta={when(a.acceptedAt)} />)
         : <Empty text="No one has accepted this version yet." />}
       <Pager paged={paged} />
@@ -1360,7 +1603,7 @@ function DocumentShares({ doc, onClose }) {
   return (
     <View style={s.card}>
       <Text style={s.rowTitle}>Share links · {doc.number}</Text>
-      {!part.data ? <ActivityIndicator color={GREEN} /> : list.length ? list.map((sh) => {
+      {!part.data ? <BrandLoader /> : list.length ? list.map((sh) => {
         const live = !sh.revokedAt && new Date(sh.expiresAt) > new Date();
         return (
           <View key={sh._id} style={[s.kv, s.divider]}>
@@ -1417,14 +1660,29 @@ const shareLink = async (d) => {
     if (r.copied) Alert.alert("Link copied", "A download link valid for 24 hours was copied. Anyone with the link can open the document until it expires.");
   } catch (e) { Alert.alert("Could not create a link", e.message || "Please try again."); }
 };
-const DocActions = ({ d, onVoid, onLinks }) => (
-  <View style={s.actions}>
-    <SmallButton label="Share / save file" onPress={() => shareFile(d)} testID="doc-share-file" />
-    {d.status === "issued" ? <SmallButton label="Send link (24 h)" color={BLUE} outline onPress={() => shareLink(d)} /> : null}
-    {onLinks ? <SmallButton label="Links" color={BLUE} outline onPress={() => onLinks(d)} /> : null}
-    {onVoid && d.kind === "invoice" && d.status === "issued" ? <SmallButton label="Void" color={RED} outline onPress={() => onVoid(d)} /> : null}
-  </View>
-);
+// Two buttons per document: Share (the file) and More (link, link list, void), so the list stays calm.
+function DocActions({ d, onVoid, onLinks }) {
+  const [more, setMore] = useState(false);
+  const canLink = d.status === "issued";
+  const canVoid = onVoid && d.kind === "invoice" && d.status === "issued";
+  const extras = canLink || onLinks || canVoid;
+  const pick = (fn) => () => { setMore(false); fn(); };
+  return (
+    <>
+      <View style={s.actions}>
+        <SmallButton compact label="Share" onPress={() => shareFile(d)} testID="doc-share-file" />
+        {extras ? <SmallButton compact label={more ? "Less" : "More"} color={MUTED} outline onPress={() => setMore((v) => !v)} testID="doc-more" /> : null}
+      </View>
+      {more ? (
+        <View style={s.actions}>
+          {canLink ? <SmallButton compact label="Send link (24 h)" color={BLUE} outline onPress={pick(() => shareLink(d))} /> : null}
+          {onLinks ? <SmallButton compact label="Manage links" color={BLUE} outline onPress={pick(() => onLinks(d))} /> : null}
+          {canVoid ? <SmallButton compact label="Void" color={RED} outline onPress={pick(() => onVoid(d))} /> : null}
+        </View>
+      ) : null}
+    </>
+  );
+}
 
 // Report filters: values offered for each filter key. A report shows only the filters it accepts.
 const STATUS_CHOICES = {
@@ -1627,7 +1885,7 @@ function ArchivePanel() {
   const [kind, setKind] = useState("");
   const [docs, setDocs] = useState(null);
   const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(10);
+  const [limit, setLimit] = useState(5);
   const [total, setTotal] = useState(0);
   const [voiding, setVoiding] = useState(null);
   const [linksFor, setLinksFor] = useState(null);
@@ -1659,7 +1917,7 @@ function ArchivePanel() {
           </View>
         </View>
       ) : null}
-      {docs === null ? <ActivityIndicator color={GREEN} style={{ marginTop: 20 }} /> : docs.length ? docs.map((d) => (
+      {docs === null ? <BrandLoader /> : docs.length ? docs.map((d) => (
         <Row key={idOf(d)} icon={d.format === "pdf" ? "file-pdf-box" : "file-excel-box"} color={d.format === "pdf" ? RED : GREEN} title={`${d.number} · ${d.title}`}
           sub={d.kind === "invoice" ? `${d.recipientName || ""} · ${rwf(d.total)}` : d.summary?.filterText}
           meta={`${when(d.createdAt)} · ${d.createdByName || ""}`} status={DOC_STATUS[d.status] || d.status}>
@@ -1678,8 +1936,8 @@ const VC_FILTERS = [
   { value: "", label: "Active" }, { value: "published", label: "Published" }, { value: "draft", label: "Drafts" },
   { value: "unpublished", label: "Unpublished" }, { value: "archived", label: "Archived" },
 ];
-const VC_ICONS = ["car", "car-sports", "car-estate", "car-electric", "leaf", "van-passenger", "bus", "bus-double-decker", "motorbike", "human-female", "camera", "taxi"];
-const VC_EMPTY = { name: "", description: "", vehicleType: "car", icon: "car", capacity: "4", currency: "RWF", baseFare: "", pricePerKm: "", pricePerMinute: "0", minimumFare: "0", averageSpeedKmh: "25", displayOrder: "", eligibleVehicleTypes: [], isAvailable: true };
+const VC_ICONS = ["car", "car-side", "car-sports", "crown", "car-key", "highway", "car-estate", "car-electric", "leaf", "van-passenger", "bus", "bus-double-decker", "motorbike", "human-female", "camera", "taxi"];
+const VC_EMPTY = { name: "", description: "", service: "request", tier: "ride", fixedFare: "0", vehicleType: "car", icon: "car", capacity: "4", currency: "RWF", baseFare: "", pricePerKm: "", pricePerMinute: "0", minimumFare: "0", averageSpeedKmh: "25", displayOrder: "", eligibleVehicleTypes: [], isAvailable: true };
 const VEH_EMPTY = { plateNumber: "", make: "", model: "", color: "", year: "", capacity: "", driver: "", status: "active" };
 const vcFare = (c, km, min) => Math.max(Number(c.minimumFare || 0), Math.round((Number(c.baseFare || 0) + Number(c.pricePerKm || 0) * km + Number(c.pricePerMinute || 0) * min) / 10) * 10);
 const vcMoney = (n, cur = "RWF") => `${Math.round(Number(n) || 0).toLocaleString()} ${cur}`;
@@ -1769,7 +2027,7 @@ export function AdminVehicleCategoriesScreen() {
                   <Text style={[s.rowTitle, s.vcTitleText]} numberOfLines={1}>{c.name}</Text>
                   <Badge status={c.status} />
                 </View>
-                <Text style={s.rowSub} numberOfLines={1}>{c.capacity} seats · from {vcMoney(Math.max(c.baseFare, c.minimumFare || 0), c.currency)} · {vcMoney(c.pricePerKm, c.currency)}/km</Text>
+                <Text style={s.rowSub} numberOfLines={1}>{({ request: "REQUEST", outside_kigali: "OUTSIDE KIGALI", rent: "RENT" })[c.service] || "REQUEST"} {c.tier === "vip" ? "VIP" : "Ride"} · {c.capacity} seats · {Number(c.fixedFare) > 0 ? `${vcMoney(c.fixedFare, c.currency)}${c.service === "rent" ? "/day" : ""}` : `from ${vcMoney(Math.max(c.baseFare, c.minimumFare || 0), c.currency)} · ${vcMoney(c.pricePerKm, c.currency)}/km`}</Text>
                 <Text style={s.rowMeta} numberOfLines={1}>{c.stats?.activeVehicles || 0} vehicles · {c.stats?.availableNow || 0} available · {c.stats?.bookings || 0} bookings · ETA {c.stats?.avgArrivalMin != null ? `~${c.stats.avgArrivalMin} min` : "live"}</Text>
               </View>
             </TouchableOpacity>
@@ -1790,19 +2048,19 @@ export function AdminVehicleCategoriesScreen() {
 }
 
 function VehicleCategoryForm({ initial, options, onCancel, onSaved }) {
-  const [f, setF] = useState(() => ({ ...VC_EMPTY, ...initial, capacity: String(initial.capacity ?? ""), baseFare: String(initial.baseFare ?? ""), pricePerKm: String(initial.pricePerKm ?? ""), pricePerMinute: String(initial.pricePerMinute ?? 0), minimumFare: String(initial.minimumFare ?? 0), averageSpeedKmh: String(initial.averageSpeedKmh ?? 25), displayOrder: initial.displayOrder != null ? String(initial.displayOrder) : "", eligibleVehicleTypes: initial.eligibleVehicleTypes || [] }));
+  const [f, setF] = useState(() => ({ ...VC_EMPTY, ...initial, capacity: String(initial.capacity ?? ""), baseFare: String(initial.baseFare ?? ""), pricePerKm: String(initial.pricePerKm ?? ""), pricePerMinute: String(initial.pricePerMinute ?? 0), minimumFare: String(initial.minimumFare ?? 0), fixedFare: String(initial.fixedFare ?? 0), service: initial.service || "request", tier: initial.tier || "ride", averageSpeedKmh: String(initial.averageSpeedKmh ?? 25), displayOrder: initial.displayOrder != null ? String(initial.displayOrder) : "", eligibleVehicleTypes: initial.eligibleVehicleTypes || [] }));
   const [photo, setPhoto] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
-  const nums = { capacity: Number(f.capacity), baseFare: Number(f.baseFare), pricePerKm: Number(f.pricePerKm), pricePerMinute: Number(f.pricePerMinute || 0), minimumFare: Number(f.minimumFare || 0), averageSpeedKmh: Number(f.averageSpeedKmh || 25) };
+  const nums = { capacity: Number(f.capacity), baseFare: Number(f.baseFare), pricePerKm: Number(f.pricePerKm), pricePerMinute: Number(f.pricePerMinute || 0), minimumFare: Number(f.minimumFare || 0), fixedFare: Number(f.fixedFare || 0), averageSpeedKmh: Number(f.averageSpeedKmh || 25) };
   const save = async (publish) => {
     if (f.name.trim().length < 2) return setError("Enter a category name (at least 2 characters).");
     if (!Number.isInteger(nums.capacity) || nums.capacity < 1 || nums.capacity > 60) return setError("Passenger capacity must be a whole number from 1 to 60.");
-    if (f.baseFare === "" || f.pricePerKm === "" || [nums.baseFare, nums.pricePerKm, nums.pricePerMinute, nums.minimumFare].some((n) => !(n >= 0))) return setError("Enter the base fare and fare per km (numbers, not negative).");
+    if (f.baseFare === "" || f.pricePerKm === "" || [nums.baseFare, nums.pricePerKm, nums.pricePerMinute, nums.minimumFare, nums.fixedFare].some((n) => !(n >= 0))) return setError("Enter the base fare and fare per km (numbers, not negative).");
     if (!(nums.averageSpeedKmh >= 5 && nums.averageSpeedKmh <= 120)) return setError("Average speed must be between 5 and 120 km/h.");
     setBusy(true); setError("");
-    const body = { name: f.name.trim(), description: f.description, vehicleType: f.vehicleType, icon: f.icon, currency: f.currency, eligibleVehicleTypes: f.eligibleVehicleTypes, isAvailable: !!f.isAvailable, ...nums, ...(f.displayOrder !== "" ? { displayOrder: Number(f.displayOrder) } : {}) };
+    const body = { name: f.name.trim(), description: f.description, service: f.service || "request", tier: f.tier || "ride", vehicleType: f.vehicleType, icon: f.icon, currency: f.currency, eligibleVehicleTypes: f.eligibleVehicleTypes, isAvailable: !!f.isAvailable, ...nums, ...(f.displayOrder !== "" ? { displayOrder: Number(f.displayOrder) } : {}) };
     try {
       const saved = f._id ? (await updateVehicleCategory(f._id, body)).data : (await createVehicleCategory({ ...body, status: publish ? "published" : "draft" })).data;
       let note = "";
@@ -1825,7 +2083,11 @@ function VehicleCategoryForm({ initial, options, onCancel, onSaved }) {
           </View>
         </View>
         <Field label="Vehicle / category name *" value={f.name} onChangeText={set("name")} maxLength={60} placeholder="e.g. Ride – 4 Seats" testID="vc-name" />
-        <Field label="Description" value={f.description} onChangeText={set("description")} maxLength={300} multiline />
+        <Field label="Description (passengers see it under the name; separate specs with ·)" value={f.description} onChangeText={set("description")} maxLength={300} multiline placeholder="e.g. SUV – 4 Seats · SUV – 7 Seats · Sunroof" />
+        <Text style={s.fieldLabel}>Service on the passenger app</Text>
+        <Chips value={f.service} onChange={set("service")} options={[{ value: "request", label: "REQUEST" }, { value: "outside_kigali", label: "OUTSIDE KIGALI" }, { value: "rent", label: "RENT" }]} />
+        <Text style={s.fieldLabel}>Level</Text>
+        <Chips value={f.tier} onChange={set("tier")} options={[{ value: "ride", label: f.service === "rent" ? "Ride / Sedan" : "Ride" }, { value: "vip", label: "VIP" }]} />
         <Text style={s.fieldLabel}>Vehicle type</Text>
         <Chips value={f.vehicleType} onChange={set("vehicleType")} options={(options?.vehicleKinds || ["car"]).map((k) => ({ value: k, label: k }))} />
         <Text style={s.fieldLabel}>Icon when there is no photo</Text>
@@ -1840,18 +2102,19 @@ function VehicleCategoryForm({ initial, options, onCancel, onSaved }) {
       <Section title="Capacity and pricing">
         <View style={s.card}>
           <View style={s.twoCol}>
-            <View style={s.flex1}><Field label="Seats *" value={f.capacity} onChangeText={set("capacity")} keyboardType="number-pad" testID="vc-capacity" /></View>
+            <View style={s.flex1}><Field label="Seats *" value={f.capacity} onChangeText={set("capacity")} keyboardType="number-pad" placeholder="e.g. 4" testID="vc-capacity" /></View>
             <View style={s.flex1}><Field label="Display order" value={f.displayOrder} onChangeText={set("displayOrder")} keyboardType="number-pad" placeholder="last" /></View>
           </View>
           <View style={s.twoCol}>
-            <View style={s.flex1}><Field label="Base fare *" value={f.baseFare} onChangeText={set("baseFare")} keyboardType="numeric" testID="vc-base" /></View>
-            <View style={s.flex1}><Field label="Per km *" value={f.pricePerKm} onChangeText={set("pricePerKm")} keyboardType="numeric" testID="vc-perkm" /></View>
+            <View style={s.flex1}><Field label="Base fare *" value={f.baseFare} onChangeText={set("baseFare")} keyboardType="numeric" placeholder="e.g. 1500" testID="vc-base" /></View>
+            <View style={s.flex1}><Field label="Per km *" value={f.pricePerKm} onChangeText={set("pricePerKm")} keyboardType="numeric" placeholder="e.g. 700" testID="vc-perkm" /></View>
           </View>
           <View style={s.twoCol}>
-            <View style={s.flex1}><Field label="Per minute" value={f.pricePerMinute} onChangeText={set("pricePerMinute")} keyboardType="numeric" /></View>
-            <View style={s.flex1}><Field label="Minimum fare" value={f.minimumFare} onChangeText={set("minimumFare")} keyboardType="numeric" /></View>
+            <View style={s.flex1}><Field label="Per minute" value={f.pricePerMinute} onChangeText={set("pricePerMinute")} keyboardType="numeric" placeholder="e.g. 0" /></View>
+            <View style={s.flex1}><Field label="Minimum fare" value={f.minimumFare} onChangeText={set("minimumFare")} keyboardType="numeric" placeholder="e.g. 2000" /></View>
           </View>
-          <Field label="Average speed (km/h), for arrival times" value={f.averageSpeedKmh} onChangeText={set("averageSpeedKmh")} keyboardType="numeric" />
+          <Field label={f.service === "rent" ? "Fixed price per day (0 = use the fares)" : f.service === "outside_kigali" ? "Fixed price per trip, twice with a return trip (0 = use the fares)" : "Fixed price per trip (0 = use the fares)"} value={f.fixedFare} onChangeText={set("fixedFare")} keyboardType="numeric" placeholder="e.g. 10000" testID="vc-fixed" />
+          <Field label="Average speed (km/h), for arrival times" value={f.averageSpeedKmh} onChangeText={set("averageSpeedKmh")} keyboardType="numeric" placeholder="e.g. 25" />
           <Text style={s.fieldLabel}>Currency</Text>
           <Chips value={f.currency} onChange={set("currency")} options={(options?.currencies || ["RWF"]).map((c) => ({ value: c, label: c }))} />
           {nonBookable ? <Text style={[s.note, { color: AMBER }]}>Payments are settled in RWF: a {f.currency} category can be saved as a draft but not published.</Text> : null}
@@ -1974,8 +2237,8 @@ function VehicleCategoryDetail({ id, options, onBack, onEdit, onStatus, onDelete
                 <View style={s.flex1}><Field label="Model" value={veh.model} onChangeText={setV("model")} placeholder="Corolla" /></View>
               </View>
               <View style={s.twoCol}>
-                <View style={s.flex1}><Field label="Colour" value={veh.color} onChangeText={setV("color")} /></View>
-                <View style={s.flex1}><Field label="Year" value={String(veh.year ?? "")} onChangeText={setV("year")} keyboardType="number-pad" /></View>
+                <View style={s.flex1}><Field label="Colour" value={veh.color} onChangeText={setV("color")} placeholder="e.g. White" /></View>
+                <View style={s.flex1}><Field label="Year" value={String(veh.year ?? "")} onChangeText={setV("year")} keyboardType="number-pad" placeholder="e.g. 2020" /></View>
               </View>
               <Text style={s.fieldLabel}>Driver</Text>
               <Chips value={veh.driver || ""} onChange={setV("driver")} options={[{ value: "", label: "No driver yet" }, ...drivers.map((d) => ({ value: d._id, label: `${d.name}${d.approved ? "" : " (pending)"}` }))]} testID="veh-driver" />
@@ -2004,6 +2267,16 @@ function VehicleCategoryDetail({ id, options, onBack, onEdit, onStatus, onDelete
 }
 
 const s = StyleSheet.create({
+  assignOption: { flexDirection: "row", gap: 10, alignItems: "flex-start", padding: 12, borderRadius: 12, borderWidth: 1, borderColor: "#E2E8F0", marginBottom: 10 },
+  assignOptionOn: { borderColor: GREEN, backgroundColor: "#E6F2F5" },
+  assignHead: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 2 },
+  assignActive: { marginLeft: "auto", fontSize: 11, fontWeight: "800", color: GREEN, backgroundColor: "#CCE3EA", paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: "hidden" },
+  soundGroup: { marginBottom: 12 },
+  soundRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  soundChip: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, height: 36, borderRadius: 18, borderWidth: 1, borderColor: GREEN, backgroundColor: Colors.white },
+  soundChipOn: { backgroundColor: GREEN },
+  soundChipText: { fontSize: 13, fontWeight: "700", color: GREEN },
+  soundChipTextOn: { color: Colors.white },
   vcHead: { flexDirection: "row", alignItems: "center", gap: 10 },
   vcThumb: { width: 64, height: 48, borderRadius: 9, backgroundColor: "#E0F0F4", alignItems: "center", justifyContent: "center", overflow: "hidden" },
   vcThumbSmall: { width: 46, height: 40, borderRadius: 8 },

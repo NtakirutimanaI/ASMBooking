@@ -159,6 +159,39 @@ function registerDriverManagementTests(ctx) {
     assert.equal((await ctx.api.put("/drivers/availability", { isOnline: true }, { token: M.driverToken })).status, 200, "approved drivers can go online");
   });
 
+  test("documents: one document reviewed alone; the driver uploads a new file from Documents Center", async () => {
+    const id = M.d._id;
+    const rev = (key, body, token = M.admin) => ctx.api.put(`/admin/drivers/${id}/documents/${key}/review`, body, { token });
+    assert.equal((await rev("insurance", { status: "approved" }, M.driverToken)).status, 403, "administrators only");
+    assert.equal((await rev("insurance", { status: "rejected" })).status, 400, "a reason is needed to reject");
+    assert.equal((await rev("passport", { status: "approved" })).status, 400);
+    const no = await rev("insurance", { status: "rejected", note: "Expired policy" });
+    assert.equal(no.status, 200, JSON.stringify(no.body));
+    assert.equal(no.body.data.documents.insurance.status, "rejected");
+    assert.equal(no.body.data.verificationStatus, "approved", "the driver stays approved");
+    const own = await ctx.api.get("/drivers/verification-status", { token: M.driverToken });
+    assert.equal(own.body.data.documentReviews.insurance.status, "rejected");
+    assert.equal(own.body.data.documentReviews.insurance.note, "Expired policy");
+
+    const up = (key, token = M.driverToken) => form("POST", `/drivers/documents/${key}`, {}, { file: PNG }, token);
+    assert.equal((await up("insurance", ctx.completedTrip.passenger.token)).status, 403, "drivers only");
+    assert.equal((await up("licenseImage")).status, 409, "an approved document is changed through support");
+    assert.equal((await form("POST", "/drivers/documents/insurance", {}, { file: Buffer.from("not a file") }, M.driverToken)).status, 400);
+    const sent = await up("insurance");
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    assert.equal(sent.body.data.documentReviews.insurance.status, "pending");
+    assert.equal(sent.body.data.verificationStatus, "approved");
+    assert.equal((await up("insurance")).status, 409, "already waiting for review");
+    const notes = (await ctx.api.get("/rides/notifications", { token: M.admin })).body.data;
+    assert.ok(notes.some((x) => /document to review/i.test(x.title)), "administrators are told");
+
+    const yes = await rev("insurance", { status: "approved" });
+    assert.equal(yes.status, 200, JSON.stringify(yes.body));
+    assert.equal(yes.body.data.documents.insurance.status, "approved");
+    const dn = (await ctx.api.get("/rides/notifications", { token: M.driverToken })).body.data;
+    assert.ok(dn.some((x) => x.title === "Document approved"), "the driver is told");
+  });
+
   test("driver management: edits keep history and the audit log", async () => {
     const r = await ctx.api.put(`/admin/drivers/${M.d._id}`, { vehicleColor: "Silver", emergencyContactName: "Jean Mukamana", emergencyContactPhone: "0788 000 222" }, { token: M.admin });
     assert.equal(r.status, 200, JSON.stringify(r.body));

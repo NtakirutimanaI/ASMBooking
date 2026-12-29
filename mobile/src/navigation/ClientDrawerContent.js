@@ -3,13 +3,12 @@
 import React, { useState } from "react";
 import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Image, Modal, Pressable } from "../ui/native";
 import MaterialCommunityIcons from "../ui/icons";
-import { SafeAreaView } from "../ui/safeArea";
+import { SafeAreaView, useSafeAreaInsets } from "../ui/safeArea";
 import { Colors } from "../theme/colors";
 import { useAuth } from "../context/AuthContext";
 import { useChat } from "../context/ChatContext";
 import { UnreadBadge } from "../components/chat/UnreadBadge";
 import { MapLines } from "../components/BrandBackdrop";
-import { HeaderLogo } from "../components/BrandLogo";
 
 const APP_VERSION = require("../../app.json").expo?.version || "1.0.0";
 const LOGOUT = "#B91C1C";
@@ -31,6 +30,8 @@ const items = [
 
 export function ClientDrawerContent({ navigation, state }) {
   const { user, logout } = useAuth();
+  // Logout stays 3px above the phone's navigation bar (e.g. Samsung on-screen buttons).
+  const insets = useSafeAreaInsets();
   const { unread } = useChat();
   const [sheet, setSheet] = useState(""); // "about" | ""
   // The passenger pages are tabs inside the sidebar's single "ClientHome" screen,
@@ -49,11 +50,6 @@ export function ClientDrawerContent({ navigation, state }) {
     <View style={styles.container}>
       <SafeAreaView edges={["top"]} style={styles.header}>
         <MapLines opacity={0.08} />
-        {/* App logo at the very top of the menu */}
-        <View style={styles.brandRow}>
-          <HeaderLogo size={30} />
-          <Text style={styles.brandText} keepColor>DIRECT RIDE</Text>
-        </View>
         <TouchableOpacity onPress={() => open("ClientEditProfile", true)} activeOpacity={0.85} style={styles.who} accessibilityRole="button" accessibilityLabel="My account">
           <View style={styles.avatar}>
             {user?.profileImage
@@ -65,7 +61,7 @@ export function ClientDrawerContent({ navigation, state }) {
         </TouchableOpacity>
       </SafeAreaView>
 
-      <ScrollView style={styles.list} contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
+      <ScrollView style={styles.list} contentContainerStyle={[styles.listContent, { paddingBottom: Math.max(24, insets.bottom + 3) }]} showsVerticalScrollIndicator={false}>
         {items.map((item) => {
           const on = item.screen === active;
           return (
@@ -130,8 +126,6 @@ function AboutSheet({ visible, onClose, onPolicies }) {
 }
 
 const styles = StyleSheet.create({
-  brandRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 2 },
-  brandText: { color: "#FFFFFF", fontSize: 15, fontWeight: "900", letterSpacing: 1.2 },
   container: { flex: 1, backgroundColor: Colors.white },
   header: { backgroundColor: Colors.primaryDark, overflow: "hidden" },
   who: { alignItems: "center", paddingTop: 18, paddingBottom: 26, paddingHorizontal: 16 },

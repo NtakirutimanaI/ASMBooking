@@ -152,7 +152,7 @@ export function DriverProfileScreen({ navigation }) {
           <TextInput style={styles.input} value={phone} onChangeText={setPhone} placeholder="Phone number" keyboardType="phone-pad" />
 
           <Text style={styles.label}>Email</Text>
-          <TextInput style={[styles.input, styles.readOnly]} value={user?.email || ""} editable={false} />
+          <TextInput style={[styles.input, styles.readOnly]} value={user?.email || ""} editable={false} placeholder="No email on file" />
 
           <TouchableOpacity style={[styles.saveBtn, saving && { opacity: 0.7 }]} onPress={save} disabled={saving}>
             {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>Save Profile</Text>}
@@ -217,7 +217,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     bottom: -2,
     right: -2,
-    backgroundColor: "#F5A800",
+    backgroundColor: "#EBBD3D",
     borderRadius: 10,
     paddingHorizontal: 6,
     paddingVertical: 2,

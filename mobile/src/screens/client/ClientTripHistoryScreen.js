@@ -12,6 +12,8 @@ import { getMyRides } from "../../services/api";
 import { methodLabel } from "../../constants/payments";
 import { useLanguage } from "../../components/LanguageContext";
 import { Pager, usePaged } from "../../components/Pager";
+import { BrandLoader } from "../../components/BrandLoader";
+import { PassengerBrandBar, usePassengerBrand } from "../../components/PassengerBrandBar";
 
 const GREY = "#7A868C";
 const DONE = ["completed", "cancelled"];
@@ -28,6 +30,7 @@ const STATUS_COLOR = { completed: "#15803D", cancelled: Colors.danger };
 
 export function ClientTripHistoryScreen({ navigation }) {
   const { t } = useLanguage();
+  const brand = usePassengerBrand();
   const [rides, setRides] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -90,13 +93,14 @@ export function ClientTripHistoryScreen({ navigation }) {
 
   return (
     <View style={styles.page}>
-      <SafeAreaView edges={["top"]} style={styles.header}>
+      <PassengerBrandBar />
+      <SafeAreaView edges={brand ? [] : ["top"]} style={styles.header}>
         <View style={styles.headerRow}>
           <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headBtn} accessibilityRole="button" accessibilityLabel={t("Back")} testID="history-back">
             <MaterialCommunityIcons name="arrow-left" size={26} color={Colors.textPrimary} />
           </TouchableOpacity>
           <Text style={styles.title}>{t("Trip history")}</Text>
-          <NotificationBell />
+          {brand ? null : <NotificationBell />}
           <TouchableOpacity onPress={download} disabled={saving} style={[styles.headBtn, styles.right]} accessibilityRole="button" accessibilityLabel={t("Download trip history")} testID="history-download">
             {saving ? <ActivityIndicator color={Colors.primary} /> : <MaterialCommunityIcons name="download" size={26} color={Colors.textPrimary} />}
           </TouchableOpacity>
@@ -125,7 +129,7 @@ export function ClientTripHistoryScreen({ navigation }) {
         ) : null}
 
         {loading ? (
-          <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} />
+          <BrandLoader />
         ) : error ? (
           <TouchableOpacity onPress={load} style={styles.empty}><Text style={styles.error}>{error} · {t("tapToRetry")}</Text></TouchableOpacity>
         ) : !shown.length ? (

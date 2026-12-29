@@ -65,6 +65,14 @@ const STATUS_RANK = { failed: 0, pending: 1, sent: 2, delivered: 3, read: 4 };
 // Receipts only move forward (an older status event arriving late never downgrades a message).
 export const laterStatus = (a, b) => ((STATUS_RANK[b] ?? -1) > (STATUS_RANK[a] ?? -1) ? b : a);
 
+// What passengers see about a driver in chats: the car name and plate number only.
+const cap = (t) => (t ? String(t).charAt(0).toUpperCase() + String(t).slice(1) : "");
+export const carLine = (person, fallback = {}) => {
+  const v = person?.vehicle || {};
+  return [cap(v.model || person?.vehicleModel || fallback.car || v.category || v.type), v.plate || person?.plateNumber || fallback.plate].filter(Boolean).join(" · ");
+};
+export const SUPPORT_NAME = "DIRECT RIDE Support";
+
 export const ROLE_LABEL = { passenger: "Passenger", driver: "Driver", admin: "Administrator" };
 
 export const EMOJIS = ["😀", "😂", "😊", "😍", "🙏", "👍", "👋", "👌", "🙌", "👏", "🚗", "🚕", "📍", "⏰", "✅", "❌", "❤️", "🔥", "😢", "😅", "🤝", "📞", "🛑", "🎉"];

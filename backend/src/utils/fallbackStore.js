@@ -88,16 +88,46 @@ const mergeSeedUsers = () => {
   buildSeedUsers().forEach((seed) => {
     const u = state.users.find((x) => String(x.email).toLowerCase() === seed.email);
     if (!u) {
-      state.users.push({ ...seed, password: hashPasswordSync(seed.password), createdAt: new Date().toISOString() });
+      // The fixed seed id may already belong to another account (e.g. the seed email was changed
+      // in .env): never reuse it, or two people would share one id (chats, rides, payments).
+      const taken = state.users.some((x) => String(x._id) === seed._id);
+      state.users.push({ ...seed, _id: taken ? makeId("user") : seed._id, password: hashPasswordSync(seed.password), createdAt: new Date().toISOString() });
       changed = true;
     }
   });
   return changed;
 };
 
+// Repair accounts that share one id. The first keeps the id and every record that points to it.
+// - Different people (different emails): each later one gets its own new id; login and profile unchanged.
+// - The same person listed twice (same email): the later copy is dropped. Sign-in always found the
+//   first copy, so the later one could not be used.
+const repairDuplicateUserIds = () => {
+  let changed = false;
+  const firstById = new Map();
+  const drop = new Set();
+  state.users.forEach((u) => {
+    const id = String(u._id);
+    const first = firstById.get(id);
+    if (!first) { firstById.set(id, u); return; }
+    if (String(first.email || "").toLowerCase() === String(u.email || "").toLowerCase()) {
+      console.warn(`Account ${u.email || id} was listed twice; the extra copy was removed`);
+      drop.add(u);
+    } else {
+      const fresh = makeId("user");
+      console.warn(`Account id ${id} was shared by two people; ${u.email || u.phone || u.name} now has id ${fresh}`);
+      u._id = fresh;
+    }
+    changed = true;
+  });
+  if (drop.size) state.users = state.users.filter((u) => !drop.has(u));
+  return changed;
+};
+
 loadState();
 const migrated = hashLegacyPasswords();
+const repaired = repairDuplicateUserIds();
 const seeded = mergeSeedUsers();
-if (migrated || seeded || !fs.existsSync(DATA_FILE)) persistState();
+if (migrated || repaired || seeded || !fs.existsSync(DATA_FILE)) persistState();
 
 module.exports = { state, makeId, persistState, loadState, DATA_FILE };

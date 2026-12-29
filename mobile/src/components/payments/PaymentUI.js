@@ -8,6 +8,7 @@ import { useAuth } from "../../context/AuthContext";
 import { checkVoucher, confirmRidePayment, getPaymentConfig, getTransaction, getWallet } from "../../services/api";
 import { PAYMENT_METHODS, discountFor, methodInfo, methodKey, networkProblem, rwf, voucherText } from "../../constants/payments";
 import { Button, Field, Notice } from "../auth/AuthUI";
+import { CheckDraw } from "../Motion";
 
 // ---------- which methods are switched on (server decides) ----------
 export function usePaymentConfig() {
@@ -188,6 +189,8 @@ export function PayRideSheet({ ride, visible, onClose, onPaid }) {
     const initial = methodKey(ride?.paymentMethod || user?.paymentPrefs?.method);
     setMethod(PAYMENT_METHODS.some((m) => m.key === initial) ? initial : "cash");
     setVoucher(null); setError(""); setDone(""); reset();
+    // No voucher box when paying: a voucher added at booking still counts (shown, not editable).
+    if (ride?.voucherCode && !ride?.prepaid && fare > 0) checkVoucher(ride.voucherCode, fare).then((r) => setVoucher(r.data)).catch(() => setVoucher(null));
     getWallet().then((r) => setBalance(r.data.balance)).catch(() => setBalance(null));
     // A mobile money prompt may still be open from earlier: pick it up again.
     if (ride?.paymentStatus === "processing" && ride?.paymentReference) {
@@ -248,7 +251,7 @@ export function PayRideSheet({ ride, visible, onClose, onPaid }) {
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.sheetBody}>
             {done ? (
               <View style={s.wait}>
-                <MaterialCommunityIcons name="check-circle" size={48} color="#16A34A" />
+                <CheckDraw size={56} />
                 <Text style={s.waitTitle}>Payment complete</Text>
                 <Text style={s.waitText}>{done}</Text>
                 <Button title="Done" onPress={onClose} style={s.stretch} />
@@ -271,12 +274,7 @@ export function PayRideSheet({ ride, visible, onClose, onPaid }) {
                 {isMobile ? (
                   <Field label={`${methodInfo(method)?.label} number`} icon="phone-outline" placeholder={method === "mtn_momo" ? "078 123 4567" : "073 123 4567"} value={phone} onChangeText={(v) => { setPhone(v); setError(""); }} keyboardType="phone-pad" style={s.mt} />
                 ) : null}
-                {prepaid ? <Text style={[s.small, s.mt]}>Waiting or parking was added after your first payment. Pay the balance to finish.</Text> : (
-                  <>
-                    <Text style={[s.label, s.mt]}>Discount voucher</Text>
-                    <VoucherField key={ride?._id} fare={fare} applied={voucher} onApply={setVoucher} onRemove={() => setVoucher(null)} initialCode={ride?.voucherCode || ""} />
-                  </>
-                )}
+                {prepaid ? <Text style={[s.small, s.mt]}>Waiting or parking was added after your first payment. Pay the balance to finish.</Text> : null}
                 <Notice tone="error">{error}</Notice>
                 <Button
                   title={method === "cash" && total > 0 ? `I paid ${rwf(total)} in cash` : total === 0 ? "Confirm (fully covered)" : `Pay ${rwf(total)}`}

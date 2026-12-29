@@ -112,6 +112,21 @@ function registerSettingsTests(ctx) {
     assert.equal(last.status, 429);
     await ctx.api.put("/admin/contact-settings", { website: "", email: "", phone: "" }, { token: admin });
   });
+
+  test("settings: administrators choose the notification tone for each kind of account", async () => {
+    const admin = (await ctx.api.post("/auth/login", ctx.creds.admin)).body.data.token;
+    assert.deepEqual((await ctx.api.get("/auth/config")).body.data.sounds, { passenger: "classic", driver: "classic", admin: "classic" }, "Classic for everyone by default");
+    assert.equal((await ctx.api.put("/admin/sound-settings", { driver: "bell" }, { token: U.p })).status, 403, "passengers cannot change them");
+    assert.equal((await ctx.api.put("/admin/sound-settings", { driver: "trumpet" }, { token: admin })).status, 400, "unknown tone");
+    assert.equal((await ctx.api.put("/admin/sound-settings", { guest: "bell" }, { token: admin })).status, 400, "unknown kind of account");
+    const ok = await ctx.api.put("/admin/sound-settings", { driver: "bell", passenger: "dingdong" }, { token: admin });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.deepEqual(ok.body.data, { passenger: "dingdong", driver: "bell", admin: "classic" });
+    assert.deepEqual((await ctx.api.get("/auth/config")).body.data.sounds, ok.body.data, "the apps get the saved tones");
+    await ctx.api.put("/admin/sound-settings", { admin: "off" }, { token: admin });
+    assert.equal((await ctx.api.get("/admin/sound-settings", { token: admin })).body.data.admin, "off", "a tone can be switched off");
+    await ctx.api.put("/admin/sound-settings", { passenger: "classic", driver: "classic", admin: "classic" }, { token: admin });
+  });
 }
 
 module.exports = { registerSettingsTests };
