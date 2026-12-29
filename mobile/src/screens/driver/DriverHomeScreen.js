@@ -1,7 +1,7 @@
-// Driver home, in the passenger home look: a dark band with the menu, language and theme,
-// the bell and the online switch; the live map with the driver's position; and a panel with
-// today's figures, a new ride request and active trips. The rest is in the sidebar.
-// Everything else is in the sidebar.
+// Driver home: the whole screen is the live map (Google's + / - buttons), with a floating menu
+// button (top left) and bell (top right), and a big GO ONLINE / GO OFFLINE bar at the bottom.
+// A new ride request (with its countdown), the active trip and the verification notice float
+// over the map only when there is one. Earnings and everything else are in the sidebar.
 import React, { useEffect, useState, useCallback } from "react";
 import { HeaderLogo } from "../../components/BrandLogo";
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, Switch, ActivityIndicator, RefreshControl, LayoutAnimation, Platform, UIManager } from "../../ui/native";
@@ -11,18 +11,26 @@ if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental
 import { SafeAreaView } from "../../ui/safeArea";
 import { StatusBar } from "../../ui/statusBar";
 import * as Location from "expo-location";
-import { sendDriverLocation, setDriverOnline } from "../../services/driverLocation";
+import { sendDriverLocation, setDriverOnline, setDriverOnTrip } from "../../services/driverLocation";
 import MaterialCommunityIcons from "../../ui/icons";
 import { Colors } from "../../theme/colors";
 import { useAuth } from "../../context/AuthContext";
 import { MapPanel } from "../../components/MapPanel";
 import { MapLines } from "../../components/BrandBackdrop";
 import { NotificationBell } from "../../components/NotificationBell";
-import { HomePreferences } from "../../components/HomePreferences";
 import { useLanguage } from "../../components/LanguageContext";
 import { SummaryBand, StatusPill, GREY, SOFT } from "../../components/ui/Kit";
 import { toggleAvailability, getDriverAvailability, getDriverRides, getMyEarnings, getVerificationStatus } from "../../services/api";
 import { reverseGeocode } from "../../services/maps";
+import { BrandLoader } from "../../components/BrandLoader";
+import { SlideUpIn, CountdownRing, Skeleton } from "../../components/Motion";
+
+// The time a driver had to accept (from the match to `acceptBy`), for the countdown ring.
+const answerWindow = (ride) => {
+  const at = (ride.statusHistory || []).filter((h) => h.status === "assigned").pop();
+  const span = new Date(ride.acceptBy).getTime() - new Date(at?.at || 0).getTime();
+  return span > 0 && span < 60 * 60000 ? span : 3 * 60000;
+};
 
 const KIGALI = { address: "Kigali, Rwanda", latitude: -1.9441, longitude: 30.0619 };
 const num = (n) => Math.round(Number(n) || 0).toLocaleString("en-US");
@@ -289,82 +297,62 @@ export function DriverHomeScreen({ navigation }) {
   };
   const where = loc.latitude != null && loc.longitude != null ? { address: loc.address, latitude: loc.latitude, longitude: loc.longitude } : KIGALI;
   const status = verification?.verificationStatus;
+  const trip = upcoming[0];
+  // Background location also runs during an active trip (even when offline for new requests).
+  const tripActive = !!trip;
+  useEffect(() => { setDriverOnTrip(tripActive); }, [tripActive]);
+  const initiateRide = () => {
+    if (trip) return Alert.alert(t("Trip in progress"), t("Finish your current trip first."));
+    const from = loc.latitude != null && loc.longitude != null ? { address: loc.address || "", latitude: loc.latitude, longitude: loc.longitude } : null;
+    navigation.getParent()?.navigate("DriverStreetRide", { from });
+  };
 
   return (
     <View style={styles.page}>
-      <StatusBar style="light" backgroundColor={Colors.primaryDark} />
-      {/* Open panel: the page items on top are hidden and the panel fills the screen. */}
-      {panelOpen ? <SafeAreaView edges={["top"]} style={styles.topSafe} /> : (
-      <SafeAreaView edges={["top"]} style={styles.header}>
-        <MapLines opacity={0.08} />
-        <View style={styles.topRow}>
-          <TouchableOpacity onPress={openDrawer} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel={t("Open menu")} testID="driver-home-menu">
-            <MaterialCommunityIcons name="menu" size={30} color={Colors.white} />
+      <StatusBar style="dark" />
+      {/* The whole screen is the map, with Google's + / - buttons. */}
+      <View style={styles.mapWrap}>
+        <MapPanel bare zoomControls pickup={where} style={StyleSheet.absoluteFill} />
+
+        {/* Floating on the map: the menu (top left) and the bell (top right). */}
+        <SafeAreaView edges={["top"]} style={styles.topRow} pointerEvents="box-none">
+          <TouchableOpacity onPress={openDrawer} style={styles.floatBtn} accessibilityRole="button" accessibilityLabel={t("Open menu")} testID="driver-home-menu">
+            <MaterialCommunityIcons name="menu" size={26} color="#1F2A30" keepColor />
           </TouchableOpacity>
-          <HeaderLogo size={36} style={{ marginLeft: 8 }} />
-          <View style={styles.hello}>
-            <Text style={styles.helloSmall} keepColor numberOfLines={1}>{t("Welcome back,")}</Text>
-            <Text style={styles.helloName} keepColor numberOfLines={1}>{firstName}</Text>
+          {/* Initiate Ride: a passenger met on the street (approved drivers, no trip running). */}
+          <View style={styles.topRight}>
+            {/* Initiate Ride (steering wheel, top right corner): enter a destination for a street passenger. */}
+            {status === "approved" ? (
+              <TouchableOpacity onPress={initiateRide} style={styles.floatBtn} accessibilityRole="button" accessibilityLabel={t("Initiate Ride")} testID="driver-initiate-ride">
+                <MaterialCommunityIcons name="steering" size={30} color="#111111" keepColor="always" />
+              </TouchableOpacity>
+            ) : null}
+            <View style={styles.floatBtn}><NotificationBell color="#1F2A30" size={24} summary /></View>
           </View>
-          <HomePreferences tone="dark" style={{ marginRight: 2 }} />
-          <NotificationBell color={Colors.white} size={27} />
-        </View>
-        {/* The online switch, in the place of the passenger's "Your destination" bar. */}
-        <View style={styles.onlineBar} testID="driver-online-bar">
-          <View style={[styles.onlineDot, { backgroundColor: isOnline ? "#16A34A" : "#AEB7BC" }]} />
-          <View style={styles.flex}>
-            <Text style={styles.onlineTitle}>{isOnline ? t("You're online") : t("You're offline")}</Text>
-            <Text style={styles.onlineSub} numberOfLines={1}>{loc.address}</Text>
-          </View>
-          {updatingAvailability ? <ActivityIndicator color={Colors.primary} /> : (
-            <Switch value={isOnline} onValueChange={setOnline} disabled={updatingAvailability} trackColor={{ false: "#CBD5E1", true: "#7FB6C4" }} thumbColor={isOnline ? Colors.primary : "#F8FAFC"} accessibilityLabel={t("Online")} testID="driver-online-switch" />
-          )}
-        </View>
-      </SafeAreaView>
-      )}
+        </SafeAreaView>
 
-      {!panelOpen && status && status !== "approved" ? (
-        <TouchableOpacity style={styles.verify} onPress={() => navigation.getParent()?.navigate("DriverRegistration")} activeOpacity={0.85} testID="driver-verify-banner">
-          <MaterialCommunityIcons name={status === "rejected" ? "alert-circle-outline" : "shield-alert-outline"} size={22} color="#C2410C" />
-          <View style={styles.flex}>
-            <Text style={styles.verifyTitle}>{status === "rejected" ? t("Application rejected") : t("Verification pending")}</Text>
-            <Text style={styles.verifySub} numberOfLines={2}>{status === "rejected" ? verification.rejectionReason || t("Please review and resubmit your documents.") : t("Complete your registration to start receiving rides.")}</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={22} color="#C2410C" />
-        </TouchableOpacity>
-      ) : null}
+        {/* Not approved yet: how to finish the registration. */}
+        {status && status !== "approved" ? (
+          <TouchableOpacity style={styles.verify} onPress={() => navigation.getParent()?.navigate("DriverRegistration")} activeOpacity={0.85} testID="driver-verify-banner">
+            <MaterialCommunityIcons name={status === "rejected" ? "alert-circle-outline" : "shield-alert-outline"} size={22} color="#C2410C" />
+            <View style={styles.flex}>
+              <Text style={styles.verifyTitle}>{status === "rejected" ? t("Application rejected") : t("Verification pending")}</Text>
+              <Text style={styles.verifySub} numberOfLines={2}>{status === "rejected" ? verification.rejectionReason || t("Please review and resubmit your documents.") : t("Complete your registration to start receiving rides.")}</Text>
+            </View>
+            <MaterialCommunityIcons name="chevron-right" size={22} color="#C2410C" />
+          </TouchableOpacity>
+        ) : null}
 
-      <View style={[styles.mapWrap, panelOpen ? styles.mapHidden : null]}>
-        <MapPanel bare pickup={where} style={StyleSheet.absoluteFill} />
-        <TouchableOpacity onPress={() => shareLocation()} style={styles.locateBtn} accessibilityRole="button" accessibilityLabel={t("Center map on GPS location")} testID="driver-home-locate">
-          <MaterialCommunityIcons name="crosshairs-gps" size={24} color="#5F6B71" />
-        </TouchableOpacity>
-      </View>
-
-      <View style={[styles.panel, panelOpen ? styles.panelOpen : null]}>
-        {/* The earnings band opens the panel up or closes it down, so the map can fill the screen. */}
-        <TouchableOpacity onPress={togglePanel} activeOpacity={0.9} accessibilityRole="button" accessibilityState={{ expanded: panelOpen }} accessibilityLabel={panelOpen ? t("Close panel") : t("Open panel")} testID="driver-home-panel-toggle">
-          <View style={styles.handle}>
-            <View style={styles.handleBar} />
-            <MaterialCommunityIcons name={panelOpen ? "chevron-double-down" : "chevron-double-up"} size={22} color={Colors.accent} />
-          </View>
-          {/* Closed: only the handle; the figures show once the panel is open. */}
-          {panelOpen ? (
-            <SummaryBand items={[
-              { value: num(earnings?.today?.earnings), label: t("Today RWF") },
-              { value: num(earnings?.week?.earnings), label: t("This week") },
-              { value: num(earnings?.month?.earnings), label: t("This month") },
-              { value: earnings?.today?.trips || 0, label: t("Trips today") },
-            ]} />
-          ) : <Text style={styles.handleText} keepColor>{t("Tap to open")}</Text>}
-        </TouchableOpacity>
-        {!panelOpen ? null : loading ? <ActivityIndicator color={Colors.primary} style={{ marginVertical: 24 }} /> : (
-          <ScrollView showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[Colors.primary]} />}>
-            {/* A new ride request, or a quiet note. */}
-            {pendingRequest ? (
+        {/* Above the bar, only when there is something to do: a new request, or the active trip. */}
+        <View style={styles.cards} pointerEvents="box-none">
+          {pendingRequest ? (
+            <SlideUpIn key={String(pendingRequest._id)}>
               <TouchableOpacity style={styles.request} onPress={() => navigateTo("DriverMyRides", { tab: "requests" })} activeOpacity={0.85} testID="driver-home-request">
                 <View style={styles.requestTop}>
-                  <View style={styles.requestIcon}><MaterialCommunityIcons name="bell-ring-outline" size={20} color="#B45309" /></View>
+                  {/* Matched automatically: the ring shows the time left to accept before it goes to another driver. */}
+                  {pendingRequest.status === "assigned" && !pendingRequest.assignedByAdmin && pendingRequest.acceptBy
+                    ? <CountdownRing deadline={pendingRequest.acceptBy} total={answerWindow(pendingRequest)} size={40} />
+                    : <View style={styles.requestIcon}><MaterialCommunityIcons name="bell-ring-outline" size={20} color="#B45309" /></View>}
                   <Text style={styles.requestTitle}>{t("New ride request")}</Text>
                   {pendingRequests.length > 1 ? <Text style={styles.requestMore}>+{pendingRequests.length - 1}</Text> : null}
                   <Text style={styles.requestFare}>{formatMoney(pendingRequest.fare)}</Text>
@@ -378,64 +366,60 @@ export function DriverHomeScreen({ navigation }) {
                 </View>
                 <View style={styles.requestBtn}><Text style={styles.requestBtnText} keepColor>{t("VIEW REQUEST")}</Text></View>
               </TouchableOpacity>
-            ) : (
-              <View style={styles.quiet}>
-                <MaterialCommunityIcons name="car-search" size={22} color={GREY} />
-                <Text style={styles.quietText}>{isOnline ? t("Stay online. New ride requests will appear here.") : t("Go online to become available for ride requests.")}</Text>
+            </SlideUpIn>
+          ) : null}
+          {trip ? (
+            <TouchableOpacity style={styles.trip} onPress={() => navigateTo("DriverTrip", { rideId: getRideId(trip) })} activeOpacity={0.85} testID="driver-home-trip">
+              <View style={styles.tripIcon}><MaterialCommunityIcons name="car-side" size={20} color={Colors.primary} /></View>
+              <View style={styles.flex}>
+                <Text style={styles.tripLabel}>{upcoming.length > 1 ? t("Active trips") + ` (${upcoming.length})` : t("Active trip")}</Text>
+                <Text style={styles.tripRoute} numberOfLines={1}>{trip.dropoff?.address || t("Destination")}</Text>
               </View>
-            )}
-
-            {/* Active trips: up to three. */}
-            {upcoming.length ? (
-              <>
-                <View style={styles.groupRow}><Text style={styles.group}>{t("Active trips")}</Text></View>
-                {upcoming.slice(0, 3).map((ride) => (
-                  <TouchableOpacity key={String(getRideId(ride))} style={styles.trip} onPress={() => navigateTo("DriverTrip", { rideId: getRideId(ride) })} activeOpacity={0.8}>
-                    <View style={styles.tripIcon}><MaterialCommunityIcons name="car-side" size={20} color={Colors.primary} /></View>
-                    <View style={styles.flex}>
-                      <Text style={styles.tripRoute} numberOfLines={1}>{ride.dropoff?.address || t("Destination")}</Text>
-                      <StatusPill status={ride.status} style={{ marginTop: 3 }} />
-                    </View>
-                    <Text style={styles.tripFare}>{formatMoney(ride.fare)}</Text>
-                    <MaterialCommunityIcons name="chevron-right" size={20} color={GREY} />
-                  </TouchableOpacity>
-                ))}
-              </>
-            ) : null}
-
-          </ScrollView>
-        )}
+              <StatusPill status={trip.status} />
+              <MaterialCommunityIcons name="chevron-right" size={20} color={GREY} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
       </View>
+
+      {/* The big bar: GO ONLINE (green) / GO OFFLINE (red). */}
+      <TouchableOpacity
+        onPress={() => setOnline(!isOnline)}
+        disabled={updatingAvailability || loading}
+        activeOpacity={0.85}
+        style={[styles.goBar, isOnline ? styles.goBarOff : null]}
+        accessibilityRole="switch"
+        accessibilityState={{ checked: isOnline, busy: updatingAvailability }}
+        accessibilityLabel={isOnline ? t("GO OFFLINE") : t("GO ONLINE")}
+        testID="driver-online-switch"
+      >
+        <MaterialCommunityIcons name="chevron-double-right" size={34} color={isOnline ? "#FFFFFF" : "#111111"} keepColor="always" style={styles.goIcon} />
+        {updatingAvailability || loading
+          ? <ActivityIndicator color={Colors.white} />
+          : <Text style={[styles.goText, isOnline && styles.goTextOff]} keepColor="always">{isOnline ? t("GO OFFLINE") : t("GO ONLINE")}</Text>}
+      </TouchableOpacity>
     </View>
   );
 }
 
+// GO ONLINE: the app yellow with black text; GO OFFLINE (while online): orange with white text.
+const GO_YELLOW = Colors.accent;
+const GO_ORANGE = "#EA580C";
+const FLOAT = { backgroundColor: "#FFFFFF", borderRadius: 14, elevation: 4, shadowColor: "#000", shadowOpacity: 0.15, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } };
+
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: Colors.primaryDark },
+  page: { flex: 1, backgroundColor: "#EEF1F3" },
   flex: { flex: 1, minWidth: 0 },
-  header: { backgroundColor: Colors.primaryDark, paddingHorizontal: 16, paddingBottom: 16, overflow: "hidden" },
-  topRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 10, paddingBottom: 14 },
-  iconBtn: { padding: 4 },
-  hello: { flex: 1, marginLeft: 6 },
-  helloSmall: { color: "rgba(255,255,255,0.7)", fontSize: 12.5 },
-  helloName: { color: Colors.accent, fontSize: 18, fontWeight: "800" },
-  onlineBar: { minHeight: 54, borderRadius: 4, backgroundColor: Colors.white, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 6 },
-  onlineDot: { width: 12, height: 12, borderRadius: 6 },
-  onlineTitle: { fontSize: 15.5, fontWeight: "800", color: Colors.textPrimary },
-  onlineSub: { fontSize: 12, color: GREY, marginTop: 1 },
-  verify: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#FFF7ED", paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: "#FED7AA" },
+  mapWrap: { flex: 1, backgroundColor: "#EEF1F3" },
+  topRow: { position: "absolute", top: 0, left: 0, right: 0, flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 10 },
+  floatBtn: { ...FLOAT, width: 58, height: 58, alignItems: "center", justifyContent: "center" },
+  topRight: { flexDirection: "row", gap: 10 },
+  verify: { ...FLOAT, position: "absolute", top: 96, left: 16, right: 16, flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#FFF7ED", paddingHorizontal: 14, paddingVertical: 10, borderWidth: 1, borderColor: "#FED7AA" },
   verifyTitle: { fontSize: 14, fontWeight: "800", color: "#9A3412" },
   verifySub: { fontSize: 12.5, color: "#9A3412", marginTop: 1 },
-  mapWrap: { flex: 1, backgroundColor: "#EEF1F3", minHeight: 160 },
-  topSafe: { backgroundColor: Colors.primaryDark },
-  mapHidden: { flex: 0, minHeight: 0, height: 0 }, // open panel: the map gives its space to the panel
-  panelOpen: { flex: 1, marginTop: 0, borderTopLeftRadius: 0, borderTopRightRadius: 0 },
-  locateBtn: { position: "absolute", top: 14, right: 14, width: 44, height: 44, borderRadius: 4, backgroundColor: "rgba(255,255,255,0.92)", alignItems: "center", justifyContent: "center", elevation: 3 },
-  handle: { backgroundColor: Colors.primaryDark, alignItems: "center", paddingTop: 6 },
-  handleText: { backgroundColor: Colors.primaryDark, color: "rgba(255,255,255,0.7)", fontSize: 11.5, fontWeight: "700", textAlign: "center", paddingBottom: 8, letterSpacing: 0.3 },
-  handleBar: { width: 40, height: 4, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.35)" },
-  panel: { backgroundColor: Colors.white, borderTopLeftRadius: 14, borderTopRightRadius: 14, overflow: "hidden", marginTop: -12, elevation: 8, shadowColor: "#000", shadowOpacity: 0.12, shadowRadius: 8, shadowOffset: { width: 0, height: -2 } },
-  request: { margin: 12, marginBottom: 4, padding: 12, borderRadius: 12, borderWidth: 1.5, borderColor: Colors.accent, backgroundColor: "#FFFBEB" },
+  // Bottom of the map, left of Google's zoom buttons' column.
+  cards: { position: "absolute", left: 12, right: 12, bottom: 12, gap: 8 },
+  request: { ...FLOAT, padding: 12, borderWidth: 1.5, borderColor: Colors.accent, backgroundColor: "#FFFBEB" },
   requestTop: { flexDirection: "row", alignItems: "center", gap: 8 },
   requestIcon: { width: 32, height: 32, borderRadius: 16, backgroundColor: "#FEF3C7", alignItems: "center", justifyContent: "center" },
   requestTitle: { flex: 1, fontSize: 15, fontWeight: "800", color: Colors.textPrimary },
@@ -448,14 +432,15 @@ const styles = StyleSheet.create({
   rail: { width: 2, height: 16, backgroundColor: "#DDE3E6", marginVertical: 3 },
   addr: { fontSize: 14.5, fontWeight: "600", color: Colors.textPrimary },
   addrEnd: { marginTop: 9 },
-  requestBtn: { height: 42, borderRadius: 4, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center", marginTop: 12 },
+  requestBtn: { height: 42, borderRadius: 8, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center", marginTop: 12 },
   requestBtnText: { color: Colors.white, fontSize: 14.5, fontWeight: "800", letterSpacing: 0.4 },
-  quiet: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 20, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: "#ECEEEF" },
-  quietText: { flex: 1, fontSize: 13.5, color: GREY },
-  groupRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: "#E4E4E4", paddingHorizontal: 20, paddingVertical: 8, marginTop: 8 },
-  group: { fontSize: 12.5, fontWeight: "800", color: "#4B575D", textTransform: "uppercase", letterSpacing: 0.4 },
-  trip: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingHorizontal: 20, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: "#ECEEEF" },
+  trip: { ...FLOAT, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 10 },
   tripIcon: { width: 38, height: 38, borderRadius: 19, backgroundColor: SOFT, alignItems: "center", justifyContent: "center" },
-  tripRoute: { fontSize: 14.5, fontWeight: "600", color: Colors.textPrimary },
-  tripFare: { fontSize: 14, fontWeight: "800", color: Colors.textPrimary },
+  tripLabel: { fontSize: 11.5, fontWeight: "800", color: GREY, textTransform: "uppercase", letterSpacing: 0.3 },
+  tripRoute: { fontSize: 14.5, fontWeight: "700", color: Colors.textPrimary, marginTop: 1 },
+  goBar: { height: 84, backgroundColor: GO_YELLOW, alignItems: "center", justifyContent: "center", flexDirection: "row" },
+  goBarOff: { backgroundColor: GO_ORANGE },
+  goIcon: { position: "absolute", left: 24 },
+  goText: { color: "#111111", fontSize: 21, fontWeight: "800", letterSpacing: 0.6 },
+  goTextOff: { color: "#FFFFFF" },
 });

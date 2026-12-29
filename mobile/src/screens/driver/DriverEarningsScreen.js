@@ -5,9 +5,11 @@ import MaterialCommunityIcons from "../../ui/icons";
 import { PageHeader, SummaryBand } from "../../components/ui/Kit";
 import { useLanguage } from "../../components/LanguageContext";
 import { Colors, spacing, radius } from "../../theme/colors";
-import { getMyEarnings, requestWithdrawal, getWithdrawals } from "../../services/api";
+import { getMyEarnings, requestWithdrawal, getWithdrawals, getDriverMoney } from "../../services/api";
+import { DriverWalletCard } from "../../components/DriverWalletCard";
 import { methodLabel } from "../../constants/payments";
 import { Pager, usePaged } from "../../components/Pager";
+import { BrandLoader } from "../../components/BrandLoader";
 
 const NAVY = "#003D50";
 const GREEN = "#00566C";
@@ -17,14 +19,14 @@ const MUTED = "#7A868C";
 const BORDER = "#ECEEEF";
 const WHITE = "#FFFFFF";
 const RED = "#DC2626";
-const ORANGE = "#E09800";
+const ORANGE = "#C99A22";
 const LIGHT_ORANGE = "#FEF3C7";
 const BLUE = "#00708A";
 const LIGHT_BLUE = "#E0F0F4";
 const GRAY = "#94A3B8";
 const LIGHT_GRAY = "#F1F5F9";
 
-const MIN_WITHDRAWAL = 1000;
+const DEFAULT_MIN_WITHDRAWAL = 1000; // the real minimum is set by DIRECT RIDE (sent with the earnings)
 
 const formatMoney = (value) =>
   value == null ? "--" : `${Number(value).toLocaleString()} RWF`;
@@ -104,6 +106,7 @@ export function DriverEarningsScreen({ navigation }) {
   const { t } = useLanguage();
   const [data, setData] = useState(null);
   const [withdrawals, setWithdrawals] = useState([]);
+  const [walletData, setWalletData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -116,10 +119,12 @@ export function DriverEarningsScreen({ navigation }) {
   const load = useCallback(async () => {
     try {
       setError("");
-      const [earn, wd] = await Promise.all([
+      const [earn, wd, wallet] = await Promise.all([
         getMyEarnings(),
         getWithdrawals().catch(() => null),
+        getDriverMoney().catch(() => null),
       ]);
+      setWalletData(wallet?.data || null);
       setData(earn.data || null);
       setWithdrawals(Array.isArray(wd?.data) ? wd.data : []);
     } catch (e) {
@@ -132,6 +137,7 @@ export function DriverEarningsScreen({ navigation }) {
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
+  const MIN_WITHDRAWAL = Number(data?.minWithdrawal ?? walletData?.split?.minWithdrawal ?? DEFAULT_MIN_WITHDRAWAL);
   const doWithdraw = async () => {
     const num = Number(amount);
     if (!num || num <= 0) {
@@ -227,11 +233,14 @@ export function DriverEarningsScreen({ navigation }) {
         keyboardShouldPersistTaps="handled"
       >
         {loading ? (
-          <View style={styles.center}>
-            <ActivityIndicator size="large" color={GREEN} />
-          </View>
+<BrandLoader />
         ) : data ? (
           <>
+            {/* WALLET AND DEBT */}
+            <View style={styles.section}>
+              <DriverWalletCard data={walletData} onChanged={load} />
+            </View>
+
             {/* EARNINGS OVERVIEW */}
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
@@ -267,7 +276,7 @@ export function DriverEarningsScreen({ navigation }) {
                   </View>
                   <Text style={styles.statLabel}>DIRECT RIDE Commission</Text>
                   <Text style={styles.statValueBig}>{formatMoney(data.commission ?? 0)}</Text>
-                  <Text style={styles.statSubtitle}>20% platform fee</Text>
+                  <Text style={styles.statSubtitle}>{walletData?.split ? `${100 - walletData.split.driverPercent}% ${t("platform share")}` : t("Platform share")}</Text>
                 </View>
 
                 <View style={styles.statCardLarge}>
@@ -276,7 +285,7 @@ export function DriverEarningsScreen({ navigation }) {
                   </View>
                   <Text style={styles.statLabel}>Net Earnings</Text>
                   <Text style={styles.statValueBig}>{formatMoney(netEarnings)}</Text>
-                  <Text style={styles.statSubtitle}>Available balance</Text>
+                  <Text style={styles.statSubtitle}>{t("Your share")}</Text>
                 </View>
               </View>
             </View>
@@ -289,8 +298,8 @@ export function DriverEarningsScreen({ navigation }) {
 
               <View style={styles.withdrawCard}>
                 <View style={styles.balanceRow}>
-                  <Text style={styles.balanceLabel}>Available Balance</Text>
-                  <Text style={styles.balanceValue}>{formatMoney(netEarnings)}</Text>
+                  <Text style={styles.balanceLabel}>{t("Wallet balance")}</Text>
+                  <Text style={styles.balanceValue}>{formatMoney(walletData?.walletBalance ?? 0)}</Text>
                 </View>
 
                 <View style={styles.minWithdrawalRow}>

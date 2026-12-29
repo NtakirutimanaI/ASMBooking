@@ -7,6 +7,7 @@ import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
 import { getAdminUsers, updateAdminUser, deleteAdminUser } from "../../services/api";
 import { Pager, usePaged } from "../../components/Pager";
+import { BrandLoader } from "../../components/BrandLoader";
 
 const ROLES = ["passenger", "driver"];
 const PROTECTED_ADMIN_EMAIL = "info@directride.com";
@@ -136,7 +137,7 @@ function AccountList({ role, navigation }) {
       </View>
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {loading ? (
-        <View style={styles.center}><ActivityIndicator color={Colors.primary} /></View>
+<BrandLoader />
       ) : (
         <FlatList
           contentContainerStyle={{ paddingHorizontal: spacing.md, paddingBottom: 20 }}

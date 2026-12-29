@@ -5,7 +5,7 @@ import React, { useEffect, useState } from "react";
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, Image, Linking, Platform } from "../ui/native";
 import * as ImagePicker from "expo-image-picker";
 import MaterialCommunityIcons from "../ui/icons";
-import { waitStop, addParkingFee, removeParkingFee, getRideCharges } from "../services/api";
+import { waitStop, addParkingFee, removeParkingFee, getRideCharges, getParkingPlaces } from "../services/api";
 
 const GREEN = "#16A34A";
 const NAVY = "#101C32";
@@ -44,6 +44,8 @@ export function TripChargesCard({ ride, canEdit = false, onRide }) {
   const [busy, setBusy] = useState("");
   const [form, setForm] = useState(null);
   const [receipts, setReceipts] = useState({});
+  const [places, setPlaces] = useState(null); // { places, allowOther } for the driver
+  const [picking, setPicking] = useState(false);
   const status = ride?.status;
   const policy = ride?.chargePolicy || {};
   const c = ride?.liveCharges || ride?.extraCharges || null;
@@ -68,11 +70,20 @@ export function TripChargesCard({ ride, canEdit = false, onRide }) {
     }).catch(() => {});
   }, [rideId, fees.length, fees.filter((e) => e.status === "removed").length]);
 
+  // Parking is open from arrival at pickup and, after "Arrived at destination", until the passenger pays.
+  const parkingOpen = ["arrived", "picked_up", "in_progress"].includes(status)
+    || (status === "completed" && !ride?.settledAt && !["paid", "processing"].includes(ride?.paymentStatus));
+  useEffect(() => {
+    if (!canEdit || !policy.parking?.enabled || !parkingOpen || places) return;
+    getParkingPlaces().then((r) => setPlaces(r.data || { places: [], allowOther: false })).catch(() => setPlaces({ places: [], allowOther: true }));
+  }, [canEdit, policy.parking?.enabled, parkingOpen, places]);
+
   const pickupOn = !!(policy.pickupWaiting?.enabled && policy.pickupWaiting?.feePerMinute > 0) || !!c?.pickupWaiting?.fee;
   const stopOn = !!(policy.stopWaiting?.enabled && policy.stopWaiting?.feePerMinute > 0) || !!c?.stopWaiting?.fee;
   const parkingOn = !!policy.parking?.enabled || fees.length > 0;
-  if (!ride || (!pickupOn && !stopOn && !parkingOn)) return null;
-  if (!ACTIVE.includes(status) && !(c && c.total > 0) && !fees.length) return null;
+  const driverWaiting = canEdit && status === "in_progress";
+  if (!ride || (!pickupOn && !stopOn && !parkingOn && !driverWaiting)) return null;
+  if (!ACTIVE.includes(status) && !(c && c.total > 0) && !fees.length && !(canEdit && parkingOpen && parkingOn)) return null;
 
   const run = async (key, fn) => {
     setBusy(key);
@@ -84,7 +95,7 @@ export function TripChargesCard({ ride, canEdit = false, onRide }) {
   const pw = c?.pickupWaiting;
   const sw = c?.stopWaiting;
   const pk = policy.parking || {};
-  const canParking = canEdit && policy.parking?.enabled && ["arrived", "picked_up", "in_progress"].includes(status);
+  const canParking = canEdit && policy.parking?.enabled && parkingOpen;
   const activeFees = fees.filter((e) => e.status !== "removed");
 
   const saveParking = async () => {
@@ -94,7 +105,7 @@ export function TripChargesCard({ ride, canEdit = false, onRide }) {
       Alert.alert("Receipt needed", `Add a photo of the receipt for amounts above ${rwf(pk.receiptRequiredAbove)}.`); return;
     }
     const ok = await run("parking", () => addParkingFee(rideId, { amount, note: form.note.trim(), receipt: form.receipt }));
-    if (ok) setForm(null);
+    if (ok) { setForm(null); setPicking(false); }
   };
 
   return (
@@ -132,15 +143,21 @@ export function TripChargesCard({ ride, canEdit = false, onRide }) {
           <Text style={s.amount}>{rwf(sw?.fee)}</Text>
         </View>
       ) : null}
-      {canEdit && stopOn && status === "in_progress" ? (
+      {driverWaiting && !stopOn ? (
+        <View style={[s.btn, { backgroundColor: "#CBD5E1" }]}>
+          <MaterialCommunityIcons name="pause-circle-outline" size={18} color="#fff" />
+          <Text style={s.btnText}>Waiting fees are off (set by DIRECT RIDE)</Text>
+        </View>
+      ) : null}
+      {driverWaiting && stopOn ? (
         <TouchableOpacity testID="wait-stop" style={[s.btn, { backgroundColor: openStop ? RED : AMBER }]} disabled={!!busy}
           onPress={() => (openStop
             ? run("wait", () => waitStop(rideId, "end"))
-            : ask("Start a stop", "The passenger will be told you are waiting for them. Time after the free minutes is added to the fare.", "Start", () => run("wait", () => waitStop(rideId, "start"))))}>
+            : ask("Start waiting", `Time reserved for the passenger's other activities. ${policy.stopWaiting.freeMinutes} min free, then ${rwf(policy.stopWaiting.feePerMinute)} per minute, added to the fare.`, "Start", () => run("wait", () => waitStop(rideId, "start"))))}>
           {busy === "wait" ? <ActivityIndicator color="#fff" size="small" /> : (
             <>
               <MaterialCommunityIcons name={openStop ? "stop-circle-outline" : "pause-circle-outline"} size={18} color="#fff" />
-              <Text style={s.btnText}>{openStop ? "End stop and continue" : "Start a stop (waiting)"}</Text>
+              <Text style={s.btnText}>{openStop ? "End waiting and continue" : "Start waiting (waiting fees)"}</Text>
             </>
           )}
         </TouchableOpacity>
@@ -162,7 +179,8 @@ export function TripChargesCard({ ride, canEdit = false, onRide }) {
             {rwf(e.amount)}{e.note ? ` · ${e.note}` : ""}{e.status === "removed" ? ` · removed${e.removedReason ? `: ${e.removedReason}` : ""}` : ""}
           </Text>
           {receipts[e._id] ? <TouchableOpacity onPress={() => Linking.openURL(receipts[e._id])}><Text style={s.link}>Receipt</Text></TouchableOpacity> : null}
-          {canEdit && e.status !== "removed" && ["arrived", "picked_up", "in_progress"].includes(status) ? (
+          {e.airport ? <MaterialCommunityIcons name="airplane" size={16} color={AMBER} /> : null}
+          {canEdit && e.status !== "removed" && parkingOpen ? (
             <TouchableOpacity accessibilityLabel="Remove parking fee" disabled={!!busy}
               onPress={() => ask("Remove parking fee", `Remove ${rwf(e.amount)} from this trip?`, "Remove", () => run(`rm-${e._id}`, () => removeParkingFee(rideId, e._id)))}>
               <MaterialCommunityIcons name="trash-can-outline" size={18} color={RED} />
@@ -171,11 +189,32 @@ export function TripChargesCard({ ride, canEdit = false, onRide }) {
         </View>
       ))}
 
-      {canParking && !form && activeFees.length < (pk.maxEntries || 5) ? (
-        <TouchableOpacity testID="parking-add" style={[s.btn, s.btnOutline]} onPress={() => setForm({ amount: "", note: "", receipt: null })}>
+      {canParking && !form && !picking && activeFees.length < (pk.maxEntries || 5) ? (
+        <TouchableOpacity testID="parking-add" style={[s.btn, s.btnOutline]} onPress={() => setPicking(true)}>
           <MaterialCommunityIcons name="plus" size={18} color={GREEN} />
           <Text style={[s.btnText, { color: GREEN }]}>Add parking fee</Text>
         </TouchableOpacity>
+      ) : null}
+      {picking && !form ? (
+        <View style={s.form}>
+          <Text style={s.label}>Where did you park?</Text>
+          {!places ? <ActivityIndicator color={GREEN} /> : null}
+          {(places?.places || []).map((p) => (
+            <TouchableOpacity key={p.id} style={s.place} disabled={!!busy} testID={`parking-place-${p.id}`}
+              onPress={() => ask("Add parking", `${p.name}: ${rwf(p.fee)} will be added to the fare.`, "Add", async () => { if (await run("parking", () => addParkingFee(rideId, { placeId: p.id }))) setPicking(false); })}>
+              <MaterialCommunityIcons name={p.airport ? "airplane" : "parking"} size={20} color={p.airport ? AMBER : NAVY} />
+              <Text style={s.placeName} numberOfLines={2}>{p.name}</Text>
+              <Text style={s.amount}>{rwf(p.fee)}</Text>
+            </TouchableOpacity>
+          ))}
+          {places && !places.places?.length && !places.allowOther ? <Text style={s.meta}>No parking places are priced yet. Ask DIRECT RIDE to set them.</Text> : null}
+          {places?.allowOther ? (
+            <TouchableOpacity style={[s.btn, s.btnOutline, { marginTop: 0 }]} onPress={() => setForm({ amount: "", note: "", receipt: null })} testID="parking-other">
+              <Text style={[s.btnText, { color: NAVY }]}>Another place (enter the amount)</Text>
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity onPress={() => setPicking(false)}><Text style={[s.meta, { textAlign: "center", fontWeight: "700" }]}>Cancel</Text></TouchableOpacity>
+        </View>
       ) : null}
       {form ? (
         <View style={s.form}>
@@ -209,7 +248,9 @@ export function TripChargesCard({ ride, canEdit = false, onRide }) {
       {ride.prepaid && ride.paymentStatus !== "paid" ? (
         <Text style={s.note}>{rwf(ride.prepaid.amount)} was paid before these charges. Balance due: {rwf(Math.max(0, Number(ride.fare || 0) - Number(ride.prepaid.amount || 0) - Number(ride.prepaid.discount || 0)))}.</Text>
       ) : ACTIVE.includes(status) ? (
-        <Text style={s.note}>These charges are added to the fare when the trip ends.</Text>
+        <Text style={s.note}>Waiting and parking fees are added to the trip fare (charged per kilometre) when the trip ends.</Text>
+      ) : canEdit && parkingOpen ? (
+        <Text style={s.note}>Add any parking now: the passenger pays it with the fare.</Text>
       ) : null}
     </View>
   );
@@ -239,5 +280,7 @@ const s = StyleSheet.create({
   photoBtn: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: BORDER, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 },
   photoText: { fontSize: 12, fontWeight: "700", color: NAVY },
   formActions: { flexDirection: "row", gap: 8 },
+  place: { flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderColor: BORDER, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 11 },
+  placeName: { flex: 1, fontSize: 14, fontWeight: "700", color: NAVY },
   note: { fontSize: 11, color: MUTED, marginTop: 8 },
 });

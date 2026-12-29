@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import PageWelcome from "../components/PageWelcome";
 import {
   getDocumentOptions, getDocuments, getDocument, previewReport, generateReport, createInvoice,
   voidDocument, shareDocument, revokeShare, fetchDocumentFile, getRides,
@@ -41,7 +42,8 @@ const saveBlob = (blob, name) => {
 
 export default function Billing() {
   const [params, setParams] = useSearchParams();
-  const tab = TABS.some((t) => t.key === params.get("tab")) ? params.get("tab") : "archive";
+  // No tab in the address (opened from the sidebar): none selected, the animated page icon instead.
+  const tab = TABS.some((t) => t.key === params.get("tab")) ? params.get("tab") : null;
   const [options, setOptions] = useState(null);
   const [viewing, setViewing] = useState(null);
   const [error, setError] = useState("");
@@ -57,13 +59,14 @@ export default function Billing() {
         <h1 className="text-2xl font-extrabold text-slate-900">Bills & statements</h1>
         <p className="text-sm text-slate-500">Every bill and report issued, numbered and kept here. Reports are made on the Reports page.</p>
       </div>
-      <div className="flex flex-wrap gap-2" role="tablist">
+      <div className="flex flex-wrap items-center gap-2" role="tablist">
         {TABS.map((t) => (
           <Button key={t.key} icon={t.icon} variant={tab === t.key ? "primary" : "secondary"} onClick={() => setTab(t.key)}>{t.label}</Button>
         ))}
       </div>
       {error ? <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div> : null}
-      {!options && !error ? <Loading /> : null}
+      {!tab ? <PageWelcome icon="receipt" title="Bills & statements" text="Open the documents already issued, or bill a completed trip." /> : null}
+      {tab && !options && !error ? <Loading /> : null}
       {options && tab === "bills" ? <Bills initialRide={params.get("ride") || ""} onOpen={open} /> : null}
       {options && tab === "archive" ? <Archive key={archiveVersion} onOpen={setViewing} /> : null}
       {viewing ? <Viewer doc={viewing} onClose={() => setViewing(null)} onChanged={(d) => { setViewing(d); setArchiveVersion((v) => v + 1); }} /> : null}
@@ -284,13 +287,13 @@ function Bills({ initialRide, onOpen }) {
             {recipientType === "other" ? (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Input label="Name *" value={other.name} onChange={(e) => setOther({ ...other, name: e.target.value })} placeholder="Person or company paying" />
-                <Input label="Organization" value={other.organization} onChange={(e) => setOther({ ...other, organization: e.target.value })} />
-                <Input label="Email" type="email" value={other.email} onChange={(e) => setOther({ ...other, email: e.target.value })} />
-                <Input label="Phone" value={other.phone} onChange={(e) => setOther({ ...other, phone: e.target.value })} />
-                <Input label="Address" className="sm:col-span-2" value={other.address} onChange={(e) => setOther({ ...other, address: e.target.value })} />
+                <Input label="Organization" placeholder="e.g. Kigali Travel Ltd" value={other.organization} onChange={(e) => setOther({ ...other, organization: e.target.value })} />
+                <Input label="Email" type="email" placeholder="e.g. accounts@company.rw" value={other.email} onChange={(e) => setOther({ ...other, email: e.target.value })} />
+                <Input label="Phone" placeholder="e.g. 0788123456" value={other.phone} onChange={(e) => setOther({ ...other, phone: e.target.value })} />
+                <Input label="Address" className="sm:col-span-2" placeholder="e.g. KN 4 Ave, Kigali" value={other.address} onChange={(e) => setOther({ ...other, address: e.target.value })} />
               </div>
             ) : null}
-            <Textarea label="Note on the bill (optional)" rows={2} maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
+            <Textarea label="Note on the bill (optional)" placeholder="e.g. Thank you for riding with DIRECT RIDE" rows={2} maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
             {error ? <p className="text-sm text-red-600">{error}</p> : null}
             {existing ? (
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
@@ -326,7 +329,7 @@ function Bills({ initialRide, onOpen }) {
 function Archive({ onOpen }) {
   const [f, setF] = useState({ q: "", kind: "", format: "", status: "", from: "", to: "" });
   const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(10);
+  const [limit, setLimit] = useState(5);
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const load = useCallback(async () => {
@@ -487,7 +490,7 @@ function SharePanel({ doc, blob, shares, setShares }) {
         <Select label="Valid for" value={hours} onChange={(e) => setHours(e.target.value)}>
           <option value="1">1 hour</option><option value="24">24 hours</option><option value="72">3 days</option><option value="168">7 days</option>
         </Select>
-        <Input label="Note (who it's for)" value={note} maxLength={120} onChange={(e) => setNote(e.target.value)} />
+        <Input label="Note (who it's for)" placeholder="e.g. For the finance team" value={note} maxLength={120} onChange={(e) => setNote(e.target.value)} />
       </div>
       <Button icon="link" className="mt-2 w-full" onClick={create} disabled={busy}>{busy ? "Creating…" : "Create link"}</Button>
       {link ? (

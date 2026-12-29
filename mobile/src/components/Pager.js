@@ -7,7 +7,7 @@ export const PAGE_SIZES = [5, 10, 15, 20];
 
 // usePaged(list, { size, resetKey }): one page of `list`. Back to page 1 when resetKey
 // (filters, search, tabs) or the page size changes; never points past the last page.
-export function usePaged(list, { size = 10, resetKey } = {}) {
+export function usePaged(list, { size = 5, resetKey } = {}) {
   const items = Array.isArray(list) ? list : [];
   const [pageSize, setPageSize] = useState(size);
   const [page, setPage] = useState(1);

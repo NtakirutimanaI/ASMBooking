@@ -8,15 +8,20 @@
 //   cannot be sent, so the user can retry.
 // - Unread total for badges, and an in-app banner for new messages in other conversations.
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { playNotificationSound, setSoundSettings, setSoundRole } from "../utils/notifySound";
 import { io } from "socket.io-client";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AppState } from "../ui/native";
-import { API_BASE, chatApi } from "../services/api";
+import { API_BASE, chatApi, getAuthConfig, getRideById, getMyRides } from "../services/api";
+import { RateTripModal } from "../components/RateTrip";
 import { getToken } from "../services/storage";
 import { navigateTo } from "../navigation/navigationRef";
 import { NewMessageBanner } from "../components/chat/NewMessageBanner";
+import { SmsPopup, isSmsNotification } from "../components/SmsPopup";
 
 const SOCKET_URL = API_BASE.replace(/\/api$/, "");
+const RATING_ASKED_KEY = "dr.ratingAsked"; // trips the rating window was already opened for
+const RATING_PROMPT_WINDOW_MS = 3 * 3600 * 1000; // on opening the app: trips ended in the last 3 hours
 const ALERTS_KEY = "directride_chat_alerts";
 const SEND_TIMEOUT_MS = 10000;
 const GIVE_UP_AFTER_MS = 30000; // a message still not accepted after this is shown as failed
@@ -33,7 +38,17 @@ export function ChatProvider({ user, children }) {
   const [unread, setUnread] = useState(0);
   const [supportOnline, setSupportOnline] = useState(false);
   const [alerts, setAlertsState] = useState(true);
-  const [banner, setBanner] = useState(null);
+  // Pop-ups wait in line and show one at a time, each on its own (never merged or replaced).
+  const [bannerQueue, setBannerQueue] = useState([]);
+  const banner = bannerQueue[0] || null;
+  const [sms, setSms] = useState(null); // a debt notification opened as a text message
+  // Rate your trip: opens for the passenger as soon as the driver taps End trip (any screen).
+  const [rateRide, setRateRide] = useState(null);
+  const roleRef = useRef(null);
+  const setBanner = useCallback((b) => {
+    if (!b) return setBannerQueue((q) => q.slice(1));
+    setBannerQueue((q) => (q.some((x) => x.key === b.key) ? q : [...q, { ...b, at: Date.now() }].slice(-10)));
+  }, []);
   const unreadTimer = useRef(null);
   const userId = user?._id || user?.id || null;
 
@@ -155,6 +170,36 @@ export function ChatProvider({ user, children }) {
   const alertsRef = useRef(alerts);
   alertsRef.current = alerts;
 
+  // The notification tone chosen by administrators for this kind of account.
+  useEffect(() => {
+    if (!userId) return;
+    setSoundRole(user?.role);
+    roleRef.current = user?.role || null;
+    getAuthConfig().then((res) => setSoundSettings(res?.data?.sounds)).catch(() => {});
+  }, [userId, user?.role]);
+
+  // Opens the rating window for a completed trip that has a driver and is not rated yet (once per trip).
+  const offerRating = useCallback(async (rideId) => {
+    try {
+      const asked = JSON.parse((await AsyncStorage.getItem(RATING_ASKED_KEY)) || "[]");
+      if (asked.includes(String(rideId))) return;
+      const res = await getRideById(rideId);
+      const ride = res?.data || res;
+      if (!ride || ride.status !== "completed" || !ride.driver || typeof ride.driver !== "object" || ride.ratedByPassenger) return;
+      await AsyncStorage.setItem(RATING_ASKED_KEY, JSON.stringify([...asked, String(rideId)].slice(-50)));
+      setRateRide(ride);
+    } catch { /* offline: Home and Ride details still offer the rating */ }
+  }, []);
+  // App opened (or signed in) after a trip ended while it was closed: ask for that trip too.
+  useEffect(() => {
+    if (!userId || user?.role !== "passenger") return;
+    getMyRides().then((res) => {
+      const recent = (res?.data || res || []).filter((r) => r.status === "completed" && !r.ratedByPassenger && r.driver && Date.now() - new Date(r.rideEndTime || r.updatedAt || r.createdAt).getTime() < RATING_PROMPT_WINDOW_MS)
+        .sort((a, b) => new Date(b.rideEndTime || b.createdAt) - new Date(a.rideEndTime || a.createdAt))[0];
+      if (recent) offerRating(recent._id);
+    }).catch(() => {});
+  }, [userId, user?.role, offerRating]);
+
   // ---- connection --------------------------------------------------------------------------
   useEffect(() => {
     if (!userId) return undefined;
@@ -190,7 +235,10 @@ export function ChatProvider({ user, children }) {
         const visible = activeConv.current === p.conversationId && AppState.currentState === "active";
         if (!visible) {
           refreshUnread();
-          if (alertsRef.current) setBanner({ key: m._id, conversationId: p.conversationId, sender: m.sender, text: m.kind === "image" && !m.text ? "📷 Photo" : m.text });
+          if (alertsRef.current) {
+            setBanner({ key: m._id, conversationId: p.conversationId, sender: m.sender, text: m.kind === "image" && !m.text ? "📷 Photo" : m.text });
+            playNotificationSound();
+          }
         }
       }
       emitLocal("message", p);
@@ -199,8 +247,18 @@ export function ChatProvider({ user, children }) {
     s.on("chat:typing", (p) => emitLocal("typing", p));
     s.on("chat:presence", (p) => emitLocal("presence", p));
     s.on("chat:support-presence", (p) => { setSupportOnline(!!p?.online); emitLocal("support-presence", p); });
+    // An administrator changed the notification tones: use them from now on.
+    s.on("settings:sounds", (v) => setSoundSettings(v));
     // A new notification (saved for this account): bells update at once.
-    s.on("notification", (p) => emitLocal("notification", p));
+    s.on("notification", (p) => {
+      emitLocal("notification", p);
+      // The driver ended the trip: ask the passenger to rate it straight away, wherever they are.
+      if (roleRef.current === "passenger" && p?.ride && /^trip completed$/i.test(String(p.title || ""))) offerRating(p.ride);
+      // Every notification rings (driver, passenger and admin accounts).
+      playNotificationSound();
+      // Also a banner at the top of the screen (booking received, driver matched, trip updates...).
+      if (alertsRef.current && p) setBanner({ key: p._id || `ntf-${Date.now()}`, kind: "notification", title: p.title, text: p.message, rideId: p.ride || null, createdAt: p.createdAt || null });
+    });
 
     // Back from the background: catch up on anything missed.
     const appSub = AppState.addEventListener("change", (st) => {
@@ -217,7 +275,7 @@ export function ChatProvider({ user, children }) {
       setConnected(false);
       setUnread(0);
     };
-  }, [userId, emitLocal, process, refreshUnread]);
+  }, [userId, emitLocal, process, refreshUnread, offerRating]);
 
   const value = useMemo(() => ({
     enabled: !!userId, connected, unread, supportOnline, alerts, setAlerts,
@@ -231,10 +289,23 @@ export function ChatProvider({ user, children }) {
         <NewMessageBanner
           key={banner.key}
           banner={banner}
-          onPress={() => { setBanner(null); navigateTo("ChatRoom", { conversationId: banner.conversationId }); }}
+          onPress={() => {
+            setBanner(null);
+            // Debt notifications open straight away as a text message; other notifications open the list.
+            if (banner.kind === "notification" && isSmsNotification(banner.title)) setSms({ title: banner.title, message: banner.text, createdAt: banner.createdAt || new Date().toISOString() });
+            else if (banner.kind === "notification") navigateTo("ClientNotifications");
+            else navigateTo("ChatRoom", { conversationId: banner.conversationId });
+          }}
           onHide={() => setBanner(null)}
         />
       ) : null}
+      <RateTripModal ride={rateRide} onClose={() => setRateRide(null)} onRated={(ride) => emitLocal("rated", { rideId: ride._id })} />
+      <SmsPopup
+        message={sms}
+        onClose={() => setSms(null)}
+        actionLabel={user?.role === "driver" && /^debt added/i.test(sms?.title || "") ? "Pay debt" : null}
+        onAction={() => { setSms(null); navigateTo("DriverMain", { screen: "DriverEarnings" }); }}
+      />
     </ChatContext.Provider>
   );
 }

@@ -1,9 +1,12 @@
 import React from "react";
-import { Platform, StyleSheet, View } from "./src/ui/native";
+import { KeyboardLift, Platform, StyleSheet, View } from "./src/ui/native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { SafeAreaProvider } from "./src/ui/safeArea";
+import { BottomBarGuard, SafeAreaProvider } from "./src/ui/safeArea";
 import { LanguageProvider } from "./src/components/LanguageContext";
 import RootNavigator from "./src/navigation/RootNavigator";
+import { AppErrorBoundary } from "./src/components/AppErrorBoundary";
+// Defines the background location task at start-up (Android may deliver positions without screens).
+import "./src/services/backgroundLocation";
 
 import Reanimated from "react-native-reanimated";
 if (Reanimated.initialize) { Reanimated.initialize(); }
@@ -16,11 +19,11 @@ export default function App() {
           {Platform.OS === "web" ? (
             <View style={styles.webRoot}>
               <View style={styles.phoneFrame}>
-                <RootNavigator />
+                <AppErrorBoundary><RootNavigator /></AppErrorBoundary>
               </View>
             </View>
           ) : (
-            <RootNavigator />
+            <BottomBarGuard><KeyboardLift><AppErrorBoundary><RootNavigator /></AppErrorBoundary></KeyboardLift></BottomBarGuard>
           )}
         </LanguageProvider>
       </SafeAreaProvider>

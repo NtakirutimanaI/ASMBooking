@@ -5,23 +5,42 @@
 import React, { createContext, forwardRef, useContext } from "react";
 import * as RN from "react-native";
 import { tr, trChildren } from "../i18n";
-import { isDark, mapStyle, themeColor, darkPalette } from "../theme/engine";
+import { isDark, mapStyle, themeColor, darkPalette, isDriverPalette, isYellowFill } from "../theme/engine";
+import { friendlyErrorMessage } from "../utils/friendlyError";
+import { NoBottomGuard } from "./safeArea";
 
 export * from "react-native";
 
+// React Native 0.88 no longer has StyleSheet.absoluteFillObject; screens spread it into styles
+// (full-screen overlays, centred windows, the map pin). Same StyleSheet, with it put back.
+const ABSOLUTE_FILL = Object.freeze({ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 });
+export const StyleSheet = Object.create(RN.StyleSheet, {
+  absoluteFillObject: { value: RN.StyleSheet.absoluteFillObject || ABSOLUTE_FILL, enumerable: true },
+  absoluteFill: { value: RN.StyleSheet.absoluteFill || ABSOLUTE_FILL, enumerable: true },
+});
+
 const InsideText = createContext(false);
+// Driver palette: true inside a yellow fill, so text and icons there are drawn black.
+import { OnYellow, fillOf } from "./onYellow";
+export { OnYellow };
+// Phones with a large system font (common on Samsung and budget Android phones) can scale text
+// so much that it no longer fits buttons and cards. Text still grows with the phone setting,
+// up to 1.3x; a screen can pass its own maxFontSizeMultiplier.
+const MAX_FONT_SCALE = 1.3;
 const defaultInk = () => (isDark() ? { color: darkPalette().text } : null);
 
-// `keepColor` opts a single element out of dark-mode colour changes (e.g. dark ink on MTN yellow).
-const themed = (style, keep) => (keep ? style : mapStyle(style));
+// `keepColor` opts a single element out of dark-mode colour changes (e.g. dark ink on MTN yellow);
+// the driver palette still applies to it.
+const themed = (style, keep, onYellow) => mapStyle(style, keep || false, onYellow);
 
 export const Text = forwardRef(function DRText({ children, style, keepColor, accessibilityLabel, ...rest }, ref) {
   const nested = useContext(InsideText);
+  const onYellow = useContext(OnYellow);
   const base = !nested && !keepColor ? defaultInk() : null;
-  const mapped = themed(style, keepColor);
+  const mapped = themed(style, keepColor, onYellow);
   return (
     <InsideText.Provider value>
-      <RN.Text ref={ref} {...rest} accessibilityLabel={tr(accessibilityLabel)} style={base ? [base, mapped] : mapped}>
+      <RN.Text ref={ref} maxFontSizeMultiplier={MAX_FONT_SCALE} {...rest} accessibilityLabel={tr(accessibilityLabel)} style={base ? [base, mapped] : mapped}>
         {trChildren(children)}
       </RN.Text>
     </InsideText.Provider>
@@ -30,26 +49,33 @@ export const Text = forwardRef(function DRText({ children, style, keepColor, acc
 
 export const TextInput = forwardRef(function DRTextInput({ style, placeholder, placeholderTextColor, accessibilityLabel, keepColor, ...rest }, ref) {
   const base = defaultInk();
+  const onYellow = useContext(OnYellow);
   return (
     <RN.TextInput
       ref={ref}
+      maxFontSizeMultiplier={MAX_FONT_SCALE}
       {...rest}
       placeholder={tr(placeholder)}
       accessibilityLabel={tr(accessibilityLabel)}
       placeholderTextColor={isDark() ? "#8A9AA3" : placeholderTextColor}
-      style={base && !keepColor ? [base, themed(style)] : themed(style, keepColor)}
+      style={base && !keepColor ? [base, themed(style, false, onYellow)] : themed(style, keepColor, onYellow)}
     />
   );
 });
 
 const withStyles = (Component, keys = ["style"]) => {
   const Wrapped = forwardRef(function DRThemed(props, ref) {
-    if (!isDark() && !props.accessibilityLabel) return <Component ref={ref} {...props} />;
+    const onYellow = useContext(OnYellow);
+    const driver = isDriverPalette();
+    if (!isDark() && !driver && !props.accessibilityLabel) return <Component ref={ref} {...props} />;
     const next = { ...props };
-    if (isDark() && !props.keepColor) keys.forEach((k) => { if (props[k]) next[k] = mapStyle(props[k]); });
+    if ((isDark() && !props.keepColor) || driver) keys.forEach((k) => { if (props[k]) next[k] = mapStyle(props[k], props.keepColor || false, onYellow); });
     if (props.accessibilityLabel) next.accessibilityLabel = tr(props.accessibilityLabel);
     delete next.keepColor;
-    return <Component ref={ref} {...next} />;
+    if (!driver || typeof next.style === "function") return <Component ref={ref} {...next} />;
+    const fill = fillOf(next.style, onYellow);
+    if (fill === onYellow) return <Component ref={ref} {...next} />;
+    return <OnYellow.Provider value={fill}><Component ref={ref} {...next} /></OnYellow.Provider>;
   });
   Wrapped.displayName = `DR(${Component.displayName || Component.name || "Component"})`;
   return Wrapped;
@@ -63,6 +89,20 @@ export const TouchableOpacity = withStyles(RN.TouchableOpacity);
 export const TouchableHighlight = withStyles(RN.TouchableHighlight);
 export const Pressable = withStyles(RN.Pressable);
 export const KeyboardAvoidingView = withStyles(RN.KeyboardAvoidingView, ["style", "contentContainerStyle"]);
+
+// The keyboard on Android. The app is drawn edge to edge (behind the status and navigation
+// bars), so Android no longer shrinks the window when the keyboard opens and the field being
+// typed in ends up hidden behind it. KeyboardLift puts the content above the keyboard instead,
+// as the old "resize" behaviour did. It wraps the whole app (App.js) and every pop-up window
+// (Modal below), so every text field stays visible. Screens keep their own
+// KeyboardAvoidingView for iOS only (behavior undefined on Android), so nothing is lifted twice.
+export function KeyboardLift({ children }) {
+  if (RN.Platform.OS !== "android") return children;
+  return <RN.KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>{children}</RN.KeyboardAvoidingView>;
+}
+export const Modal = forwardRef(function DRModal({ children, ...rest }, ref) {
+  return <RN.Modal ref={ref} {...rest}><NoBottomGuard><KeyboardLift>{children}</KeyboardLift></NoBottomGuard></RN.Modal>;
+});
 export const SafeAreaView = withStyles(RN.SafeAreaView);
 export const ImageBackground = withStyles(RN.ImageBackground, ["style", "imageStyle"]);
 // Uploaded files may have been saved with the address the server had at the time
@@ -81,7 +121,8 @@ export const Image = React.forwardRef(function Image(props, ref) {
 });
 
 export const ActivityIndicator = forwardRef(function DRActivity({ color, ...rest }, ref) {
-  return <RN.ActivityIndicator ref={ref} {...rest} color={themeColor("ink", color)} />;
+  const onYellow = useContext(OnYellow);
+  return <RN.ActivityIndicator ref={ref} {...rest} color={themeColor("icon", color, false, onYellow)} />;
 });
 
 export const Switch = forwardRef(function DRSwitch({ trackColor, ...rest }, ref) {
@@ -94,7 +135,9 @@ export const Animated = {
   View: withStyles(RN.Animated.View),
   Text: forwardRef(function DRAnimatedText({ children, style, ...rest }, ref) {
     const base = defaultInk();
-    return <RN.Animated.Text ref={ref} {...rest} style={base ? [base, mapStyle(style)] : mapStyle(style)}>{trChildren(children)}</RN.Animated.Text>;
+    const onYellow = useContext(OnYellow);
+    const mapped = mapStyle(style, false, onYellow);
+    return <RN.Animated.Text ref={ref} {...rest} style={base ? [base, mapped] : mapped}>{trChildren(children)}</RN.Animated.Text>;
   }),
   ScrollView: withStyles(RN.Animated.ScrollView, ["style", "contentContainerStyle"]),
   FlatList: withStyles(RN.Animated.FlatList, ["style", "contentContainerStyle"]),
@@ -115,11 +158,14 @@ function webAlert(title, message, buttons) {
   if (window.confirm(action?.text ? `${text}\n\n→ ${action.text}?` : text)) action?.onPress?.();
   else cancel?.onPress?.();
 }
+// Messages are made plain first: technical error text becomes one short sentence (utils/friendlyError).
+const plain = (message) => (typeof message === "string" || message instanceof Error ? friendlyErrorMessage(message) : message);
 export const Alert = {
   ...RN.Alert,
   alert: (title, message, buttons, options) => {
-    if (RN.Platform.OS === "web") return webAlert(tr(title), tr(message), trButtons(buttons));
-    return RN.Alert.alert(tr(title), tr(message), trButtons(buttons), options);
+    const text = message == null || message === "" ? message : plain(message);
+    if (RN.Platform.OS === "web") return webAlert(tr(title), tr(text), trButtons(buttons));
+    return RN.Alert.alert(tr(title), tr(text), trButtons(buttons), options);
   },
   prompt: (title, message, buttons, ...more) => RN.Alert.prompt(tr(title), tr(message), typeof buttons === "function" ? buttons : trButtons(buttons), ...more),
 };

@@ -13,7 +13,7 @@ const PANELS = [
 // Opens the sidebar (drawer) of the passenger, driver or admin panel.
 // React Navigation does not pass `navigation` to header buttons, so the
 // button reads it from the screen it is shown on.
-export function HamburgerButton({ navigation: navigationProp }) {
+export function HamburgerButton({ navigation: navigationProp, color = Colors.primary, size = 24, style }) {
   const screenNavigation = useNavigation();
   const navigation = navigationProp || screenNavigation;
 
@@ -40,13 +40,13 @@ export function HamburgerButton({ navigation: navigationProp }) {
 
   return (
     <TouchableOpacity
-      style={styles.button}
+      style={[styles.button, style]}
       onPress={openMenu}
       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
       accessibilityRole="button"
       accessibilityLabel="Open menu"
     >
-      <MaterialCommunityIcons name="menu" size={24} color={Colors.primary} />
+      <MaterialCommunityIcons name="menu" size={size} color={color} />
     </TouchableOpacity>
   );
 }

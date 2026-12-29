@@ -3,6 +3,7 @@
 // back arrow shows while the route and prices load. The first time, three tips explain the
 // price, the payment method and how to request.
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { MAP_COMPAT_PROPS, MapFallback, useMapWatchdog } from "../../utils/mapCompat";
 import { View, Text, TouchableOpacity, StyleSheet, Animated, Easing, Platform, ScrollView, Image, ActivityIndicator, Alert, useWindowDimensions } from "../../ui/native";
 import { SafeAreaView } from "../../ui/safeArea";
 import { StatusBar } from "../../ui/statusBar";
@@ -20,6 +21,7 @@ import { PaymentMethodsPage } from "../../components/payments/PaymentMethodsPage
 import { decodePolyline, getDrivingRoute } from "../../services/maps";
 import { checkVoucher, estimateVehicleCategories, requestRide } from "../../services/api";
 import { fmtWhen, pickDateTime, stamp } from "../../utils/rideTime";
+import { cutoutImage } from "../../utils/cutout";
 
 let MapView = null;
 let Marker = null;
@@ -179,7 +181,13 @@ export function ClientTripMapScreen({ navigation, route }) {
   };
   const services = useMemo(() => SERVICES.map((s) => ({ ...s, ...summary(categories.filter((c) => serviceKey(c) === s.key)) })), [categories]); // eslint-disable-line react-hooks/exhaustive-deps
   const tiers = useMemo(() => (service ? TIERS.map((x) => ({ ...x, ...summary(categories.filter((c) => serviceKey(c) === service && tierKey(c) === x.key)) })) : []), [categories, service]); // eslint-disable-line react-hooks/exhaustive-deps
+  // REQUEST, OUTSIDE KIGALI and RENT each open their booking page (Ride / VIP, return trip,
+  // rental dates, Book Now / Book Later) with this trip's pickup and destination.
   const pickService = (s) => {
+    navigation.navigate("ServiceBooking", { from: Date.now(), service: s.key, pickup, destination });
+  };
+  // eslint-disable-next-line no-unused-vars
+  const pickServiceHere = (s) => {
     setService(s.key); setTier("");
     // RENT is booked with its own pickup and return times, not RIDE NOW / BOOK FOR LATER.
     if (s.key === "rent") { setChoosing(false); setLaterWhen(null); }
@@ -277,7 +285,10 @@ export function ClientTripMapScreen({ navigation, route }) {
   };
 
   // RIDE NOW: highlight the vehicle models; tapping one books the ride with it.
-  const [choosing, setChoosing] = useState(false);
+  const [choosing, setChoosingState] = useState(false);
+  // The dark "Choose a Car Model" hint. GOT IT hides only the hint: the next model tapped still books.
+  const [hintOpen, setHintOpen] = useState(false);
+  const setChoosing = (on) => { setChoosingState(on); setHintOpen(on); };
   const [laterWhen, setLaterWhen] = useState(null); // set by BOOK FOR LATER: the next model tapped books for this time
   // From Airport Shuttle: the pickup time is already chosen, so go straight to choosing the model.
   const shuttleFor = useRef("");
@@ -386,6 +397,7 @@ export function ClientTripMapScreen({ navigation, route }) {
   };
   const renting = service === "rent";
 
+  const mapWatch = useMapWatchdog(Boolean(MapView));
   const start = pickup ? pt(pickup) : { latitude: -1.9441, longitude: 30.0619 };
   const bubble = Math.min(100, Math.round(width * 0.21));
   const big = Math.round(bubble * 1.24); // the chosen model is larger, with a thick ring
@@ -420,11 +432,13 @@ export function ClientTripMapScreen({ navigation, route }) {
       <View style={styles.mapWrap} onLayout={measure("map")}>
         {MapView ? (
           <MapView
+            {...MAP_COMPAT_PROPS}
+            key={mapWatch.key}
             ref={mapRef}
             style={StyleSheet.absoluteFill}
             provider={Platform.OS === "android" ? PROVIDER_GOOGLE : undefined}
             initialRegion={{ ...start, latitudeDelta: 0.05, longitudeDelta: 0.05 }}
-            onMapReady={() => setMapReady(true)}
+            onMapReady={() => { mapWatch.onReady(); setMapReady(true); }}
             showsUserLocation={canShowMe}
             showsMyLocationButton={false}
             toolbarEnabled
@@ -441,6 +455,7 @@ export function ClientTripMapScreen({ navigation, route }) {
             <Text style={styles.noMapText}>{pickup?.address} → {destination?.address}</Text>
           </View>
         )}
+        {MapView && mapWatch.failed ? <MapFallback onRetry={mapWatch.retry} /> : null}
         <TouchableOpacity onPress={locate} style={styles.locateBtn} accessibilityRole="button" accessibilityLabel={t("Center map on GPS location")} testID="tripmap-locate">
           <MaterialCommunityIcons name="crosshairs-gps" size={24} color="#5F6B71" />
         </TouchableOpacity>
@@ -488,14 +503,14 @@ export function ClientTripMapScreen({ navigation, route }) {
                   accessibilityLabel={s.label}
                   testID={`tripmap-service-${s.key}`}
                 >
-                  <MaterialCommunityIcons name={s.icon} size={Math.round(bubble * 0.28)} color={Colors.primary} />
+                  <MaterialCommunityIcons name={s.icon} size={Math.round(bubble * 0.28)} color={Colors.primaryDark} keepColor />
                   <Text style={styles.serviceName} numberOfLines={2} keepColor>{t(s.label)}</Text>
-                  {s.from ? <Text style={styles.bubblePrice} numberOfLines={1}>{`${t("from")} ${s.from.toLocaleString()}`}</Text> : null}
+                  {s.from ? <Text style={styles.bubblePrice} numberOfLines={1} keepColor>{`${t("from")} ${s.from.toLocaleString()}`}</Text> : null}
                 </TouchableOpacity>
                 );
               }) : (
                 <TouchableOpacity onPress={backLevel} style={[styles.bubble, styles.backBubble, { width: Math.round(bubble * 0.62), height: Math.round(bubble * 0.62), borderRadius: bubble }]} accessibilityRole="button" accessibilityLabel={t("Back to RIDE and VIP")} testID="tripmap-services">
-                  <MaterialCommunityIcons name="chevron-left" size={26} color={Colors.primary} />
+                  <MaterialCommunityIcons name="chevron-left" size={26} color={Colors.primaryDark} keepColor />
                 </TouchableOpacity>
               )}
               {tier && !shown.length ? (
@@ -518,10 +533,10 @@ export function ClientTripMapScreen({ navigation, route }) {
                   >
                     {/* The chosen model shows its picture (from Admin > Vehicle Categories) or its icon. */}
                     {on ? (c.image
-                      ? <Image source={{ uri: c.image }} style={[styles.bubbleImg, { width: big * 0.5, height: big * 0.26 }]} resizeMode="contain" />
-                      : <MaterialCommunityIcons name={SIDE_ICON[c.icon] || c.icon || "car-side"} size={Math.round(big * 0.34)} color="#8A949A" />) : null}
-                    <Text style={[styles.bubbleName, on && styles.bubbleNameOn]} numberOfLines={2}>{c.name}</Text>
-                    <Text style={styles.bubblePrice} numberOfLines={1}>{price ? `≈ ${price.toLocaleString()} ${c.currency === "RWF" || !c.currency ? "Rwf" : c.currency}` : c.currency || "Rwf"}</Text>
+                      ? <Image source={{ uri: cutoutImage(c.image) }} style={[styles.bubbleImg, { width: big * 0.8, height: big * 0.4 }]} resizeMode="contain" />
+                      : <MaterialCommunityIcons name={SIDE_ICON[c.icon] || c.icon || "car-side"} size={Math.round(big * 0.46)} color={Colors.primaryDark} keepColor />) : null}
+                    <Text style={[styles.bubbleName, on && styles.bubbleNameOn]} numberOfLines={2} keepColor>{c.name}</Text>
+                    <Text style={styles.bubblePrice} numberOfLines={1} keepColor>{price ? `≈ ${price.toLocaleString()} ${c.currency === "RWF" || !c.currency ? "Rwf" : c.currency}` : c.currency || "Rwf"}</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -582,12 +597,12 @@ export function ClientTripMapScreen({ navigation, route }) {
         )}
       </View>
 
-      {choosing && box.page && box.map && box.bubbles ? (
+      {choosing && hintOpen && box.page && box.map && box.bubbles ? (
         <ChooseModelMark
           page={box.page}
           rect={{ x: 8, y: box.map.y + box.bubbles.y - 14, width: box.page.width - 16, height: box.bubbles.height + 28 }}
           textTop={(box.header?.height || 60) + 50}
-          onClose={() => { setChoosing(false); setLaterWhen(null); }}
+          onClose={() => setHintOpen(false)}
           title={tier ? t("Choose a Car Model") : service ? t("Choose RIDE or VIP") : t("Choose a service")}
         />
       ) : null}
@@ -621,13 +636,14 @@ const styles = StyleSheet.create({
   locateBtn: { position: "absolute", top: 10, right: 14, width: 48, height: 48, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.95)", alignItems: "center", justifyContent: "center", elevation: 3 },
   bubbles: { position: "absolute", left: 0, right: 0, bottom: 8 },
   bubbleRow: { flexGrow: 1, justifyContent: "center", paddingHorizontal: 12, gap: 14, alignItems: "center" },
-  bubble: { backgroundColor: Colors.white, alignItems: "center", justifyContent: "center", paddingHorizontal: 8, elevation: 4, shadowColor: "#000", shadowOpacity: 0.12, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, borderWidth: 2, borderColor: "transparent" },
-  bubbleOn: { borderColor: Colors.primary, borderWidth: 5, elevation: 6 },
-  serviceOn: { borderColor: Colors.primary, borderWidth: 4, elevation: 6 }, // the chosen service: a blue ring
+  // Yellow circles with no visible border; only the tapped (chosen) one gets a thick green ring.
+  bubble: { backgroundColor: Colors.accent, alignItems: "center", justifyContent: "center", paddingHorizontal: 8, elevation: 4, shadowColor: "#000", shadowOpacity: 0.12, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, borderWidth: 2, borderColor: "transparent" },
+  bubbleOn: { borderColor: "#15803D", borderWidth: 5, elevation: 6 },
+  serviceOn: { borderColor: "#15803D", borderWidth: 4, elevation: 6 }, // the chosen service: a green ring
   bubbleOff: { opacity: 0.45 },
   bubbleImg: { marginBottom: 2 },
   bubbleNameOn: { fontSize: 13.5 },
-  serviceName: { color: Colors.primary, fontSize: 12.5, fontWeight: "900", textAlign: "center", letterSpacing: 0.3, marginTop: 2 },
+  serviceName: { color: Colors.primaryDark, fontSize: 12.5, fontWeight: "900", textAlign: "center", letterSpacing: 0.3, marginTop: 2 },
   tierVip: { color: Colors.accentDark },
   tierLinks: { flexDirection: "row", justifyContent: "center", gap: 10, marginBottom: 10, paddingHorizontal: 12 },
   tierLink: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: Colors.white, borderRadius: 24, paddingLeft: 12, paddingRight: 8, paddingVertical: 7, borderWidth: 1.5, borderColor: Colors.primary, elevation: 4, shadowColor: "#000", shadowOpacity: 0.12, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } },
@@ -645,8 +661,8 @@ const styles = StyleSheet.create({
   rentValue: { fontSize: 13.5, fontWeight: "600", color: Colors.textPrimary, marginTop: 1 },
   rentEmpty: { color: Colors.primary },
   backBubble: { alignSelf: "center", paddingHorizontal: 0 },
-  bubbleName: { color: Colors.primary, fontSize: 12, fontWeight: "700", textAlign: "center" },
-  bubblePrice: { color: GREY, fontSize: 10, marginTop: 3 },
+  bubbleName: { color: Colors.primaryDark, fontSize: 12, fontWeight: "700", textAlign: "center" },
+  bubblePrice: { color: "#3B4A50", fontSize: 10, marginTop: 3 },
   priceError: { alignSelf: "center", backgroundColor: Colors.white, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 10, elevation: 3 },
   priceErrorText: { color: Colors.danger, fontSize: 12 },
   panel: { backgroundColor: Colors.white, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 12 },

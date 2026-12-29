@@ -15,9 +15,12 @@ import {
   confirmPickup,
   startTrip,
   completeRide,
+  endTrip,
+  getRideChatMessages,
 } from "../../services/api";
 import { methodLabel } from "../../constants/payments";
 import { TripChargesCard } from "../../components/TripChargesCard";
+import { BrandLoader } from "../../components/BrandLoader";
 
 const NAVY = "#003D50";
 const GREEN = "#00566C";
@@ -26,7 +29,7 @@ const MUTED = "#7A868C";
 const BORDER = "#ECEEEF";
 const WHITE = "#FFFFFF";
 const RED = "#DC2626";
-const ORANGE = "#E09800";
+const ORANGE = "#C99A22";
 
 const formatMoney = (value) =>
   value == null ? "--" : `${Number(value).toLocaleString()} RWF`;
@@ -56,8 +59,34 @@ export function DriverTripScreen({ route, navigation }) {
   }, [rideId]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  // The trip code the passenger sent in this ride's chat ("Send to driver"): the latest 6-digit
+  // number in a passenger message. Looked up while the trip is about to start, every 10 s.
+  const [chatCode, setChatCode] = useState("");
+  const codeTime = ["accepted", "arrived", "picked_up"].includes(ride?.status);
+  useEffect(() => {
+    if (!rideId || !codeTime) return undefined;
+    let alive = true;
+    const look = async () => {
+      try {
+        const res = await getRideChatMessages(rideId);
+        const fromPassenger = (res.data || [])
+          .filter((m) => !m.mine && m.sender?.role === "passenger" && /\b\d{6}\b/.test(m.text || ""))
+          .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+        const last = fromPassenger[fromPassenger.length - 1];
+        const found = last ? (last.text.match(/\b\d{6}\b/g) || []).pop() : "";
+        if (alive && found) {
+          setChatCode(found);
+          setOtp((cur) => (cur ? cur : found)); // fill an empty box; never overwrite what the driver typed
+        }
+      } catch (e) { /* no chat yet: the driver types the code */ }
+    };
+    look();
+    const timer = setInterval(look, 10000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [rideId, codeTime]);
   // Waiting charges grow while the trip runs: refresh them regularly.
-  const live = ["accepted", "arrived", "picked_up", "in_progress"].includes(ride?.status);
+  const live = ["accepted", "arrived", "picked_up", "in_progress"].includes(ride?.status) || (ride?.status === "completed" && !ride?.settledAt);
   useEffect(() => {
     if (!live) return undefined;
     const timer = setInterval(load, 20000);
@@ -95,19 +124,25 @@ export function DriverTripScreen({ route, navigation }) {
   const onConfirm = () => call(() => confirmPickup(rideId), "Passenger pickup confirmed.");
   const onStart = () => {
     if (!otp || otp.trim().length < 4) {
-      Alert.alert("OTP", "Enter the OTP provided to you by the passenger.");
+      Alert.alert(t("Trip code"), t("Ask the passenger for their trip code and enter it."));
       return;
     }
     call(() => startTrip(rideId, otp.trim()), "Trip started.");
   };
-  const onComplete = () => call(() => completeRide(rideId), "Trip completed.");
+  const onComplete = () => call(() => completeRide(rideId), null);
+  // End Trip: paid through the system -> share to the wallet; cash -> confirm the cash first.
+  const onEnd = (cash) => {
+    const go = () => call(() => endTrip(rideId, cash), null);
+    if (!cash) return go();
+    Alert.alert(t("Cash received?"), t("Confirm the passenger paid you {0} in cash.", { 0: formatMoney(ride?.amountPaid || ride?.fare) }), [
+      { text: t("CANCEL"), style: "cancel" },
+      { text: t("YES, END TRIP"), onPress: go },
+    ]);
+  };
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.center}>
-        <StatusBar barStyle="dark-content" backgroundColor={WHITE} />
-        <ActivityIndicator size="large" color={GREEN} />
-      </SafeAreaView>
+      <BrandLoader full label="Loading trip..." />
     );
   }
 
@@ -139,7 +174,7 @@ export function DriverTripScreen({ route, navigation }) {
 
   return (
     <View style={styles.container}>
-      <PageHeader title={t("Trip")} right={(
+      <PageHeader title={t("Trip")} right={ride.streetRide ? null : (
         <TouchableOpacity onPress={() => navigation?.navigate("DriverChat", { rideId })} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }} accessibilityLabel={t("Message the passenger")} testID="trip-chat">
           <MaterialCommunityIcons name="message-text-outline" size={24} color={Colors.textPrimary} />
         </TouchableOpacity>
@@ -160,7 +195,7 @@ export function DriverTripScreen({ route, navigation }) {
             </View>
           </View>
           <View style={styles.stepTrack}>
-            {["Pickup", "Arrived", "Pickup confirmed", "OTP", "In progress", "Completed"].map((s, i) => (
+            {["Pickup", "Arrived", "Pickup confirmed", "Code", "In progress", "Completed"].map((s, i) => (
               <View key={s} style={styles.stepWrap}>
                 <View style={[styles.stepDot, i <= stepIndex && styles.stepDotActive]} />
                 <Text style={[styles.stepText, i <= stepIndex && styles.stepTextActive]}>{s}</Text>
@@ -296,8 +331,21 @@ export function DriverTripScreen({ route, navigation }) {
 
           {status === "picked_up" && (
             <View style={styles.otpBox}>
-              <Text style={styles.otpLabel}>Enter OTP to start trip</Text>
-              <TextInput style={styles.otpInput} value={otp} onChangeText={setOtp} placeholder="OTP" keyboardType="number-pad" maxLength={6} />
+              <Text style={styles.otpLabel}>{t("Enter the passenger's trip code")}</Text>
+              <TextInput style={styles.otpInput} value={otp} onChangeText={(v) => setOtp(String(v).replace(/\D/g, ""))} placeholder={t("Trip code")} keyboardType="number-pad" maxLength={6} contextMenuHidden={false} />
+              {chatCode ? (
+                otp === chatCode ? (
+                  <View style={styles.chatCodeRow}>
+                    <MaterialCommunityIcons name="message-check-outline" size={16} color={GREEN} />
+                    <Text style={styles.chatCodeText}>{t("Filled in from the passenger's chat message.")}</Text>
+                  </View>
+                ) : (
+                  <TouchableOpacity style={styles.chatCodeBtn} onPress={() => setOtp(chatCode)} accessibilityRole="button" testID="trip-use-chat-code">
+                    <MaterialCommunityIcons name="message-text-outline" size={16} color={GREEN} />
+                    <Text style={styles.chatCodeBtnText}>{`${t("Use the code from chat")}: ${chatCode}`}</Text>
+                  </TouchableOpacity>
+                )
+              ) : null}
               <TouchableOpacity style={[styles.primaryBtn, actioning && { opacity: 0.7 }]} disabled={actioning} onPress={onStart}>
                 {actioning ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.primaryBtnText}>Start trip</Text>}
               </TouchableOpacity>
@@ -309,17 +357,19 @@ export function DriverTripScreen({ route, navigation }) {
               {actioning ? <ActivityIndicator color="#fff" size="small" /> : (
                 <>
                   <MaterialCommunityIcons name="flag-checkered" size={20} color="#fff" style={{ marginRight: 8 }} />
-                  <Text style={styles.primaryBtnText}>Complete trip</Text>
+                  <Text style={styles.primaryBtnText}>{t("Arrived at destination")}</Text>
                 </>
               )}
             </TouchableOpacity>
           )}
 
-          {isDone && (
+          {status === "completed" && <EndTripCard ride={ride} busy={actioning} onEnd={onEnd} t={t} />}
+
+          {status === "cancelled" && (
             <View style={styles.doneCard}>
-              <MaterialCommunityIcons name={status === "completed" ? "check-circle" : "close-circle"} size={36} color={status === "completed" ? GREEN : RED} />
+              <MaterialCommunityIcons name="close-circle" size={36} color={RED} />
               <Text style={styles.doneText}>
-                {status === "completed" ? "Trip completed. Confirm payment status with the passenger." : "Trip cancelled."}
+                {t("Trip cancelled.")}
               </Text>
             </View>
           )}
@@ -328,6 +378,68 @@ export function DriverTripScreen({ route, navigation }) {
     </View>
   );
 }
+
+// After "Arrived at destination": wait for the payment, then End Trip (shares the fare).
+const SYSTEM_PAID = ["wallet", "mtn_momo", "airtel_money"];
+function EndTripCard({ ride, busy, onEnd, t }) {
+  const paid = ride.paymentStatus === "paid";
+  const method = ride.paymentMethod || "cash";
+  const amount = ride.amountPaid || ride.fare;
+  const s = ride.settlement;
+  if (ride.settledAt) {
+    return (
+      <View style={endStyles.box}>
+        <MaterialCommunityIcons name="check-decagram" size={34} color={GREEN} />
+        <Text style={endStyles.head}>{t("Trip ended")}</Text>
+        {s?.cash ? (
+          <Text style={endStyles.line}>{t("Cash received")}: {formatMoney(s.charged)}{s.cashDebt ? ` · ${t("Debt")}: ${formatMoney(s.cashDebt)}` : ""}</Text>
+        ) : null}
+        {s?.walletCredit ? <Text style={[endStyles.line, { color: GREEN, fontWeight: "800" }]}>+{formatMoney(s.walletCredit)} {t("to your wallet")}</Text> : null}
+      </View>
+    );
+  }
+  const systemPaid = paid && SYSTEM_PAID.includes(method);
+  const cash = !systemPaid && (method === "cash" || paid);
+  return (
+    <View style={endStyles.box}>
+      <View style={[endStyles.state, { backgroundColor: systemPaid ? "#DCFCE7" : cash ? "#FEF3C7" : "#EEF1F2" }]}>
+        <MaterialCommunityIcons name={systemPaid ? "cash-check" : cash ? "cash" : "timer-sand"} size={20} color={systemPaid ? "#15803D" : cash ? "#B45309" : MUTED} />
+        <Text style={endStyles.stateText}>
+          {systemPaid ? `${t("Paid")} ${formatMoney(amount)} · ${methodLabel(method)}`
+            : cash ? `${t("Collect in cash")}: ${formatMoney(amount)}`
+              : `${t("Waiting for the passenger to pay")} ${formatMoney(amount)} · ${methodLabel(method)}`}
+        </Text>
+      </View>
+      <TouchableOpacity
+        style={[styles.primaryBtn, { alignSelf: "stretch", marginTop: 12 }, (!systemPaid && !cash) && { backgroundColor: "#AAB4B8" }, busy && { opacity: 0.7 }]}
+        disabled={busy || (!systemPaid && !cash)}
+        onPress={() => onEnd(!systemPaid)}
+        testID="end-trip"
+      >
+        {busy ? <ActivityIndicator color="#fff" size="small" /> : (
+          <>
+            <MaterialCommunityIcons name="flag-checkered" size={20} color="#fff" style={{ marginRight: 8 }} />
+            <Text style={styles.primaryBtnText}>{cash ? t("CASH RECEIVED · END TRIP") : t("END TRIP")}</Text>
+          </>
+        )}
+      </TouchableOpacity>
+      {!systemPaid && !cash ? (
+        <TouchableOpacity onPress={() => onEnd(true)} style={{ marginTop: 10 }} testID="end-trip-cash">
+          <Text style={endStyles.link}>{t("The passenger paid in cash instead")}</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  );
+}
+
+const endStyles = StyleSheet.create({
+  box: { alignItems: "center", paddingVertical: 6 },
+  head: { fontSize: 17, fontWeight: "900", color: NAVY, marginTop: 6 },
+  line: { fontSize: 14, color: "#3D484E", marginTop: 4, textAlign: "center" },
+  state: { flexDirection: "row", alignItems: "center", gap: 8, alignSelf: "stretch", borderRadius: 10, padding: 12 },
+  stateText: { flex: 1, fontSize: 14, fontWeight: "700", color: "#2F3A40" },
+  link: { fontSize: 13.5, fontWeight: "800", color: GREEN, textDecorationLine: "underline" },
+});
 
 const statusDotColor = (status) => {
   switch (status) {
@@ -637,6 +749,11 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 10,
   },
+
+  chatCodeRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  chatCodeText: { fontSize: 12, color: GREEN, flex: 1 },
+  chatCodeBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 9, borderRadius: radius.md, borderWidth: 1, borderColor: GREEN, backgroundColor: WHITE },
+  chatCodeBtnText: { fontSize: 13, fontWeight: "800", color: GREEN },
 
   otpLabel: {
     fontSize: 14,

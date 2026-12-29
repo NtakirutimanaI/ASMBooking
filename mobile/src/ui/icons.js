@@ -1,10 +1,13 @@
 // MaterialCommunityIcons that follow light / dark mode (icon colour treated like text).
-import React, { forwardRef } from "react";
+import React, { forwardRef, useContext } from "react";
 import MaterialCommunityIconsBase from "@expo/vector-icons/MaterialCommunityIcons";
 import { mapStyle, themeColor } from "../theme/engine";
+import { OnYellow } from "./onYellow";
 
 const MaterialCommunityIcons = forwardRef(function DRIcon({ color, style, keepColor, ...rest }, ref) {
-  return <MaterialCommunityIconsBase ref={ref} {...rest} color={keepColor ? color : themeColor("ink", color)} style={keepColor ? style : mapStyle(style)} />;
+  // Driver palette: icons on yellow are black, other brand icons yellow (theme/engine.js).
+  const onYellow = useContext(OnYellow);
+  return <MaterialCommunityIconsBase ref={ref} {...rest} color={themeColor("icon", color, keepColor || false, onYellow)} style={mapStyle(style, keepColor || false, onYellow)} />;
 });
 MaterialCommunityIcons.glyphMap = MaterialCommunityIconsBase.glyphMap;
 MaterialCommunityIcons.getImageSource = MaterialCommunityIconsBase.getImageSource;

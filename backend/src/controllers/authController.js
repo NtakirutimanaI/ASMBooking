@@ -204,6 +204,7 @@ exports.getAuthConfig = asyncHandler(async (req, res) => {
       phoneVerificationRequired: phoneVerificationRequired(),
       signup: await getSignupSettings(), // extra sign-up steps switched on by administrators
       contact: await getContactSettings(), // "Reach us": website, email, phone (empty = hidden)
+      sounds: await require("../utils/soundSettings").getSoundSettings(), // notification tone per kind of account
       emailDelivery: emailDeliveryMode(), // "email" | "console" (development) | "test" | "none"
       smsDelivery: deliveryMode(), // "sms" | "console" (development) | "test" | "none"
       uploads: storageMode(),

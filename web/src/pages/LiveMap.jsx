@@ -21,7 +21,7 @@ const ago = (t) => {
 
 // Car marker: green online, amber on a trip, grey offline; turned to the heading when known.
 const carIcon = (state, heading, selected) => {
-  const color = state === "trip" ? "#F5A800" : state === "online" ? "#0aac23" : "#8A969C";
+  const color = state === "trip" ? "#EBBD3D" : state === "online" ? "#0aac23" : "#8A969C";
   const rot = Number.isFinite(heading) ? heading : 0;
   return L.divIcon({
     className: "",
@@ -98,7 +98,7 @@ export default function LiveMap() {
     .filter((d) => filter === "all" || (filter === "trip" ? onTrip.has(String(d._id)) : filter === "online" ? d.isOnline : !d.isOnline))
     .filter((d) => !q || [d.name, d.plateNumber, d.vehicleModel].some((v) => String(v || "").toLowerCase().includes(q.toLowerCase())))
     .sort((a, b) => Number(!!b.isOnline) - Number(!!a.isOnline) || String(a.name).localeCompare(String(b.name)));
-  const pagedDrivers = usePaged(list, { size: 10, resetKey: `${filter}${q}` });
+  const pagedDrivers = usePaged(list, { resetKey: `${filter}${q}` });
   const pagedTrips = usePaged(activeRides, { size: 5 });
   const located = drivers.filter(posOf);
   const followed = drivers.find((d) => String(d._id) === followId);
@@ -147,7 +147,7 @@ export default function LiveMap() {
         </button>
         <div className="absolute bottom-4 left-3 z-[500] flex gap-3 rounded bg-white/95 px-3 py-1.5 text-[11px] text-slate-700 shadow">
           <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-[#0aac23]" />Online</span>
-          <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-[#F5A800]" />On a trip</span>
+          <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-[#EBBD3D]" />On a trip</span>
           <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-[#8A969C]" />Offline</span>
         </div>
       </div>
@@ -167,7 +167,7 @@ export default function LiveMap() {
               return (
                 <li key={String(d._id)}>
                   <button type="button" disabled={!here} onClick={() => setFollowId(String(d._id))} className={`flex w-full items-center gap-2.5 px-1 py-2 text-left ${String(d._id) === followId ? "bg-[#E0F0F4]" : "hover:bg-[#F5F6F7]"} ${here ? "" : "cursor-default opacity-70"}`}>
-                    <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${st === "trip" ? "bg-[#F5A800]" : st === "online" ? "bg-[#0aac23]" : "bg-[#8A969C]"}`} />
+                    <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${st === "trip" ? "bg-[#EBBD3D]" : st === "online" ? "bg-[#0aac23]" : "bg-[#8A969C]"}`} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-semibold text-slate-900">{d.name}</span>
                       <span className="block truncate text-xs text-slate-500">{[d.plateNumber, d.vehicleModel].filter(Boolean).join(" · ") || "No vehicle"}</span>

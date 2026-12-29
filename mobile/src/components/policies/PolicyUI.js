@@ -10,6 +10,7 @@ import { Colors } from "../../theme/colors";
 import { Check, LinkText, Notice, Button } from "../auth/AuthUI";
 import { getPolicies, getPendingPolicies, acceptPolicies } from "../../services/api";
 import { useAuth } from "../../context/AuthContext";
+import { BrandLoader } from "../BrandLoader";
 
 const TYPE_ICON = { privacy: "shield-lock-outline", terms: "file-document-outline", rules: "scale-balance" };
 const when = (v) => (v ? new Date(v).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "");
@@ -130,7 +131,7 @@ export function PolicyGate({ children }) {
   const uid = user?._id || user?.id;
   useEffect(() => { setPending(null); setChecked(false); load(); }, [load, uid]);
 
-  if (pending === null) return <View style={s.loading}><ActivityIndicator color={Colors.primary} /></View>;
+  if (pending === null) return <BrandLoader />;
   if (!pending.length) return children;
 
   const accept = async () => {
@@ -185,7 +186,7 @@ export function PoliciesScreen() {
   const [open, setOpen] = useState(null);
   return (
     <ScrollView style={s.page} contentContainerStyle={s.pageBody}>
-      {!state.loaded ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 30 }} /> : null}
+      {!state.loaded ? <BrandLoader /> : null}
       <Notice tone="error" action={<LinkText onPress={state.reload}>Try again</LinkText>}>{state.error}</Notice>
       {state.loaded && !state.error && !state.policies.length ? <Text style={s.empty}>No policies have been published yet.</Text> : null}
       {state.policies.map((p) => (

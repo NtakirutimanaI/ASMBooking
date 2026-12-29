@@ -14,6 +14,8 @@ import { useLanguage } from "../../components/LanguageContext";
 import { useAuth } from "../../context/AuthContext";
 import { Colors } from "../../theme/colors";
 import { getDriverRides, getMyEarnings, getUserRatings } from "../../services/api";
+import { RATING_TAGS } from "../../components/RateTrip";
+import { BrandLoader } from "../../components/BrandLoader";
 
 const DAY = 86400000;
 const num = (n) => Math.round(Number(n) || 0).toLocaleString("en-US");
@@ -126,6 +128,11 @@ export function DriverPerformanceScreen() {
     return { stars: s, n, percent: pct(n, ratings.length) };
   }), [ratings]);
   const comments = useMemo(() => ratings.filter((x) => String(x.comment || "").trim()).slice(0, 3), [ratings]);
+  // What passengers say: how often each quick tag was given (praise and complaints), most first.
+  const said = useMemo(() => {
+    const count = (names) => names.map((tag) => ({ tag, n: ratings.filter((x) => (x.tags || []).includes(tag)).length })).filter((x) => x.n).sort((a, b) => b.n - a.n);
+    return { good: count(RATING_TAGS.good), bad: count(RATING_TAGS.bad) };
+  }, [ratings]);
 
   // Today: figures and the ratings given today, newest first.
   const today = useMemo(() => {
@@ -140,7 +147,7 @@ export function DriverPerformanceScreen() {
     <View style={styles.page}>
       <PageHeader title={t("Performance")} menu />
       <ScrollView contentContainerStyle={styles.list} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} colors={[Colors.primary]} />}>
-        {loading ? <ActivityIndicator color={Colors.primary} style={{ marginVertical: 14 }} /> : null}
+        {loading ? <BrandLoader /> : null}
 
         {/* Today */}
         <SummaryBand items={[
@@ -159,13 +166,35 @@ export function DriverPerformanceScreen() {
               iconColor={Colors.accent}
               iconBg="#FEF3C7"
               title={ride?.dropoff?.address || x.fromUser?.name || t("Passenger")}
-              sub={[x.fromUser?.name, new Date(x.createdAt || 0).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), String(x.comment || "").trim() ? `“${x.comment}”` : ""].filter(Boolean).join(" · ")}
+              sub={[x.fromUser?.name, new Date(x.createdAt || 0).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), (x.tags || []).map((g) => t(g)).join(", "), String(x.comment || "").trim() ? `“${x.comment}”` : ""].filter(Boolean).join(" · ")}
               onPress={ride ? () => navigation.navigate("DriverTrip", { rideId: idOf(ride) }) : undefined}
               chevron={false}
               right={<View style={styles.tripRight}><Stars value={x.stars} size={12} /><Text style={styles.tripPct}>{pct(x.stars, 5)}%</Text></View>}
             />
           );
         }) : <Empty icon="star-outline" title={t("No ratings today")} sub={t("Ratings passengers give you today appear here.")} />}
+
+        {/* What passengers say about this driver (quick tags from all ratings). */}
+        <GroupTitle title={t("What passengers say")} />
+        <View style={styles.block}>
+          {said.good.length || said.bad.length ? (
+            <>
+              {said.good.length ? <Text style={styles.saidLabel}>{t("Praised for")}</Text> : null}
+              <View style={styles.saidRow}>
+                {said.good.map((x) => (
+                  <View key={x.tag} style={styles.saidGood}><MaterialCommunityIcons name="thumb-up-outline" size={14} color={Colors.primary} /><Text style={styles.saidGoodText} keepColor>{t(x.tag)} · {x.n}</Text></View>
+                ))}
+              </View>
+              {said.bad.length ? <Text style={[styles.saidLabel, { marginTop: 10 }]}>{t("To improve")}</Text> : null}
+              <View style={styles.saidRow}>
+                {said.bad.map((x) => (
+                  <View key={x.tag} style={styles.saidBad}><MaterialCommunityIcons name="alert-circle-outline" size={14} color="#B42318" keepColor /><Text style={styles.saidBadText} keepColor>{t(x.tag)} · {x.n}</Text></View>
+                ))}
+              </View>
+              {said.bad.length ? <Text style={styles.saidTip}>{t("Administrators see these too. Fewer complaints bring better ratings and more trips.")}</Text> : null}
+            </>
+          ) : <Text style={styles.saidTip}>{t("When passengers rate you, what they liked or did not like appears here.")}</Text>}
+        </View>
 
         {/* Everything else, on request. */}
         <TouchableOpacity onPress={() => setMore((v) => !v)} style={styles.moreBtn} accessibilityRole="button" accessibilityState={{ expanded: more }} testID="performance-more">
@@ -238,6 +267,13 @@ export function DriverPerformanceScreen() {
 }
 
 const styles = StyleSheet.create({
+  saidLabel: { fontSize: 12.5, fontWeight: "800", color: "#5F6B71", marginBottom: 6 },
+  saidRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  saidGood: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, backgroundColor: "#E6F2F5" },
+  saidGoodText: { fontSize: 12.5, fontWeight: "700", color: Colors.primary },
+  saidBad: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, backgroundColor: "#FDECEA" },
+  saidBadText: { fontSize: 12.5, fontWeight: "700", color: "#B42318" },
+  saidTip: { fontSize: 12.5, color: "#6B767C", marginTop: 8 },
   page: { flex: 1, backgroundColor: Colors.white },
   list: { paddingBottom: 28 },
   periodGrid: { flexDirection: "row", paddingVertical: 12, paddingHorizontal: 6, borderBottomWidth: 1, borderBottomColor: LINE },

@@ -11,7 +11,7 @@ const SafetyReport = require("../models/SafetyReport");
 const Promotion = require("../models/Promotion");
 const AuditLog = require("../models/AuditLog");
 const { state } = require("./fallbackStore");
-const { COMMISSION_RATE, rideMoney, num } = require("./money");
+const { commissionRate, rideMoney, num } = require("./money");
 
 const dbReady = () => mongoose.connection.readyState === 1;
 const idOf = (x) => String(x?._id || x?.id || x || "");
@@ -109,7 +109,7 @@ async function loadRides(f = {}) {
   }
   const people = await usersById(rides.flatMap((r) => [idOf(r.passenger), r.driver ? idOf(r.driver) : ""]));
   let rows = rides.map((r) => {
-    const passenger = people.get(idOf(r.passenger)) || { _id: idOf(r.passenger), name: r.passenger?.name || "" };
+    const passenger = people.get(idOf(r.passenger)) || { _id: idOf(r.passenger), name: r.passenger?.name || r.streetPassenger?.name || "", phone: r.streetPassenger?.phone || "" };
     const driver = r.driver ? people.get(idOf(r.driver)) || { _id: idOf(r.driver), name: r.driver?.name || "" } : null;
     return { ride: r, ref: bookingRef(r), passenger, driver, money: rideMoney(r) };
   });
@@ -188,6 +188,6 @@ async function loadRecords(key, f = {}, { dated = true } = {}) {
 
 module.exports = {
   loadAccounts, loadRecords,
-  COMMISSION_RATE, MAX_ROWS, METHOD, methodLabel, bookingRef, maskAccount, idOf, num, dbReady,
+  commissionRate, MAX_ROWS, METHOD, methodLabel, bookingRef, maskAccount, idOf, num, dbReady,
   cleanFilters, loadRides, findRide, loadWithdrawals, loadWallet, usersById, peopleForFilters, inRange,
 };

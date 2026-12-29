@@ -18,7 +18,9 @@ import { useChat } from "../../context/ChatContext";
 import { Avatar } from "./Avatar";
 import { TypingBubble } from "./TypingDots";
 import { MessageTicks } from "./MessageTicks";
-import { CHAT, EMOJIS, dayLabel, laterStatus, lastSeenText, timeOf } from "./chatUtils";
+import { CHAT, EMOJIS, dayLabel, laterStatus, lastSeenText, timeOf, carLine, SUPPORT_NAME } from "./chatUtils";
+import { BrandLoader } from "../BrandLoader";
+import { CallButton, useSupportPhone } from "../CallButton";
 
 const MAX_TEXT = 2000;
 const TYPING_SAFETY_MS = 8000; // hide "typing" if the stop event never arrives
@@ -38,6 +40,7 @@ export function ChatRoom({ params = {}, navigation }) {
   const isFocused = useIsFocused();
   const myId = String(user?._id || user?.id || "");
   const isAdmin = user?.role === "admin";
+  const supportPhone = useSupportPhone();
 
   const [conv, setConv] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -262,13 +265,18 @@ export function ChatRoom({ params = {}, navigation }) {
   const cp = conv?.counterpart;
   const typingNames = Object.values(typers);
   const isGroupView = isAdmin && conv?.type === "ride";
-  const subtitle = typingNames.length
+  // Passengers and drivers see only the essentials: "DIRECT RIDE Support", or the driver's
+  // name with the car name and plate number.
+  const simpleSupport = !isAdmin && conv?.type === "support";
+  const simpleDriver = !isAdmin && conv?.type === "ride" && cp?.role === "driver";
+  const subtitle = (simpleSupport || simpleDriver) ? (typingNames.length ? "typing…" : "") : typingNames.length
     ? (isGroupView || conv?.type === "support" && isAdmin ? `${typingNames[0]} is typing…` : "typing…")
     : cp?.placeholder ? "Waiting for a driver to be assigned"
       : cp?.support ? (cp.online ? "Online · usually replies quickly" : "We will reply as soon as possible")
         : lastSeenText(cp);
   const detailLine = (() => {
-    if (!conv) return "";
+    if (!conv || simpleSupport) return "";
+    if (simpleDriver) return carLine(cp);
     const bits = [];
     if (cp?.role === "driver" && cp.vehicle) {
       const v = cp.vehicle;
@@ -325,7 +333,7 @@ export function ChatRoom({ params = {}, navigation }) {
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
-      <View style={styles.header}>
+      <View style={[styles.header, conv?.type === "support" && styles.headerSupport]}>
         <TouchableOpacity onPress={goBack} style={styles.headerBtn} accessibilityRole="button" accessibilityLabel="Back" hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
           <MaterialCommunityIcons name="arrow-left" size={22} color={Colors.textPrimary} />
         </TouchableOpacity>
@@ -335,12 +343,14 @@ export function ChatRoom({ params = {}, navigation }) {
               <Avatar person={cp} size={40} showStatus />
             </TouchableOpacity>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={styles.headerName} numberOfLines={1}>{title}</Text>
-              <Text style={[styles.headerSub, typingNames.length ? { color: CHAT.read, fontWeight: "700" } : cp?.online ? { color: "#15803D" } : null]} numberOfLines={1}>{subtitle}</Text>
+              <Text style={[styles.headerName, conv?.type === "support" && { color: "#DC2626" }]} numberOfLines={1}>{simpleSupport ? SUPPORT_NAME : title}</Text>
+              {subtitle ? <Text style={[styles.headerSub, typingNames.length ? { color: CHAT.read, fontWeight: "700" } : cp?.online ? { color: "#15803D" } : null]} numberOfLines={1}>{subtitle}</Text> : null}
               {detailLine ? <Text style={styles.headerDetail} numberOfLines={1}>{detailLine}</Text> : null}
             </View>
           </TouchableOpacity>
         ) : <View style={{ flex: 1 }}><Text style={styles.headerName}>Messages</Text></View>}
+        {/* Passengers and drivers can phone support straight from the support chat */}
+        {conv?.type === "support" && !isAdmin ? <CallButton phone={supportPhone} icon label="Call support" style={{ marginRight: 2 }} testID="chat-call-support" /> : null}
         {conv ? (
           <TouchableOpacity onPress={() => setInfo(true)} style={styles.headerBtn} accessibilityLabel="Contact details">
             <MaterialCommunityIcons name="information-outline" size={22} color={Colors.textPrimary} />
@@ -354,7 +364,7 @@ export function ChatRoom({ params = {}, navigation }) {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <View style={styles.body}>
           {loading ? (
-            <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} />
+            <BrandLoader />
           ) : error && !conv ? (
             <View style={styles.center}>
               <MaterialCommunityIcons name="chat-alert-outline" size={40} color={Colors.textLight} />
@@ -376,8 +386,14 @@ export function ChatRoom({ params = {}, navigation }) {
               ListEmptyComponent={(
                 <View style={styles.center}>
                   <Avatar person={cp} size={64} />
-                  <Text style={styles.emptyTitle}>{cp?.placeholder ? "No driver yet" : `Say hello to ${cp?.name || "them"} 👋`}</Text>
-                  <Text style={styles.emptyText}>{cp?.placeholder ? "You can chat as soon as a driver is assigned to this booking." : "Messages are delivered instantly. You will see ✓ when sent, ✓✓ when delivered and green ✓✓ when read."}</Text>
+                  <Text style={styles.emptyTitle}>{cp?.placeholder ? "No driver yet" : simpleSupport ? SUPPORT_NAME : simpleDriver ? cp?.name || "Driver" : `Say hello to ${cp?.name || "them"} 👋`}</Text>
+                  {simpleDriver && detailLine ? <Text style={styles.emptyWho}>{detailLine}</Text> : null}
+                  {!cp?.placeholder && !simpleSupport && !simpleDriver ? (
+                    <Text style={styles.emptyWho}>
+                      {cp?.support ? "DIRECT RIDE support · administrators" : [conv?.type === "ride" ? (cp?.role === "driver" ? "Your driver" : cp?.role === "passenger" ? "Your passenger" : cp?.roleLabel) : cp?.roleLabel, detailLine].filter(Boolean).join(" · ")}
+                    </Text>
+                  ) : null}
+                  {simpleSupport || simpleDriver ? null : <Text style={styles.emptyText}>{cp?.placeholder ? "You can chat as soon as a driver is assigned to this booking." : "Messages are delivered instantly. You will see ✓ when sent, ✓✓ when delivered and green ✓✓ when read."}</Text>}
                 </View>
               )}
             />
@@ -509,6 +525,10 @@ function ContactInfo({ visible, conv, isAdmin, role, onClose, onPhoto, navigatio
 }
 
 const styles = StyleSheet.create({
+  // DIRECT RIDE support chats are marked red (driver and passenger chats are not).
+  headerSupport: { borderBottomWidth: 3, borderBottomColor: "#DC2626", backgroundColor: "#FEF2F2" },
+  supportAvatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: "#DC2626", alignItems: "center", justifyContent: "center" },
+  emptyWho: { fontSize: 13.5, fontWeight: "700", color: Colors.primary, marginTop: 4, textAlign: "center" },
   safe: { flex: 1, backgroundColor: "#fff" },
   header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 6, paddingVertical: 6, gap: 4, backgroundColor: "#fff", borderBottomWidth: 1, borderBottomColor: Colors.border },
   headerBtn: { padding: 8 },

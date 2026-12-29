@@ -7,7 +7,7 @@ const { state, makeId } = require("../utils/fallbackStore");
 const { storeImage, requestBaseUrl } = require("../utils/uploads");
 const { storePrivate } = require("../utils/privateFiles");
 const DR = require("../utils/driverRecords");
-const { finalizeRide, reassignOrCancel, enrichFallbackRide, isRideDriver, sanitizeRide, sanitizeRides } = require("../utils/rideOps");
+const { finalizeRide, reassignOrCancel, enrichFallbackRide, isRideDriver, sanitizeRide, sanitizeRides, issueTripCode } = require("../utils/rideOps");
 
 // Drivers never receive the trip code (OTP); sanitizeRide strips it for them.
 const out = (req, ride) => sanitizeRide(ride, req.user);
@@ -113,10 +113,10 @@ exports.acceptRide = asyncHandler(async (req, res) => {
     if (!["requested", "time_proposed", "assigned"].includes(ride.status)) { res.status(400); throw new Error("Ride cannot be accepted in current status"); }
     ride.status = "accepted";
     ride.driverNote = req.body?.note || ride.driverNote || "";
-    ride.otp = String(Math.floor(100000 + Math.random() * 900000));
+    await issueTripCode(ride, true); // the code made at assignment stays the same
     addHistoryFallback(ride, "accepted", "driver", ride.driverNote);
     const pid = ride.passenger?._id || ride.passenger;
-    pushNotification(pid, "Driver accepted", `Your driver accepted the ride. OTP: ${ride.otp}`, ride._id);
+    pushNotification(pid, "Driver accepted", "Your driver accepted the ride and is on the way.", ride._id);
     return res.json({ success: true, data: out(req, ride) });
   }
   const ride = await findRideDb(req.params.id);
@@ -125,10 +125,10 @@ exports.acceptRide = asyncHandler(async (req, res) => {
   if (!["requested", "time_proposed", "assigned"].includes(ride.status)) { res.status(400); throw new Error("Ride cannot be accepted in current status"); }
   ride.status = "accepted";
   if (req.body?.note) ride.driverNote = req.body.note;
-  ride.otp = String(Math.floor(100000 + Math.random() * 900000));
   addHistoryDb(ride, "accepted", "driver", ride.driverNote || "");
   await ride.save();
-  pushNotification(String(ride.passenger), "Driver accepted", `Your driver accepted the ride. OTP: ${ride.otp}`, ride._id);
+  await issueTripCode(ride, false); // the code made at assignment stays the same
+  pushNotification(String(ride.passenger), "Driver accepted", "Your driver accepted the ride and is on the way.", ride._id);
   res.json({ success: true, data: out(req, ride) });
 });
 
@@ -411,4 +411,14 @@ exports.completeRide = asyncHandler(async (req, res) => {
   addHistoryDb(ride, "completed", "driver", "Trip completed");
   const fare = await finalizeRide(ride, false);
   res.json({ success: true, data: out(req, ride), fare });
+});
+
+// End Trip: after "Arrived at destination" and the passenger's payment, the driver ends the trip
+// and the fare is shared (driver wallet, or debt for cash). cashReceived confirms a cash payment.
+exports.endTrip = asyncHandler(async (req, res) => {
+  const { ride, settlement, wallet } = await require("../utils/settlement")
+    .endTrip({ rideId: req.params.id, driverId: req.user.id, cashReceived: req.body?.cashReceived === true })
+    .catch((e) => { res.status(e.statusCode || 500); throw e; });
+  const view = dbReady() ? ride : enrichFallbackRide(ride);
+  res.json({ success: true, data: out(req, view), settlement, wallet });
 });

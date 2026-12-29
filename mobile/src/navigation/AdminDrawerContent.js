@@ -4,14 +4,13 @@
 import React from "react";
 import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Image } from "../ui/native";
 import MaterialCommunityIcons from "../ui/icons";
-import { SafeAreaView } from "../ui/safeArea";
+import { SafeAreaView, useSafeAreaInsets } from "../ui/safeArea";
 import { Colors } from "../theme/colors";
 import { useAuth } from "../context/AuthContext";
 import { useChat } from "../context/ChatContext";
 import { useLanguage } from "../components/LanguageContext";
 import { UnreadBadge } from "../components/chat/UnreadBadge";
 import { MapLines } from "../components/BrandBackdrop";
-import { HeaderLogo } from "../components/BrandLogo";
 
 const ICON = "#5F6B71";
 
@@ -28,13 +27,11 @@ const groups = [
   ] },
   { group: "Finance", items: [
     { key: "Pricing", label: "Pricing & commission", screen: "AdminPricing", icon: "tag-outline" },
-    { key: "Payments", label: "Payments", screen: "AdminPayments", icon: "wallet-outline" },
     { key: "Promotions", label: "Promotions", screen: "AdminPromotions", icon: "ticket-percent-outline" },
     { key: "Billing", label: "Bills & statements", screen: "AdminBilling", icon: "receipt-text-outline" },
   ] },
   { group: "Engagement", items: [
     { key: "Messages", label: "Messages", screen: "Messages", icon: "message-text-outline", root: true },
-    { key: "Support", label: "Support", screen: "AdminSupport", icon: "headset" },
   ] },
   { group: "System", items: [
     { key: "Reports", label: "Reports", screen: "AdminReports", icon: "chart-line" },
@@ -46,6 +43,8 @@ const groups = [
 
 export function AdminDrawerContent({ navigation, state }) {
   const { user, logout } = useAuth();
+  // Logout stays 3px above the phone's navigation bar (e.g. Samsung on-screen buttons).
+  const insets = useSafeAreaInsets();
   const { unread } = useChat();
   const { t } = useLanguage();
   const active = state.routeNames[state.index];
@@ -59,15 +58,11 @@ export function AdminDrawerContent({ navigation, state }) {
     <View style={styles.container}>
       <SafeAreaView edges={["top"]} style={styles.header}>
         <MapLines opacity={0.08} />
-        {/* App name on top; the logo sits in the account circle below */}
-        <View style={styles.brandRow}>
-          <Text style={styles.brandText} keepColor>DIRECT RIDE</Text>
-        </View>
         <TouchableOpacity onPress={() => open("AdminProfile")} activeOpacity={0.85} style={styles.who} accessibilityRole="button" accessibilityLabel={t("My account")} testID="admin-drawer-account">
           <View style={styles.avatar}>
             {user?.profileImage
               ? <Image source={{ uri: user.profileImage }} style={styles.avatarImg} />
-              : <HeaderLogo size={44} style={styles.avatarLogo} />}
+              : <MaterialCommunityIcons name="account" size={34} color={Colors.primaryDark} keepColor />}
           </View>
           <View style={styles.flex}>
             <Text style={styles.name} numberOfLines={1} keepColor>{user?.name || t("Admin")}</Text>
@@ -78,7 +73,7 @@ export function AdminDrawerContent({ navigation, state }) {
         </TouchableOpacity>
       </SafeAreaView>
 
-      <ScrollView style={styles.flex} contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
+      <ScrollView style={styles.flex} contentContainerStyle={[styles.listContent, { paddingBottom: Math.max(24, insets.bottom + 3) }]} showsVerticalScrollIndicator={false}>
         {groups.map((section) => (
           <View key={section.group}>
             <Text style={styles.groupTitle}>{t(section.group)}</Text>
@@ -106,15 +101,12 @@ export function AdminDrawerContent({ navigation, state }) {
 }
 
 const styles = StyleSheet.create({
-  brandRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 2 },
-  brandText: { color: "#FFFFFF", fontSize: 15, fontWeight: "900", letterSpacing: 1.2 },
   container: { flex: 1, backgroundColor: Colors.white },
   flex: { flex: 1, minWidth: 0 },
   header: { backgroundColor: Colors.primaryDark, overflow: "hidden" },
   who: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 16, paddingHorizontal: 16 },
-  avatar: { width: 56, height: 56, borderRadius: 28, backgroundColor: "#FFFFFF", borderWidth: 2, borderColor: Colors.accent, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  avatar: { width: 56, height: 56, borderRadius: 28, backgroundColor: Colors.accent, alignItems: "center", justifyContent: "center", overflow: "hidden" },
   avatarImg: { width: 56, height: 56 },
-  avatarLogo: { borderRadius: 0 },
   name: { color: Colors.accent, fontSize: 16, fontWeight: "800" },
   email: { color: "rgba(255,255,255,0.75)", fontSize: 12, marginTop: 2 },
   roleText: { color: Colors.accent, fontSize: 10, fontWeight: "800", letterSpacing: 1.4, marginTop: 4 },

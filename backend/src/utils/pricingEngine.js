@@ -78,7 +78,7 @@ const Rules = store("rules");
 const Roads = store("roads");
 
 // ---- engine settings -------------------------------------------------------------------------
-const ENGINE_DEFAULT = () => ({ allowApproximateRoutes: process.env.NODE_ENV !== "production", quoteMinutes: 30 });
+const ENGINE_DEFAULT = () => ({ allowApproximateRoutes: process.env.NODE_ENV !== "production", quoteMinutes: 30, fixedFares: process.env.FIXED_FARES !== "off" });
 async function engineSettings() {
   if (!dbReady()) return { ...ENGINE_DEFAULT(), ...(state.settings?.pricingEngine || {}) };
   const doc = await Setting.findOne({ key: "pricingEngine" }).lean();
@@ -87,6 +87,7 @@ async function engineSettings() {
 async function saveEngineSettings(input) {
   const value = { ...(await engineSettings()) };
   if (input.allowApproximateRoutes !== undefined) value.allowApproximateRoutes = !!input.allowApproximateRoutes;
+  if (input.fixedFares !== undefined) value.fixedFares = !!input.fixedFares;
   if (input.quoteMinutes !== undefined) {
     const n = Number(input.quoteMinutes);
     if (!Number.isInteger(n) || n < 5 || n > 240) throw httpError(400, "A price stays valid between 5 and 240 minutes.");
@@ -418,6 +419,17 @@ function timeSurcharges(rule, local, base) {
 }
 
 // Fare of one category over an analysed route.
+// A category's fixed price (Admin > Vehicle Categories > Fixed price): used instead of the distance
+// price when set. Per trip, or per day for RENT (the booking multiplies it by the days). The
+// pricing setting "fixedFares" (off) goes back to distance prices everywhere.
+function fixedFareFor(category) {
+  const amount = Number(category?.fixedFare || 0);
+  if (!(amount > 0)) return null;
+  const VC = require("./vehicleCategories");
+  const perDay = VC.serviceOf(category) === "rent";
+  return { amount: Math.round(amount), perDay, label: `${category.name}${perDay ? ", per day" : ""}` };
+}
+
 function fareForCategory(category, ctx, { passengers = 1, luggage = 0 } = {}) {
   const { pickupChain, pieces, published, at, local, route } = ctx;
   const chooseFor = (chain) => {
@@ -490,10 +502,18 @@ function fareForCategory(category, ctx, { passengers = 1, luggage = 0 } = {}) {
   const minimum = Number(p.minimumFare || 0);
   if (total < minimum) { lines.push({ key: "minimum", label: "Minimum fare adjustment", amount: minimum - total }); total = minimum; }
   const rules = [...rulesUsed.values()];
+  // A fixed price set on the category (see fixedFareFor) replaces the distance price.
+  const fixed = ctx.fixedFares === false ? null : fixedFareFor(category);
+  if (fixed) {
+    lines.length = 0;
+    lines.push({ key: "fixed", label: `Fixed fare: ${fixed.label}`, amount: fixed.amount });
+    total = fixed.amount;
+  }
   return {
     category: { key: category.key, name: category.name, _id: idOf(category) },
     total,
-    currency: category.currency || "RWF",
+    currency: fixed ? "RWF" : category.currency || "RWF",
+    ...(fixed ? { fixed: true, perDay: !!fixed.perDay } : {}),
     breakdown: lines.map((l) => ({ ...l, amount: Math.round(l.amount) })),
     rules,
     pricingVersion: rules.map((r) => `${r.ruleId}@v${r.version}`).sort().join(","),
@@ -542,7 +562,7 @@ async function calculate({ pickup, dropoff, at, categories, passengers = 1, lugg
     return { ...piece, chain, road: r ? { classification: r.classification, sectionId: r._id || null } : null };
   });
   const local = geo.kigaliParts(when);
-  const ctx = { pickupChain, pieces, published, at: when, local, route };
+  const ctx = { pickupChain, pieces, published, at: when, local, route, fixedFares: settings.fixedFares !== false };
 
   const zonesKm = new Map();
   pieces.forEach((pc) => { const z = pc.chain[0]; if (z) zonesKm.set(z._id, { zoneId: z._id, name: z.name, level: z.level, km: (zonesKm.get(z._id)?.km || 0) + pc.km }); });
@@ -614,5 +634,5 @@ module.exports = {
   Zones, Rules, Roads, ensureRegionZones, listZones, createZone, updateZone,
   listRules, createRule, updateRule, draftFrom, publishRule, deactivateRule, deleteRule, ruleHistory, cleanRule,
   cleanRoad, engineSettings, saveEngineSettings,
-  calculate, saveQuote, loadQuote, snapshotFor, pointOf, close,
+  fixedFareFor, calculate, saveQuote, loadQuote, snapshotFor, pointOf, close,
 };

@@ -5,6 +5,7 @@ import { PageHeader } from "../../components/ui/Kit";
 import { useLanguage } from "../../components/LanguageContext";
 import { spacing, radius } from "../../theme/colors";
 import { getDriverAvailability, toggleAvailability } from "../../services/api";
+import { BrandLoader } from "../../components/BrandLoader";
 
 const NAVY = "#003D50";
 const GREEN = "#00566C";
@@ -77,9 +78,7 @@ export function DriverAvailabilityScreen() {
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {loading ? (
-          <View style={styles.center}>
-            <ActivityIndicator size="large" color={GREEN} />
-          </View>
+<BrandLoader />
         ) : (
           <>
             {/* SERVICE CATEGORIES */}

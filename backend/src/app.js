@@ -23,7 +23,9 @@ const safetyRoutes = require("./routes/safety");
 const chatRoutes = require("./routes/chat");
 const earningsRoutes = require("./routes/earnings");
 
-connectDB();
+// Once the database (or the offline data) is ready, load the fare split so the commission
+// rate in reports, bills and earnings matches what administrators set.
+Promise.resolve(connectDB()).catch(() => {}).finally(() => require("./utils/settlement").getSplit().catch(() => {}));
 
 const app = express();
 
@@ -81,7 +83,10 @@ const startServer = (port = process.env.PORT || 5000) => {
   initSocket(server);
   return new Promise((resolve) => {
     server.listen(port, "0.0.0.0", () => {
-      if (process.env.NODE_ENV !== "test") console.log(`Server running on port ${server.address().port}`);
+      if (process.env.NODE_ENV !== "test") {
+        console.log(`Server running on port ${server.address().port}`);
+        require("./utils/rideSweeper").startRideSweeper(); // driver timeouts, waiting bookings, reminders
+      }
       resolve(server);
     });
   });

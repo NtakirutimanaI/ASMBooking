@@ -51,13 +51,16 @@ html.dark { --dk-page: #0f1a1e; --dk-surface: #16252b; --dk-raised: #1c2e35; --d
 html.dark body { background: var(--dk-page); color: var(--dk-text); }
 
 /* surfaces */
-html.dark .bg-white, html.dark .card { background-color: var(--dk-surface); }
+html.dark .bg-white, html.dark .card,
+html.dark .sm\:bg-white, html.dark .md\:bg-white, html.dark .lg\:bg-white { background-color: var(--dk-surface); }
 html.dark .card { border-color: var(--dk-line); }
 html.dark .bg-slate-50, html.dark .bg-\[\#F5F6F7\], html.dark .bg-\[\#EEF1F2\] { background-color: var(--dk-raised); }
 html.dark .bg-slate-100, html.dark .bg-slate-200 { background-color: #22363d; }
-html.dark .min-h-screen.bg-\[\#F5F6F7\] { background-color: var(--dk-page); }
+html.dark .min-h-screen.bg-\[\#F5F6F7\], html.dark .h-screen.bg-\[\#F5F6F7\] { background-color: var(--dk-page); }
 html.dark .hover\:bg-slate-50:hover, html.dark .hover\:bg-slate-100:hover, html.dark .hover\:bg-slate-200:hover, html.dark .hover\:bg-\[\#F5F6F7\]:hover { background-color: #22363d; }
 html.dark .bg-\[\#E0F0F4\], html.dark .hover\:bg-\[\#E0F0F4\]:hover, html.dark .hover\:bg-\[\#E0F0F4\]\/60:hover { background-color: var(--dk-soft); }
+/* Selected options and rows tinted teal (Settings choices, selected trip, region pills, ticked types). */
+html.dark .bg-\[\#E6F2F5\], html.dark .bg-\[\#E0F0F4\]\/60, html.dark .bg-\[\#00566C\]\/5, html.dark .bg-\[\#00566C\]\/10 { background-color: var(--dk-soft); }
 html.dark header.bg-white { box-shadow: 0 2px 5px rgba(0, 0, 0, 0.45); }
 
 /* text */
@@ -69,6 +72,7 @@ html.dark .text-\[\#00566C\], html.dark .text-\[\#00566c\] { color: var(--dk-tea
 
 /* lines */
 html.dark .border-slate-100, html.dark .border-slate-200, html.dark .border-slate-300, html.dark .border-\[\#ECEEEF\],
+html.dark .lg\:border-slate-200, html.dark .lg\:border-\[\#ECEEEF\],
 html.dark .divide-slate-100 > * + * { border-color: var(--dk-line); }
 html.dark .border-\[\#00566C\], html.dark .border-\[\#00566c\] { border-color: var(--dk-teal); }
 
@@ -98,3 +102,112 @@ html.dark .dr-chat-wall { background-color: #12211f; background-image: radial-gr
 /* Chart bars: brand teal, lighter on the dark surface. */
 .dr-bar { background-color: #00566c; transition: opacity 0.12s; }
 html.dark .dr-bar { background-color: #5fc1d6; }
+
+/* Settings: the two gears on the empty Settings page (pages/Settings.jsx SettingsWelcome). */
+@keyframes dr-spin { to { transform: rotate(360deg); } }
+@keyframes dr-spin-back { to { transform: rotate(-360deg); } }
+@keyframes dr-blink { 0%, 100% { opacity: 0.25; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1.15); } }
+html.dr-motion .dr-gear-cw { animation: dr-spin 9s linear infinite; }
+.dr-gear-cw, .dr-gear-ccw, .dr-gear-dot { transform-box: fill-box; transform-origin: center; }
+html.dr-motion .dr-gear-ccw { animation: dr-spin-back 6.2s linear infinite; }
+html.dr-motion .dr-gear-dot { animation: dr-blink 2.4s ease-in-out infinite; }
+html.dr-motion .dr-gear-dot2 { animation-delay: 1.2s; }
+
+/* Page start (components/PageWelcome.jsx): the page icon floats, two rings pulse, two dots orbit. */
+@keyframes dr-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+@keyframes dr-ring { 0% { transform: scale(0.85); opacity: 0.7; } 100% { transform: scale(1.35); opacity: 0; } }
+html.dr-motion .dr-float { animation: dr-float 3s ease-in-out infinite; }
+html.dr-motion .dr-ring { animation: dr-ring 2.6s ease-out infinite; }
+html.dr-motion .dr-ring2 { animation-delay: 1.3s; }
+html.dr-motion .dr-orbit { animation: dr-spin 7s linear infinite; }
+html.dr-motion .dr-orbit2 { animation: dr-spin-back 11s linear infinite; }
+html:not(.dr-motion) .dr-ring { opacity: 0.25; } /* animations off: the rings stay as faint outlines */
+
+/* ---- Animations (Settings > Display & animations; motion.js). All run only with html.dr-motion. ---- */
+@keyframes dr-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes dr-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes dr-grow-y { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes dr-grow-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes dr-draw { from { stroke-dashoffset: var(--dr-len, 200); } to { stroke-dashoffset: 0; } }
+@keyframes dr-line { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes dr-pop { from { opacity: 0; transform: scale(0.82) rotate(-25deg); } to { opacity: 1; transform: none; } }
+@keyframes dr-dot-pulse { 0% { box-shadow: 0 0 0 0 rgba(21,128,61,0.55); } 70% { box-shadow: 0 0 0 7px rgba(21,128,61,0); } 100% { box-shadow: 0 0 0 0 rgba(21,128,61,0); } }
+
+/* A page appears: content rises in (main area, on every page change). */
+html.dr-motion .dr-page-in { animation: dr-rise 0.32s ease-out both; }
+/* Figures and cards: rise in one after another. */
+html.dr-motion .dr-stagger > * { animation: dr-rise 0.42s ease-out both; }
+html.dr-motion .dr-stagger > :nth-child(1) { animation-delay: 45ms; }
+html.dr-motion .dr-stagger > :nth-child(2) { animation-delay: 90ms; }
+html.dr-motion .dr-stagger > :nth-child(3) { animation-delay: 135ms; }
+html.dr-motion .dr-stagger > :nth-child(4) { animation-delay: 180ms; }
+html.dr-motion .dr-stagger > :nth-child(5) { animation-delay: 225ms; }
+html.dr-motion .dr-stagger > :nth-child(6) { animation-delay: 270ms; }
+html.dr-motion .dr-stagger > :nth-child(7) { animation-delay: 315ms; }
+html.dr-motion .dr-stagger > :nth-child(8) { animation-delay: 360ms; }
+html.dr-motion .dr-stagger > :nth-child(9) { animation-delay: 405ms; }
+html.dr-motion .dr-stagger > :nth-child(10) { animation-delay: 450ms; }
+html.dr-motion .dr-stagger > :nth-child(11) { animation-delay: 495ms; }
+html.dr-motion .dr-stagger > :nth-child(12) { animation-delay: 540ms; }
+html.dr-motion .dr-stagger > :nth-child(13) { animation-delay: 585ms; }
+html.dr-motion .dr-stagger > :nth-child(14) { animation-delay: 630ms; }
+html.dr-motion .dr-stagger > :nth-child(15) { animation-delay: 675ms; }
+html.dr-motion .dr-stagger > :nth-child(16) { animation-delay: 720ms; }
+html.dr-motion .dr-stagger > :nth-child(17) { animation-delay: 765ms; }
+html.dr-motion .dr-stagger > :nth-child(18) { animation-delay: 810ms; }
+html.dr-motion .dr-stagger > :nth-child(19) { animation-delay: 855ms; }
+html.dr-motion .dr-stagger > :nth-child(20) { animation-delay: 900ms; }
+/* Figure tiles lift a little on hover. */
+html.dr-motion .dr-stat { transition: transform 0.18s ease, box-shadow 0.18s ease; }
+html.dr-motion .dr-stat:hover { transform: translateY(-3px); box-shadow: 0 10px 22px rgba(0, 61, 80, 0.22); }
+/* Charts: bars grow from the baseline, lines and rings draw themselves, donuts turn in. */
+.dr-grow-y { transform-origin: bottom; transform-box: fill-box; }
+.dr-grow-x { transform-origin: left; }
+html.dr-motion .dr-grow-y { animation: dr-grow-y 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+html.dr-motion .dr-grow-x { animation: dr-grow-x 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+html.dr-motion .dr-draw { animation: dr-draw 0.9s ease-out both; }
+html.dr-motion .dr-line { stroke-dasharray: 1; animation: dr-line 1.1s ease-out both; }
+.dr-pop { transform-origin: center; transform-box: fill-box; }
+html.dr-motion .dr-pop { animation: dr-pop 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+/* "Live" dot breathes. */
+html.dr-motion .dr-live-dot { animation: dr-dot-pulse 1.8s ease-out infinite; }
+/* Buttons press in. */
+html.dr-motion button:not(:disabled):active { transform: scale(0.97); }
+html.dr-motion button { transition: transform 0.08s ease, background-color 0.15s ease, color 0.15s ease; }
+
+/* The page icon appears (big at the start, small beside the tabs once one is chosen). */
+@keyframes dr-pop-in { from { opacity: 0; transform: scale(0.4); } to { opacity: 1; transform: none; } }
+html.dr-motion .dr-pop-in { animation: dr-pop-in 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.25) both; }
+
+/* Scroll: a chart or figure group (.dr-reveal) waits, drawn at its start, until it scrolls into view
+   (Layout adds .dr-inview); leaving the screen resets it, so it plays again on the way back. */
+html.dr-motion .dr-reveal:not(.dr-inview) .dr-grow-y,
+html.dr-motion .dr-reveal:not(.dr-inview).dr-grow-y { animation: none; transform: scaleY(0); }
+html.dr-motion .dr-reveal:not(.dr-inview) .dr-grow-x { animation: none; transform: scaleX(0); }
+html.dr-motion .dr-reveal:not(.dr-inview) .dr-draw { animation: none; stroke-dashoffset: var(--dr-len, 200); }
+html.dr-motion .dr-reveal:not(.dr-inview) .dr-line { animation: none; stroke-dashoffset: 1; }
+html.dr-motion .dr-reveal:not(.dr-inview) .dr-pop { animation: none; opacity: 0; }
+html.dr-motion .dr-reveal:not(.dr-inview).dr-stagger > *,
+html.dr-motion .dr-reveal:not(.dr-inview) .dr-stagger > * { animation: none; opacity: 0; }
+
+/* Compact layout: smaller gaps, padding and card sizes in the page area (fonts unchanged).
+   Unlayered, so these win over the Tailwind utilities they tighten. */
+.dr-main .card { padding: 0.75rem; }
+.dr-main .space-y-6 > :not(:last-child) { margin-block-end: 1rem; }
+.dr-main .space-y-5 > :not(:last-child) { margin-block-end: 0.875rem; }
+.dr-main .space-y-4 > :not(:last-child) { margin-block-end: 0.625rem; }
+.dr-main .space-y-3 > :not(:last-child) { margin-block-end: 0.5rem; }
+.dr-main .gap-5 { gap: 0.75rem; }
+.dr-main .gap-4 { gap: 0.625rem; }
+.dr-main .gap-3 { gap: 0.5rem; }
+.dr-main .p-6 { padding: 1rem; }
+.dr-main .p-5 { padding: 0.875rem; }
+.dr-main .p-4 { padding: 0.75rem; }
+.dr-main .px-5 { padding-inline: 0.875rem; }
+.dr-main .px-4 { padding-inline: 0.75rem; }
+.dr-main .py-5 { padding-block: 0.875rem; }
+.dr-main .py-4 { padding-block: 0.625rem; }
+.dr-main .mt-4 { margin-top: 0.625rem; }
+.dr-main .mb-4 { margin-bottom: 0.625rem; }
+.dr-main .py-10 { padding-block: 1.5rem; }
+.dr-main .py-16 { padding-block: 2.5rem; }

@@ -40,7 +40,7 @@ export default function Login() {
         <div className="bg-[#00566C] px-6 py-6 text-center text-white">
           <img src="/direct_ride.png" alt="DIRECT RIDE" className="mx-auto mb-2 h-16 w-16 rounded-full bg-white object-contain p-1.5" />
           <h1 className="text-xl font-black tracking-wide">DIRECT RIDE</h1>
-          <p className="mt-0.5 text-[10px] font-extrabold tracking-wider text-[#F5A800]">ADMIN CONSOLE</p>
+          <p className="mt-0.5 text-[10px] font-extrabold tracking-wider text-[#EBBD3D]">ADMIN CONSOLE</p>
         </div>
         <div className="p-6">
           {appUser ? (

@@ -10,6 +10,58 @@ export const setMode = (m) => {
   mode = m === "dark" ? "dark" : "light";
 };
 
+// Driver accounts use only the passenger yellow (fills, buttons, icons), orange (warnings, "in
+// review") and black (text); green and red stay for status. Set from RootNavigator by the
+// signed-in role; it works in light and dark mode (the dark mapping runs after it).
+let palette = "default";
+export const isDriverPalette = () => palette === "driver";
+export const setPalette = (p) => { palette = p === "driver" ? "driver" : "default"; };
+const DRIVER = { yellow: "#EBBD3D", tint: "#FBF1D6", tintLine: "#F1DFA6", black: "#111111", orange: "#C2410C" };
+const restyled = (hex, a) => (a < 1 ? fromHsl(...Object.values(toHsl(parse(hex))), a) : hex);
+// A fill the driver palette treats as yellow (text and icons on it become black).
+export function isYellowFill(value) {
+  const c = parse(value);
+  if (!c || c.a < 0.5) return false;
+  const { h, s, l } = toHsl(c);
+  return h >= 36 && h <= 58 && s > 0.4 && l > 0.45 && l < 0.97;
+}
+function driverColor(kind, c, onYellow) {
+  const { h, s, l } = toHsl(c);
+  const teal = h >= 165 && h <= 215 && s > 0.25;
+  const cool = h > 215 && h <= 300 && s > 0.3; // blue, indigo, purple
+  const gold = h >= 36 && h <= 56 && s > 0.4 && l < 0.52; // the darker gold
+  const neutral = s < 0.2 || (l < 0.3 && !(h >= 0 && h < 30 && s > 0.5)); // greys and near-black slates
+  const light = l > 0.9;
+  if (kind === "bg") {
+    if ((teal || cool) && l < 0.75 && l > 0.15) return restyled(DRIVER.yellow, c.a); // not near-black panels
+    if ((teal || cool) && l < 0.995) return restyled(DRIVER.tint, c.a);
+    if (gold) return restyled(DRIVER.yellow, c.a);
+    return null;
+  }
+  if (kind === "line") {
+    if (((teal || cool) && l < 0.8) || gold) return restyled(DRIVER.yellow, c.a);
+    if (teal || cool) return restyled(DRIVER.tintLine, c.a);
+    return null;
+  }
+  // Yellow text or icons on a yellow fill (e.g. the account name on a header band) would vanish.
+  const yellowish = h >= 36 && h <= 60 && s > 0.4 && l >= 0.45;
+  if ((kind === "ink" || kind === "icon") && onYellow && yellowish) return DRIVER.black;
+  if (kind === "ink") {
+    if (light) return onYellow && (neutral || teal || cool) ? DRIVER.black : null;
+    if (teal || cool) return restyled(DRIVER.black, c.a);
+    if (gold) return restyled(DRIVER.orange, c.a);
+    if (neutral && l < 0.75) return restyled(DRIVER.black, c.a);
+    return null;
+  }
+  if (kind === "icon") {
+    if (onYellow && (light || teal || cool || gold || neutral)) return DRIVER.black;
+    if (teal || cool || gold) return restyled(DRIVER.yellow, c.a);
+    if (neutral && l < 0.75) return restyled(DRIVER.black, c.a);
+    return null;
+  }
+  return null;
+}
+
 // ---------- colour helpers ----------
 const NAMED = { white: "#ffffff", black: "#000000" };
 function parse(value) {
@@ -82,15 +134,26 @@ function darkLine(c) {
 
 const memo = new Map();
 // kind: "bg" | "ink" | "line"
-export function themeColor(kind, value) {
-  if (mode !== "dark" || typeof value !== "string") return value;
-  const key = kind + value;
+// kind: "bg" | "ink" (text) | "icon" | "line". keep: no dark-mode change (`keepColor`).
+// onYellow: the colour sits on a yellow fill (driver palette: text and icons there go black).
+// keep === "always": no change at all (an exact colour from a design, e.g. grey "Skip").
+export function themeColor(kind, value, keep = false, onYellow = false) {
+  if (typeof value !== "string" || keep === "always") return value;
+  const dark = mode === "dark" && !keep;
+  const driver = palette === "driver";
+  if (!dark && !driver) return value;
+  const key = `${dark ? 1 : 0}${driver ? 1 : 0}${onYellow ? 1 : 0}${kind}${value}`;
   if (memo.has(key)) return memo.get(key);
-  const c = parse(value);
   let out = value;
+  const c = parse(value);
   if (c && c.a > 0) {
-    const mapped = kind === "bg" ? darkSurface(c) : kind === "ink" ? lightInk(c) : darkLine(c);
-    if (mapped) out = mapped;
+    if (driver) { const d = driverColor(kind, c, onYellow); if (d) out = d; }
+    if (dark) {
+      const c2 = parse(out);
+      const k = kind === "icon" ? "ink" : kind;
+      const mapped = c2 && (k === "bg" ? darkSurface(c2) : k === "ink" ? lightInk(c2) : darkLine(c2));
+      if (mapped) out = mapped;
+    }
   }
   memo.set(key, out);
   return out;
@@ -111,29 +174,35 @@ const KIND = {
   outlineColor: "line",
 };
 
-const styleCache = new WeakMap();
-function mapObject(o) {
-  if (styleCache.has(o)) return styleCache.get(o);
+const styleCaches = new Map(); // one cache per (mode, palette, keep, onYellow)
+function mapObject(o, keep, onYellow) {
+  const ck = `${mode}${palette}${keep ? 1 : 0}${onYellow ? 1 : 0}`;
+  let cache = styleCaches.get(ck);
+  if (!cache) { cache = new WeakMap(); styleCaches.set(ck, cache); }
+  if (cache.has(o)) return cache.get(o);
   let changed = null;
   for (const k in o) {
     const kind = KIND[k];
     if (!kind) continue;
-    const v = themeColor(kind, o[k]);
+    const v = themeColor(kind, o[k], keep, onYellow);
     if (v !== o[k]) { changed = changed || { ...o }; changed[k] = v; }
   }
   const out = changed || o;
-  styleCache.set(o, out);
+  cache.set(o, out);
   return out;
 }
 
-// Maps a style (object, array, registered number or function) for the current mode.
-export function mapStyle(style) {
-  if (mode !== "dark" || !style) return style;
-  if (typeof style === "function") return (state) => mapStyle(style(state));
-  if (Array.isArray(style)) return style.map(mapStyle);
-  if (typeof style === "object") return mapObject(style);
+// Maps a style (object, array, registered number or function) for the current mode and palette.
+// keep: `keepColor` (no dark-mode change; the driver palette still applies).
+export function mapStyle(style, keep = false, onYellow = false) {
+  if (!style || keep === "always") return style;
+  if ((mode !== "dark" || keep) && palette !== "driver") return style;
+  if (typeof style === "function") return (state) => mapStyle(style(state), keep, onYellow);
+  if (Array.isArray(style)) return style.map((x) => mapStyle(x, keep, onYellow));
+  if (typeof style === "object") return mapObject(style, keep, onYellow);
   return style;
 }
+export const paletteActive = () => mode === "dark" || palette === "driver";
 
 // Navigation colours and the page behind everything.
 export const darkPalette = () => ({

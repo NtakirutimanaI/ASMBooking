@@ -11,11 +11,9 @@ import { AdminUsersScreen } from "../screens/admin/AdminUsersScreen";
 import { AdminRidesScreen } from "../screens/admin/AdminRidesScreen";
 import { AdminProfileScreen } from "../screens/admin/AdminProfileScreen";
 import {
-  AdminFinanceModuleScreen,
   AdminPromotionsModuleScreen,
   AdminPricingModuleScreen,
   AdminSettingsSecurityModuleScreen,
-  AdminSupportModuleScreen,
   AdminNotificationsModuleScreen,
   AdminReportsModuleScreen,
   AdminPoliciesModuleScreen,
@@ -40,10 +38,8 @@ const PAGES = [
   ["AdminUsers", AdminUsersScreen, "Users"], // Passengers, Drivers and Admins tabs
   ["AdminVehicleCategories", AdminVehicleCategoriesModuleScreen, "Vehicle categories"],
   ["AdminPricing", AdminPricingModuleScreen, "Pricing & commission"],
-  ["AdminPayments", AdminFinanceModuleScreen, "Payments"],
   ["AdminPromotions", AdminPromotionsModuleScreen, "Promotions"],
   ["AdminBilling", AdminBillingModuleScreen, "Bills & statements"],
-  ["AdminSupport", AdminSupportModuleScreen, "Support"],
   ["AdminNotifications", AdminNotificationsModuleScreen, "Send notification"], // opened from the bell's Notifications page
   ["AdminReports", AdminReportsModuleScreen, "Reports"],
   ["AdminPolicies", AdminPoliciesModuleScreen, "Policies & rules"],
@@ -53,17 +49,18 @@ const PAGES = [
 
 // Right side of every admin header: messages and notifications, each with its unread count.
 // Language and light / dark mode are in Settings.
-function HeaderActions() {
+// light: white icons, for the blue band at the top of the page.
+function HeaderActions({ light = false }) {
   const navigation = useNavigation();
   const { unread } = useChat();
   const { t } = useLanguage();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
       <TouchableOpacity onPress={() => navigation.navigate("Messages")} style={{ padding: 8 }} accessibilityRole="button" accessibilityLabel={t("Messages")} testID="admin-header-messages">
-        <MaterialCommunityIcons name="message-text-outline" size={24} color={Colors.primary} />
+        <MaterialCommunityIcons name="message-text-outline" size={light ? 26 : 24} color={light ? Colors.white : Colors.primary} keepColor={light} />
         <UnreadBadge count={unread} style={{ position: "absolute", top: 2, right: 0 }} />
       </TouchableOpacity>
-      <NotificationBell color={Colors.primary} />
+      <NotificationBell color={light ? Colors.white : Colors.primary} size={light ? 27 : undefined} />
     </View>
   );
 }
@@ -74,7 +71,7 @@ export function AdminTabs() {
     <Drawer.Navigator
       drawerContent={(props) => <AdminDrawerContent {...props} />}
       screenOptions={{
-        header: ({ options }) => <PageHeader title={options.title} menu bell={false} right={<HeaderActions />} />,
+        header: ({ options }) => <PageHeader title={options.title} menu bell={false} right={<HeaderActions />} bandActions={<HeaderActions light />} />,
         drawerStyle: { width: 290, maxWidth: "85%", backgroundColor: Colors.white },
       }}
     >

@@ -82,7 +82,8 @@ function registerVehicleCategoryTests(ctx) {
     const mine = pub.find((c) => c.name === "Test Rent Car");
     assert.deepEqual([mine?.service, mine?.tier], ["rent", "vip"]);
     // Older categories without one: REQUEST; VIP when the name says so, otherwise Ride.
-    for (const c of pub.filter((x) => x.name !== "Test Rent Car")) {
+    // (The fixed-price categories added for VIP, OUTSIDE KIGALI and RENT say theirs.)
+    for (const c of pub.filter((x) => x.name !== "Test Rent Car" && !["vip", "outside-ride", "outside-vip", "rent-sedan", "rent-vip"].includes(x.key))) {
       assert.equal(c.service, "request", c.name);
       assert.equal(c.tier, /\bvip\b/i.test(c.name.replace(/[-_]/g, " ")) || /\bvip\b/i.test(c.key.replace(/[-_]/g, " ")) ? "vip" : "ride", c.name);
     }

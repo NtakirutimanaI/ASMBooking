@@ -4,7 +4,7 @@
 import React from "react";
 import { DefaultTheme, DarkTheme } from "@react-navigation/native";
 import { tr } from "../i18n";
-import { isDark, mapStyle, themeColor, darkPalette } from "../theme/engine";
+import { isDark, mapStyle, themeColor, darkPalette, isDriverPalette } from "../theme/engine";
 
 const TEXT_KEYS = ["title", "tabBarLabel", "drawerLabel", "headerTitle", "headerBackTitle", "tabBarAccessibilityLabel", "drawerAccessibilityLabel"];
 const STYLE_KEYS = ["headerStyle", "headerTitleStyle", "headerLeftContainerStyle", "headerRightContainerStyle", "tabBarStyle", "tabBarLabelStyle", "tabBarItemStyle", "drawerStyle", "drawerItemStyle", "drawerLabelStyle", "labelStyle", "sceneStyle", "sceneContainerStyle", "cardStyle", "contentStyle", "overlayColor"];
@@ -17,7 +17,7 @@ function mapOptions(o) {
   if (!o || typeof o !== "object") return o;
   const out = { ...o };
   TEXT_KEYS.forEach((k) => { if (typeof out[k] === "string") out[k] = tr(out[k]); });
-  if (isDark()) {
+  if (isDark() || isDriverPalette()) {
     STYLE_KEYS.forEach((k) => { if (out[k] && typeof out[k] === "object") out[k] = mapStyle(out[k]); });
     Object.entries(COLOR_KEYS).forEach(([k, kind]) => { if (typeof out[k] === "string") out[k] = themeColor(kind, out[k]); });
   }

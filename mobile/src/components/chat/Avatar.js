@@ -4,15 +4,19 @@ import MaterialCommunityIcons from "../../ui/icons";
 import { CHAT, colorFor, initialsOf } from "./chatUtils";
 
 // Profile photo from the user's account, or their initials when they have none (or it fails to load).
-// The support team has its own headset mark.
+// DIRECT RIDE Support shows an administrator's photo with a red ring, or a red headset mark.
+const SUPPORT_RED = "#DC2626";
+
 export function Avatar({ person, size = 40, showStatus = false }) {
   const [broken, setBroken] = useState(false);
   const uri = !broken && person?.avatar ? person.avatar : null;
   const dot = Math.max(10, Math.round(size * 0.28));
   return (
     <View style={{ width: size, height: size }}>
-      {person?.support ? (
-        <View style={[styles.circle, { width: size, height: size, borderRadius: size / 2, backgroundColor: "#00566C" }]}>
+      {person?.support && uri ? (
+        <Image source={{ uri }} onError={() => setBroken(true)} style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: "#dfe6e9", borderWidth: 2.5, borderColor: SUPPORT_RED }} accessibilityLabel="DIRECT RIDE Support photo" />
+      ) : person?.support ? (
+        <View style={[styles.circle, { width: size, height: size, borderRadius: size / 2, backgroundColor: SUPPORT_RED }]}>
           <MaterialCommunityIcons name="headset" size={size * 0.52} color="#fff" keepColor />
         </View>
       ) : uri ? (

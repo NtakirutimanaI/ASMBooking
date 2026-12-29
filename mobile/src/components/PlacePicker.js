@@ -1,6 +1,7 @@
 // Choosing a place: type to search, use where you are now, or pick it on the map.
 // Used by the From / To page and by Settings > Favorite places.
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { MAP_COMPAT_PROPS, MapFallback, useMapWatchdog } from "../utils/mapCompat";
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator, Modal, Platform, Alert } from "../ui/native";
 import { SafeAreaView } from "../ui/safeArea";
 import * as Location from "expo-location";
@@ -33,6 +34,7 @@ export async function resolvePlace(raw) {
 export function MapPicker({ visible, start, title, onClose, onPick }) {
   const { t } = useLanguage();
   const [center, setCenter] = useState(start || KIGALI);
+  const watch = useMapWatchdog(Boolean(MapView) && visible);
   const [place, setPlace] = useState(null);
   const [looking, setLooking] = useState(false);
   const seq = useRef(0);
@@ -58,12 +60,17 @@ export function MapPicker({ visible, start, title, onClose, onPick }) {
       <View style={styles.pickPage}>
         {MapView ? (
           <MapView
+            {...MAP_COMPAT_PROPS}
+            key={watch.key}
+            onMapReady={watch.onReady}
             style={StyleSheet.absoluteFill}
             initialRegion={{ ...center, latitudeDelta: 0.012, longitudeDelta: 0.012 }}
             onRegionChangeComplete={(r) => { const c = { latitude: r.latitude, longitude: r.longitude }; setCenter(c); lookUp(c); }}
             toolbarEnabled={false}
           />
-        ) : (
+        ) : null}
+        {MapView && watch.failed ? <MapFallback onRetry={watch.retry} /> : null}
+        {MapView ? null : (
           <View style={[StyleSheet.absoluteFill, styles.noMap]}><Text style={styles.empty}>{t("Picking on the map works in the phone app.")}</Text></View>
         )}
         <View pointerEvents="none" style={styles.pinWrap}>

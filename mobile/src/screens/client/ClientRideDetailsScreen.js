@@ -1,16 +1,21 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Alert, ScrollView, Image } from "../../ui/native";
+import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Alert, ScrollView, Image, RefreshControl } from "../../ui/native";
 import { StatusBar } from "../../ui/statusBar";
 import { useRoute, useNavigation } from "@react-navigation/native";
 import MaterialCommunityIcons from "../../ui/icons";
 import { Colors, spacing, radius } from "../../theme/colors";
-import { getRideById, cancelRide, rebookRide, rescheduleRide } from "../../services/api";
+import { getRideById, cancelRide, rebookRide, rescheduleRide, sendRideChatMessage } from "../../services/api";
 import { PayRideSheet } from "../../components/payments/PaymentUI";
 import { PAYMENT_STATUS_LABEL, methodLabel, rwf } from "../../constants/payments";
 import { MapPanel } from "../../components/MapPanel";
 import { TripChargesCard } from "../../components/TripChargesCard";
 import { useLanguage } from "../../components/LanguageContext";
 import { pickRideTime } from "../../utils/rideTime";
+import { BrandLoader } from "../../components/BrandLoader";
+import { PulseRings, TripStepper, CheckDraw, SlideUpIn } from "../../components/Motion";
+import { dial } from "../../components/CallButton";
+import { RateTripCard } from "../../components/RateTrip";
+import { useChat } from "../../context/ChatContext";
 
 export function ClientRideDetailsScreen() {
   const navigation = useNavigation();
@@ -72,19 +77,44 @@ export function ClientRideDetailsScreen() {
   };
 
   const [payOpen, setPayOpen] = useState(false);
+  const [showMore, setShowMore] = useState(false); // extra details stay folded away
   const onPay = () => setPayOpen(true);
 
   const onCallDriver = () => {
     const phone = ride?.driver?.phone;
     if (!phone) { Alert.alert("No phone", "Driver phone number is not available."); return; }
-    Alert.alert("Call driver", `Call ${ride.driver.name} at ${phone}?`, [
-      { text: "Cancel", style: "cancel" },
-      { text: "Call", onPress: () => { /* Linking.openURL(`tel:${phone}`) */ Alert.alert("Calling", `Dialing ${phone}...`); } }
-    ]);
+    dial(phone); // straight to the phone's dialer with the driver's number
   };
 
   const onChat = () => {
     navigation.navigate("ClientChat", { rideId });
+  };
+
+  // Send the trip code to the assigned driver as a message in this ride's chat.
+  const [sendingCode, setSendingCode] = useState(false);
+  const [codeSentTo, setCodeSentTo] = useState(""); // shows the animated check under the code
+  const onSendCode = () => {
+    const code = ride?.otp;
+    const name = String(ride?.driver?.name || "").trim().split(/\s+/)[0] || t("your driver");
+    if (!code || !ride?.driver || !ride?.assignedByAdmin) return;
+    Alert.alert(t("Send trip code"), t("Send your trip code {0} to {1} in the chat?", { 0: code, 1: name }), [
+      { text: t("Cancel"), style: "cancel" },
+      { text: t("Send"), onPress: async () => {
+        setSendingCode(true);
+        try {
+          await sendRideChatMessage(rideId, t("Hello, my DIRECT RIDE trip code is {0}.", { 0: code }));
+          setCodeSentTo(name);
+          Alert.alert(t("Code sent"), t("{0} can now start the trip with your code.", { 0: name }), [
+            { text: t("OK"), style: "cancel" },
+            { text: t("Open chat"), onPress: onChat },
+          ]);
+        } catch (e) {
+          Alert.alert(t("Could not send the code"), e.message || t("Please try again."));
+        } finally {
+          setSendingCode(false);
+        }
+      } },
+    ]);
   };
 
   const statusColor = (status) => {
@@ -104,16 +134,19 @@ export function ClientRideDetailsScreen() {
   const km = ride?.distance ? Number(ride.distance) : 0;
   const fare = Number(ride?.fare || 0);
   const driver = ride?.driver;
+  // Rate your trip: offered as soon as the trip is completed; stays to say thank you once sent.
+  const [justRated, setJustRated] = useState(false);
+  // Rated from the window that opens when the driver ends the trip: show it here too.
+  const chatHub = useChat();
+  useEffect(() => chatHub.on?.("rated", (p) => { if (String(p?.rideId) === String(rideId)) load(); }), [chatHub.on, rideId, load]);
+  const askRating = ride?.status === "completed" && driver?._id && (!ride.ratedByPassenger || justRated);
   const canCancel = ["requested", "accepted", "time_proposed", "assigned"].includes(ride?.status || "");
   const canPay = ride?.status !== "cancelled" && ride?.paymentStatus !== "paid" && fare > 0;
   const canReschedule = ["requested", "accepted", "assigned", "time_proposed"].includes(ride?.status || "");
 
   if (loading) {
     return (
-      <View style={styles.container}>
-        <StatusBar style="auto" backgroundColor={Colors.white} />
-        <View style={styles.center}><ActivityIndicator color={Colors.primary} /></View>
-      </View>
+      <BrandLoader full label="Loading trip..." />
     );
   }
 
@@ -138,35 +171,95 @@ export function ClientRideDetailsScreen() {
     );
   }
 
+  // Plain words for each step of the trip (status chip, heading and timeline).
+  const STEP = {
+    requested: ["Finding your driver", "magnify"],
+    assigned: ["Driver assigned", "account-check-outline"],
+    time_proposed: ["New time proposed", "clock-alert-outline"],
+    accepted: ["Driver on the way", "car-arrow-right"],
+    arrived: ["Driver has arrived", "map-marker-check-outline"],
+    picked_up: ["Picked up", "account-arrow-right-outline"],
+    in_progress: ["On the trip", "car"],
+    completed: ["Trip completed", "flag-checkered"],
+    cancelled: ["Trip cancelled", "close-circle-outline"],
+  };
+  const stepOf = (st) => STEP[st] || [String(st || "").replace(/_/g, " "), "information-outline"];
+  const [heading, headIcon] = stepOf(ride.status);
+  const tone = statusColor(ride.status);
+  const shortRef = String(ride._id || "").slice(-6).toUpperCase();
+  const when = (v) => { const d = new Date(v); return Number.isNaN(d.getTime()) ? "" : d.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
+  const extras = Number(ride.extraCharges?.total || 0);
+  const toPay = ride.prepaid ? Math.max(0, fare - Number(ride.prepaid.amount || 0) - Number(ride.prepaid.discount || 0)) : fare;
+  const history = ride.statusHistory || [];
+  const firstName = String(driver?.name || "").trim().split(/\s+/)[0] || t("driver");
+
   return (
     <View style={styles.container}>
       <StatusBar style="auto" backgroundColor={Colors.white} />
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} refreshControl={
-        <ActivityIndicator style={{ marginTop: 20 }} animating={refreshing} size="small" />
+        // Must be a RefreshControl: on Android the list is placed inside it (a spinner here crashed the page).
+        <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} colors={[Colors.primary]} tintColor={Colors.primary} />
       }>
-        <View style={styles.headerRow}>
-          <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
-            <MaterialCommunityIcons name="chevron-left" size={24} color={Colors.primary} />
+        {/* Status: what is happening now */}
+        <View style={styles.hero}>
+          <TouchableOpacity onPress={() => navigation.goBack()} style={styles.back} accessibilityRole="button" accessibilityLabel={t("Back")} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <MaterialCommunityIcons name="chevron-left" size={26} color={Colors.primary} />
           </TouchableOpacity>
-          <View style={styles.headerInfo}>
-            <Text style={styles.headerTitle}>Booking Details</Text>
-            <Text style={styles.headerSub}>Reference: {ride._id}</Text>
-          </View>
-          <View style={styles.statusBadgeContainer}>
-            <Text style={[styles.statusBadge, { backgroundColor: `${statusColor(ride.status)}20`, color: statusColor(ride.status) }]}>
-              {String(ride.status || "").replace(/_/g, " ").toUpperCase()}
+          {ride.status === "requested" ? (
+            <PulseRings size={44} color={tone}>
+              <View style={[styles.heroIcon, { backgroundColor: Colors.white, borderWidth: 1.5, borderColor: `${tone}55` }]}>
+                <MaterialCommunityIcons name={headIcon} size={24} color={tone} keepColor />
+              </View>
+            </PulseRings>
+          ) : (
+            <View style={[styles.heroIcon, { backgroundColor: `${tone}1A` }]}>
+              <MaterialCommunityIcons name={headIcon} size={24} color={tone} keepColor />
+            </View>
+          )}
+          <View style={styles.flex}>
+            <Text style={styles.heroTitle} numberOfLines={1}>{t(heading)}</Text>
+            <Text style={styles.heroSub} numberOfLines={1}>
+              {[ride.categorySnapshot?.name, ride.requestedTime || when(ride.createdAt), shortRef ? `#${shortRef}` : ""].filter(Boolean).join(" · ")}
             </Text>
           </View>
         </View>
 
+        {/* Trip progress: fills in as the driver is assigned, comes, arrives, drives and finishes. */}
+        {ride.status !== "cancelled" ? (
+          <View style={styles.stepperCard}><TripStepper status={ride.status} t={t} /></View>
+        ) : null}
+
+        {askRating ? (
+          <SlideUpIn style={styles.rateWrap}><RateTripCard ride={ride} onRated={() => setJustRated(true)} /></SlideUpIn>
+        ) : ride.status === "completed" && ride.ratedByPassenger ? (
+          <Text style={styles.ratedLine}>★ {t("You rated this trip")}</Text>
+        ) : null}
+
         {ride.otp ? (
           <View style={styles.otpCard}>
-            <MaterialCommunityIcons name="shield-key-outline" size={22} color={Colors.primary} />
-            <View style={styles.otpInfo}>
-              <Text style={styles.otpLabel}>Trip code</Text>
-              <Text style={styles.otpHint}>Give this code to your driver when you get in the car.</Text>
+            <View style={styles.otpRow}>
+              <MaterialCommunityIcons name="shield-key-outline" size={22} color={Colors.primary} />
+              <View style={styles.otpInfo}>
+                <Text style={styles.otpLabel}>Trip code</Text>
+                <Text style={styles.otpHint}>Give this code to your driver when you get in the car.</Text>
+              </View>
+              <Text style={styles.otpCode}>{ride.otp}</Text>
             </View>
-            <Text style={styles.otpCode}>{ride.otp}</Text>
+            {/* Shown only when an administrator assigned the driver; otherwise the passenger just sees the code. */}
+            {driver && ride.assignedByAdmin ? (
+              <TouchableOpacity style={[styles.otpSend, sendingCode && styles.otpSendBusy]} onPress={onSendCode} disabled={sendingCode} accessibilityRole="button" testID="ride-send-code">
+                {sendingCode
+                  ? <ActivityIndicator size="small" color={Colors.white} />
+                  : <MaterialCommunityIcons name="send" size={16} color={Colors.white} keepColor />}
+                <Text style={styles.otpSendText} keepColor numberOfLines={1}>{`${t("Send to")} ${firstName}`}</Text>
+              </TouchableOpacity>
+            ) : null}
+            {codeSentTo ? (
+              <SlideUpIn style={styles.codeSent} distance={10}>
+                <CheckDraw size={22} />
+                <Text style={styles.codeSentText}>{t("Code sent to {0} in the chat.", { 0: codeSentTo })}</Text>
+              </SlideUpIn>
+            ) : null}
           </View>
         ) : null}
 
@@ -175,262 +268,277 @@ export function ClientRideDetailsScreen() {
             pickup={ride.pickup?.coordinates?.length === 2 ? { address: ride.pickup.address, latitude: ride.pickup.coordinates[1], longitude: ride.pickup.coordinates[0] } : null}
             dropoff={ride.dropoff?.coordinates?.length === 2 ? { address: ride.dropoff.address, latitude: ride.dropoff.coordinates[1], longitude: ride.dropoff.coordinates[0] } : null}
             driver={driver?.lastLocation?.coordinates?.length === 2 ? { address: driver.name || "Driver", latitude: driver.lastLocation.coordinates[1], longitude: driver.lastLocation.coordinates[0] } : null}
-            height={200}
+            height={180}
           />
         </View>
 
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Journey</Text>
-          <View style={styles.routeCard}>
-            <View style={styles.routeStop}>
-              <MaterialCommunityIcons name="navigation-variant" size={20} color={Colors.primary} />
-              <View style={styles.stopInfo}>
-                <Text style={styles.stopLabel}>Pickup</Text>
-                <Text style={styles.stopAddress}>{ride.pickup?.address || "-"}</Text>
-              </View>
+        {/* Journey: pickup → destination */}
+        <View style={styles.card}>
+          <View style={styles.stop}>
+            <View style={styles.rail}>
+              <View style={[styles.dot, { backgroundColor: "#16A34A" }]} />
+              <View style={styles.dash} />
             </View>
-            <View style={styles.routeLine} />
-            <View style={styles.routeStop}>
-              <MaterialCommunityIcons name="map-marker" size={20} color={Colors.danger} />
-              <View style={styles.stopInfo}>
-                <Text style={styles.stopLabel}>Dropoff</Text>
-                <Text style={styles.stopAddress}>{ride.dropoff?.address || "-"}</Text>
-              </View>
+            <View style={styles.flex}>
+              <Text style={styles.stopLabel}>Pickup</Text>
+              <Text style={styles.stopAddress} numberOfLines={2}>{ride.pickup?.address || "-"}</Text>
+            </View>
+          </View>
+          <View style={styles.stop}>
+            <View style={styles.rail}>
+              <MaterialCommunityIcons name="map-marker" size={18} color={Colors.danger} />
+            </View>
+            <View style={styles.flex}>
+              <Text style={styles.stopLabel}>Destination</Text>
+              <Text style={styles.stopAddress} numberOfLines={2}>{ride.dropoff?.address || "-"}</Text>
             </View>
           </View>
         </View>
 
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Driver & Vehicle</Text>
-          <View style={styles.driverCard}>
-            <View style={styles.driverAvatar}>
-              {driver?.profileImage ? (
-              <Image source={{ uri: driver.profileImage }} style={styles.driverAvatarImage} />
+        {/* Driver and car: call and chat live here only */}
+        <View style={styles.card}>
+          <View style={styles.driverRow}>
+            {!driver && ride.status === "requested" ? (
+              <PulseRings size={52} color={Colors.primary} rings={1}>
+                <View style={styles.driverAvatar}><MaterialCommunityIcons name="account-search-outline" size={30} color={Colors.primary} /></View>
+              </PulseRings>
             ) : (
-                <MaterialCommunityIcons name="account" size={32} color={Colors.textLight} />
-              )}
+            <View style={styles.driverAvatar}>
+              {driver?.profileImage
+                ? <Image source={{ uri: driver.profileImage }} style={styles.driverAvatarImage} />
+                : <MaterialCommunityIcons name={driver ? "account" : "account-search-outline"} size={30} color={Colors.textLight} />}
             </View>
-            <View style={styles.driverInfo}>
-              <Text style={styles.driverName}>{driver?.name || "Not assigned"}</Text>
-              <Text style={styles.driverMeta}>{driver?.rating ? `Rating: ${Number(driver.rating).toFixed(1)}` : "Not yet rated"} <MaterialCommunityIcons name="star" size={12} color={Colors.accent} style={styles.starIcon} /></Text>
-              <Text style={styles.driverMeta}>{driver?.isOnline ? "Online" : "Offline"}</Text>
+            )}
+            <View style={styles.flex}>
+              <Text style={styles.driverName} numberOfLines={1}>{driver?.name || t("Looking for a driver…")}</Text>
+              {driver ? (
+                <Text style={styles.driverMeta} numberOfLines={1}>
+                  {[driver.rating ? `★ ${Number(driver.rating).toFixed(1)}` : t("New driver"), ride.assignedPlateNumber || driver.plateNumber].filter(Boolean).join(" · ")}
+                </Text>
+              ) : <Text style={styles.driverMeta}>{t("We will tell you as soon as a driver is assigned.")}</Text>}
             </View>
-            <View style={styles.driverActions}>
-              {driver && <TouchableOpacity style={styles.iconBtn} onPress={onCallDriver}>
-                <MaterialCommunityIcons name="phone-outline" size={20} color={Colors.primary} />
-              </TouchableOpacity>}
-              <TouchableOpacity style={styles.iconBtn} onPress={onChat}>
-                <MaterialCommunityIcons name="chat-outline" size={20} color={Colors.primary} />
+          </View>
+          {/* Call or chat with the assigned driver */}
+          {driver ? (
+            <View style={styles.contactRow}>
+              <TouchableOpacity style={[styles.contactBtn, styles.callBtn]} onPress={onCallDriver} accessibilityRole="button" testID="ride-call-driver">
+                <MaterialCommunityIcons name="phone" size={18} color="#FFFFFF" keepColor />
+                <Text style={styles.callText} keepColor numberOfLines={1}>{`${t("Call")} ${firstName}`}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.contactBtn} onPress={onChat} accessibilityRole="button" testID="ride-chat-driver">
+                <MaterialCommunityIcons name="chat-processing-outline" size={18} color={Colors.primary} />
+                <Text style={styles.chatText} keepColor numberOfLines={1}>{`${t("Chat with")} ${firstName}`}</Text>
               </TouchableOpacity>
             </View>
-          </View>
-          <View style={styles.driverCard}>
-            <View style={styles.fieldRow}>
-              <Text style={styles.fieldLabel}>{ride.categorySnapshot?.name ? "Vehicle category" : "Vehicle Type"}</Text>
-              <Text style={styles.fieldValue}>{ride.categorySnapshot?.name ? `${ride.categorySnapshot.name}${ride.passengers ? ` · ${ride.passengers} pax` : ""}` : driver?.vehicleType || "-"}</Text>
-            </View>
-            <View style={styles.fieldRow}>
-              <Text style={styles.fieldLabel}>Registration</Text>
-              <Text style={styles.fieldValue}>{ride.assignedPlateNumber || driver?.plateNumber || "-"}</Text>
-            </View>
-          </View>
+          ) : null}
         </View>
 
         <TripChargesCard ride={ride} onRide={setRide} />
 
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Fare & Payment</Text>
-          <View style={styles.fareCard}>
-            <View style={styles.fareRow}>
-              <Text style={styles.fareLabel}>Distance</Text>
-              <Text style={styles.fareValue}>{km > 0 ? `${km} km` : "Calculating..."}</Text>
-            </View>
-            <View style={styles.fareRow}>
-              <Text style={styles.fareLabel}>{ride.extraCharges?.total ? "Trip fare" : "Base Fare"}</Text>
-              <Text style={styles.fareValue}>{fare > 0 ? `${(ride.extraCharges?.total && ride.baseFare != null ? Number(ride.baseFare) : fare).toLocaleString()} RWF` : "Price on confirmation"}</Text>
-            </View>
-            {ride.extraCharges?.total ? (
-              <>
-                <View style={styles.fareRow}>
-                  <Text style={styles.fareLabel}>Waiting & parking</Text>
-                  <Text style={styles.fareValue}>{rwf(ride.extraCharges.total)}</Text>
-                </View>
-                <View style={styles.fareRow}>
-                  <Text style={styles.fareLabel}>Total fare</Text>
-                  <Text style={[styles.fareValue, { fontWeight: "800" }]}>{rwf(fare)}</Text>
-                </View>
-              </>
-            ) : null}
-            {km > 0 && fare > 0 && (
-              <View style={styles.fareRow}>
-                <Text style={styles.fareLabel}>Rate (2100 RWF/km)</Text>
-                <Text style={styles.fareValue}>{km} km × 2100 RWF = {km * 2100} RWF</Text>
-              </View>
-            )}
-            {ride.rentalUntil ? (
-              <View style={styles.fareRow}>
-                <Text style={styles.fareLabel}>Rental</Text>
-                <Text style={[styles.fareValue, { flex: 1, textAlign: "right", marginLeft: 12 }]}>{ride.requestedTime} → {ride.rentalUntil}</Text>
-              </View>
-            ) : null}
-            {ride.flightDetails ? (
-              <View style={styles.fareRow}>
-                <Text style={styles.fareLabel}>Flight Details</Text>
-                <Text style={[styles.fareValue, { flex: 1, textAlign: "right", marginLeft: 12 }]}>{ride.flightDetails}</Text>
-              </View>
-            ) : null}
-            <View style={styles.fareRow}>
-              <Text style={styles.fareLabel}>Payment Method</Text>
-              <Text style={styles.fareValue}>{methodLabel(ride.paymentMethod || "cash")}</Text>
-            </View>
-            <View style={styles.fareRow}>
-              <Text style={styles.fareLabel}>Payment Status</Text>
-              <Text style={[styles.fareValue, { color: ride.paymentStatus === "paid" ? Colors.success : Colors.textSecondary, fontWeight: "700" }]}>
-                {PAYMENT_STATUS_LABEL[ride.paymentStatus || "pending"] || ride.paymentStatus}
-              </Text>
-            </View>
-            {ride.voucherCode ? (
-              <View style={styles.fareRow}>
-                <Text style={styles.fareLabel}>Voucher</Text>
-                <Text style={styles.fareValue}>{ride.voucherCode}{ride.discount ? ` (−${rwf(ride.discount)})` : ""}</Text>
-              </View>
-            ) : null}
-            {ride.paymentStatus === "paid" ? (
-              <View style={styles.fareRow}>
-                <Text style={styles.fareLabel}>Amount paid</Text>
-                <Text style={styles.fareValue}>{rwf(ride.amountPaid ?? fare)}</Text>
-              </View>
-            ) : null}
-            {ride.paymentError && ride.paymentStatus !== "paid" ? <Text style={styles.payErrorText}>Last payment: {ride.paymentError}</Text> : null}
-            {canPay && (
-              <TouchableOpacity style={styles.payBtn} onPress={onPay}>
-                <Text style={styles.payText}>{ride.paymentStatus === "processing" ? PAYMENT_STATUS_LABEL.processing : `Pay ${(ride.prepaid ? Math.max(0, fare - Number(ride.prepaid.amount || 0) - Number(ride.prepaid.discount || 0)) : fare).toLocaleString()} RWF`}</Text>
-              </TouchableOpacity>
-            )}
-            {ride.paymentStatus === "paid" && (
-              <View style={styles.paidBadge}>
-                <MaterialCommunityIcons name="check-circle" size={16} color={Colors.success} />
-                <Text style={styles.paidText}>Payment Confirmed</Text>
-              </View>
-            )}
+        {/* Fare and payment */}
+        <View style={styles.card}>
+          <View style={styles.totalRow}>
+            <Text style={styles.cardTitle}>Fare & Payment</Text>
+            <Text style={styles.total}>{fare > 0 ? rwf(fare) : t("Price on confirmation")}</Text>
           </View>
+          {ride.paymentStatus !== "paid" ? (
+            <Text style={styles.fareSummary}>{`${t(methodLabel(ride.paymentMethod || "cash"))} · ${t(PAYMENT_STATUS_LABEL[ride.paymentStatus || "pending"] || ride.paymentStatus)}`}</Text>
+          ) : null}
+          {ride.paymentError && ride.paymentStatus !== "paid" ? <Text style={styles.payErrorText}>Last payment: {ride.paymentError}</Text> : null}
+          {canPay ? (
+            <TouchableOpacity style={styles.payBtn} onPress={onPay} accessibilityRole="button">
+              <MaterialCommunityIcons name="credit-card-outline" size={18} color="#FFFFFF" keepColor />
+              <Text style={styles.payText} keepColor>{ride.paymentStatus === "processing" ? PAYMENT_STATUS_LABEL.processing : `Pay ${toPay.toLocaleString()} RWF`}</Text>
+            </TouchableOpacity>
+          ) : null}
+          {ride.paymentStatus === "paid" ? (
+            <View style={styles.paidBadge}>
+              <CheckDraw size={20} />
+              <Text style={styles.paidText} keepColor>Payment Confirmed</Text>
+            </View>
+          ) : null}
         </View>
 
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Trip Timeline</Text>
-          <View style={styles.timeline}>
-            {(ride.statusHistory || []).map((h, idx) => {
-              const isLast = idx === (ride.statusHistory || []).length - 1;
+        {/* Everything else, folded away until asked for */}
+        <TouchableOpacity style={styles.moreToggle} onPress={() => setShowMore((v) => !v)} accessibilityRole="button" accessibilityState={{ expanded: showMore }} testID="ride-more-details">
+          <Text style={styles.moreText}>{showMore ? t("Hide details") : t("More details")}</Text>
+          <MaterialCommunityIcons name={showMore ? "chevron-up" : "chevron-down"} size={20} color={Colors.primary} />
+        </TouchableOpacity>
+
+        {showMore ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Trip details</Text>
+            <Line label="Pickup time" value={ride.requestedTime || when(ride.createdAt) || "-"} />
+            {km > 0 ? <Line label="Distance" value={`${km} km`} /> : null}
+            {ride.duration ? <Line label="Duration" value={`${Math.round(Number(ride.duration))} min`} /> : null}
+            <Line label="Vehicle category" value={ride.categorySnapshot?.name ? `${ride.categorySnapshot.name}${ride.passengers ? ` · ${ride.passengers} pax` : ""}` : driver?.vehicleType || "-"} />
+            {ride.rentalUntil ? <Line label="Rental" value={`${ride.requestedTime} → ${ride.rentalUntil}${ride.rentalDays ? ` (${ride.rentalDays === 1 ? t("1 day") : t("{0} days", { 0: ride.rentalDays })})` : ""}`} /> : null}
+            {ride.returnTrip ? <Line label="Return Trip" value={t("There and back: the fare is added twice.")} /> : null}
+            {ride.flightDetails ? <Line label="Flight Details" value={ride.flightDetails} /> : null}
+            {extras ? (
+              <>
+                <Line label="Trip fare" value={rwf(ride.baseFare != null ? Number(ride.baseFare) : fare - extras)} />
+                <Line label="Waiting & parking" value={rwf(extras)} />
+              </>
+            ) : null}
+            <Line label="Payment Method" value={methodLabel(ride.paymentMethod || "cash")} />
+            <Line label="Payment Status" value={PAYMENT_STATUS_LABEL[ride.paymentStatus || "pending"] || ride.paymentStatus} color={ride.paymentStatus === "paid" ? Colors.success : undefined} />
+            {ride.voucherCode ? <Line label="Voucher" value={`${ride.voucherCode}${ride.discount ? ` (−${rwf(ride.discount)})` : ""}`} /> : null}
+            {ride.paymentStatus === "paid" ? <Line label="Amount paid" value={rwf(ride.amountPaid ?? fare)} /> : null}
+          </View>
+        ) : null}
+
+        {/* What happened, in order */}
+        {showMore && history.length ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Trip Timeline</Text>
+            {history.map((h, idx) => {
+              const last = idx === history.length - 1;
               return (
-                <View key={String(h.status) + idx} style={styles.timelineRow}>
-                  <View style={[styles.timelineDot, { backgroundColor: isLast ? Colors.primary : Colors.success }]} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.timelineStatus, isLast && { fontWeight: "800" }]}>{String(h.status || "").replace(/_/g, " ").toUpperCase()}</Text>
-                    <Text style={styles.timelineMeta}>{new Date(h.at || h.createdAt).toLocaleString()}</Text>
-                    {h.note && <Text style={styles.timelineNote}>{h.note}</Text>}
+                <View key={String(h.status) + idx} style={styles.tlRow}>
+                  <View style={styles.tlRail}>
+                    <View style={[styles.tlDot, { backgroundColor: last ? tone : Colors.success }]} />
+                    {!last ? <View style={styles.tlLine} /> : null}
                   </View>
-                  {!isLast && <View style={styles.timelineLine} />}
+                  <View style={[styles.flex, !last && { paddingBottom: 12 }]}>
+                    <Text style={[styles.tlStatus, last && { color: tone }]}>{t(stepOf(h.status)[0])}</Text>
+                    <Text style={styles.tlMeta}>{when(h.at || h.createdAt)}</Text>
+                    {h.note ? <Text style={styles.tlNote}>{h.note}</Text> : null}
+                  </View>
                 </View>
               );
             })}
           </View>
-        </View>
+        ) : null}
 
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Actions</Text>
-          <View style={styles.actionsGrid}>
-            {driver && canReschedule && (
-              <TouchableOpacity style={styles.actionBtn} onPress={onReschedule}>
-                <MaterialCommunityIcons name="clock-edit-outline" size={20} color={Colors.primary} />
+        {/* Actions for this trip */}
+        {(driver && canReschedule) || canCancel || ride.status === "completed" ? (
+          <View style={styles.actions}>
+            {driver && canReschedule ? (
+              <TouchableOpacity style={styles.actionBtn} onPress={onReschedule} accessibilityRole="button">
+                <MaterialCommunityIcons name="clock-edit-outline" size={18} color={Colors.primary} />
                 <Text style={styles.actionLabel}>Reschedule</Text>
               </TouchableOpacity>
-            )}
-            {canCancel && (
-              <TouchableOpacity style={styles.actionBtn} onPress={onCancel}>
-                <MaterialCommunityIcons name="cancel" size={20} color={Colors.danger} />
-                <Text style={styles.actionLabel}>Cancel Ride</Text>
-              </TouchableOpacity>
-            )}
-            {ride.status === "completed" && (
-              <TouchableOpacity style={styles.actionBtn} onPress={onRebook}>
-                <MaterialCommunityIcons name="refresh" size={20} color={Colors.primary} />
+            ) : null}
+            {ride.status === "completed" ? (
+              <TouchableOpacity style={styles.actionBtn} onPress={onRebook} accessibilityRole="button">
+                <MaterialCommunityIcons name="refresh" size={18} color={Colors.primary} />
                 <Text style={styles.actionLabel}>Book Again</Text>
               </TouchableOpacity>
-            )}
-            {driver && (
-              <TouchableOpacity style={styles.actionBtn} onPress={onCallDriver}>
-                <MaterialCommunityIcons name="phone-outline" size={20} color={Colors.primary} />
-                <Text style={styles.actionLabel}>Call Driver</Text>
+            ) : null}
+            {canCancel ? (
+              <TouchableOpacity style={[styles.actionBtn, styles.cancelBtn]} onPress={onCancel} accessibilityRole="button">
+                <MaterialCommunityIcons name="close-circle-outline" size={18} color={Colors.danger} />
+                <Text style={[styles.actionLabel, { color: Colors.danger }]} keepColor>Cancel Ride</Text>
               </TouchableOpacity>
-            )}
+            ) : null}
           </View>
-        </View>
+        ) : null}
 
-        <View style={{ paddingBottom: spacing.xl }} />
+        <View style={{ height: spacing.xl }} />
       </ScrollView>
       <PayRideSheet ride={ride} visible={payOpen} onClose={() => { setPayOpen(false); load(); }} onPaid={load} />
     </View>
   );
 }
 
+// One label / value line of the fare card.
+function Line({ label, value, color }) {
+  return (
+    <View style={styles.line}>
+      <Text style={styles.lineLabel}>{label}</Text>
+      <Text style={[styles.lineValue, color && { color }]} numberOfLines={2}>{value}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  otpCard: { flexDirection: "row", alignItems: "center", marginHorizontal: 16, marginTop: 12, padding: 14, borderRadius: 12, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.primary },
+  container: { flex: 1, backgroundColor: Colors.background },
+  scroll: { flex: 1 },
+  scrollContent: { paddingBottom: 12 },
+  flex: { flex: 1, minWidth: 0 },
+  center: { padding: 32, alignItems: "center" },
+  emptyCenter: { flex: 1, alignItems: "center", justifyContent: "center", padding: spacing.lg },
+  emptyTitle: { fontSize: 18, fontWeight: "800", color: Colors.textPrimary, marginTop: spacing.md },
+  backBtn: { padding: spacing.sm },
+  backBtnText: { fontSize: 14, fontWeight: "700", color: Colors.primary },
+
+  moreToggle: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, marginTop: 12, paddingVertical: 10 },
+  moreText: { fontSize: 14, fontWeight: "800", color: Colors.primary },
+  fareSummary: { fontSize: 13, color: Colors.textSecondary, marginTop: 4 },
+  hero: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 10, paddingVertical: 12, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  back: { padding: 2 },
+  heroIcon: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  heroTitle: { fontSize: 18, fontWeight: "800", color: Colors.textPrimary },
+  heroSub: { fontSize: 12.5, color: Colors.textSecondary, marginTop: 2 },
+
+  otpCard: { marginHorizontal: 16, marginTop: 12, padding: 14, borderRadius: 12, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.primary },
   otpInfo: { flex: 1, marginHorizontal: 10 },
   otpLabel: { fontSize: 13, fontWeight: "700", color: Colors.textPrimary },
   otpHint: { fontSize: 12, color: Colors.textSecondary, marginTop: 2 },
   otpCode: { fontSize: 24, fontWeight: "800", letterSpacing: 4, color: Colors.primary },
-  container: { flex: 1, backgroundColor: Colors.background },
-  center: { padding: 32, alignItems: "center" },
-  emptyCenter: { flex: 1, alignItems: "center", justifyContent: "center", padding: spacing.lg },
-  backBtn: { padding: spacing.sm },
-  backBtnText: { fontSize: 14, fontWeight: "700", color: Colors.primary },
-  headerRow: { flexDirection: "row", alignItems: "center", padding: spacing.md, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
-  headerInfo: { flex: 1 },
-  headerTitle: { fontSize: 18, fontWeight: "800", color: Colors.textPrimary },
-  headerSub: { fontSize: 12, color: Colors.textSecondary, marginTop: 2 },
-  statusBadgeContainer: { alignItems: "flex-end" },
-  statusBadge: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.full, fontSize: 10, fontWeight: "800", textTransform: "uppercase" },
-  mapSection: { margin: spacing.md },
-  section: { paddingHorizontal: spacing.md, marginBottom: spacing.md },
-  sectionTitle: { fontSize: 16, fontWeight: "800", color: Colors.textPrimary, marginBottom: spacing.sm },
-  routeCard: { backgroundColor: Colors.white, borderRadius: radius.lg, padding: spacing.md, elevation: 1, borderWidth: 1, borderColor: Colors.border },
-  routeStop: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: spacing.md },
-  routeStop: { flexDirection: "row", alignItems: "center", gap: 10 },
-  routeLine: { width: 2, height: "100%", backgroundColor: Colors.border, marginHorizontal: 9 },
-  stopLabel: { fontSize: 11, color: Colors.textSecondary, fontWeight: "700", textTransform: "uppercase" },
-  stopAddress: { fontSize: 14, fontWeight: "700", color: Colors.textPrimary },
-  driverCard: { backgroundColor: Colors.white, borderRadius: radius.lg, padding: spacing.md, elevation: 1, borderWidth: 1, borderColor: Colors.border, marginBottom: spacing.sm },
-  driverAvatar: { width: 56, height: 56, borderRadius: 28, backgroundColor: Colors.lightGrey, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  otpRow: { flexDirection: "row", alignItems: "center" },
+  rateWrap: { marginHorizontal: 16, marginTop: 12 },
+  ratedLine: { marginHorizontal: 16, marginTop: 10, fontSize: 13, fontWeight: "700", color: "#B7791F" },
+  stepperCard: { marginHorizontal: 16, marginTop: 12, paddingHorizontal: 12, paddingVertical: 12, borderRadius: 12, backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border },
+  codeSent: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 10 },
+  codeSentText: { flex: 1, fontSize: 13, fontWeight: "700", color: Colors.success },
+  otpSend: { flexDirection: "row", alignItems: "center", justifyContent: "center", alignSelf: "stretch", marginTop: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: Colors.primary },
+  otpSendBusy: { opacity: 0.7 },
+  otpSendText: { color: Colors.white, fontSize: 14, fontWeight: "800", marginLeft: 8 },
+
+  mapSection: { marginHorizontal: 16, marginTop: 12, borderRadius: 14, overflow: "hidden" },
+  card: { backgroundColor: Colors.white, borderRadius: 14, padding: 14, marginHorizontal: 16, marginTop: 12, borderWidth: 1, borderColor: Colors.border },
+  cardTitle: { fontSize: 15, fontWeight: "800", color: Colors.textPrimary, marginBottom: 8 },
+
+  stop: { flexDirection: "row", gap: 12 },
+  rail: { width: 18, alignItems: "center", paddingTop: 4 },
+  dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: "#DCFCE7" },
+  dash: { width: 2, height: 30, marginTop: 4, backgroundColor: Colors.border },
+  stopLabel: { fontSize: 10.5, color: Colors.textSecondary, fontWeight: "800", letterSpacing: 0.6, textTransform: "uppercase" },
+  stopAddress: { fontSize: 14.5, fontWeight: "700", color: Colors.textPrimary, marginTop: 1, marginBottom: 6 },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 6, paddingTop: 10, borderTopWidth: 1, borderTopColor: Colors.border },
+  chip: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: Colors.background, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 },
+  chipText: { fontSize: 12, fontWeight: "700", color: Colors.textPrimary },
+
+  driverRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  driverAvatar: { width: 52, height: 52, borderRadius: 26, backgroundColor: Colors.lightGrey, alignItems: "center", justifyContent: "center", overflow: "hidden", borderWidth: 2, borderColor: Colors.accent },
   driverAvatarImage: { width: "100%", height: "100%" },
-  driverInfo: { flex: 1 },
   driverName: { fontSize: 16, fontWeight: "800", color: Colors.textPrimary },
-  driverMeta: { fontSize: 12, color: Colors.textSecondary, marginTop: 2 },
-  starIcon: { marginLeft: 4, marginTop: 1 },
-  driverActions: { flexDirection: "row", gap: 8, marginTop: spacing.sm },
-  iconBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: Colors.lightGrey, alignItems: "center", justifyContent: "center" },
-  fieldRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 6 },
-  fieldLabel: { fontSize: 13, color: Colors.textSecondary },
-  fieldValue: { fontSize: 13, fontWeight: "700", color: Colors.textPrimary },
-  fareCard: { backgroundColor: Colors.white, borderRadius: radius.lg, padding: spacing.md, elevation: 1, borderWidth: 1, borderColor: Colors.border },
-  fareRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 6 },
-  fareLabel: { fontSize: 13, color: Colors.textSecondary },
-  fareValue: { fontSize: 13, fontWeight: "700", color: Colors.textPrimary },
-  payBtn: { backgroundColor: Colors.primary, paddingVertical: 10, borderRadius: radius.md, alignItems: "center", marginTop: spacing.md },
-  payText: { color: "#fff", fontWeight: "800", fontSize: 14 },
+  driverMeta: { fontSize: 12.5, color: Colors.textSecondary, marginTop: 2 },
+  roundBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: Colors.background, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: Colors.border },
+  contactRow: { flexDirection: "row", gap: 8, marginTop: 12 },
+  contactBtn: { flex: 1, flexDirection: "row", gap: 7, height: 44, borderRadius: 10, alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderColor: Colors.primary, backgroundColor: Colors.white, paddingHorizontal: 8 },
+  callBtn: { backgroundColor: "#15803D", borderColor: "#15803D" },
+  callText: { color: "#FFFFFF", fontSize: 14, fontWeight: "800" },
+  chatText: { color: Colors.primary, fontSize: 14, fontWeight: "800" },
+  carRow: { flexDirection: "row", gap: 10, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: Colors.border },
+  carItem: { flex: 1, minWidth: 0 },
+  carLabel: { fontSize: 11, color: Colors.textSecondary, fontWeight: "700" },
+  carValue: { fontSize: 13.5, fontWeight: "800", color: Colors.textPrimary, marginTop: 3 },
+  plate: { alignSelf: "flex-start", marginTop: 3, fontSize: 13, fontWeight: "900", letterSpacing: 1, color: Colors.primaryDark, backgroundColor: "#FFF4D6", borderWidth: 1, borderColor: Colors.accent, borderRadius: 5, paddingHorizontal: 8, paddingVertical: 2, overflow: "hidden" },
+
+  totalRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 4 },
+  total: { fontSize: 20, fontWeight: "900", color: Colors.primary },
+  line: { flexDirection: "row", justifyContent: "space-between", gap: 12, paddingVertical: 6 },
+  lineLabel: { fontSize: 13, color: Colors.textSecondary },
+  lineValue: { flexShrink: 1, textAlign: "right", fontSize: 13, fontWeight: "700", color: Colors.textPrimary },
+  payBtn: { flexDirection: "row", gap: 8, backgroundColor: Colors.primary, height: 46, borderRadius: 10, alignItems: "center", justifyContent: "center", marginTop: 10 },
+  payText: { color: "#FFFFFF", fontWeight: "800", fontSize: 15 },
   payErrorText: { color: Colors.danger, fontSize: 12, marginTop: 6 },
-  paidBadge: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#dcfce7", paddingVertical: 10, paddingHorizontal: 12, borderRadius: radius.md, marginTop: spacing.sm },
+  paidBadge: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#DCFCE7", paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10, marginTop: 10 },
   paidText: { color: "#166534", fontWeight: "800", fontSize: 13 },
-  timeline: { backgroundColor: Colors.white, borderRadius: radius.lg, padding: spacing.md, elevation: 1, borderWidth: 1, borderColor: Colors.border },
-  timelineRow: { flexDirection: "row", marginBottom: spacing.sm },
-  timelineDot: { width: 10, height: 10, borderRadius: 5, marginRight: 10, marginTop: 4 },
-  timelineLine: { width: 2, height: "100%", backgroundColor: Colors.border, marginLeft: 4, marginTop: 14 },
-  timelineStatus: { fontSize: 13, fontWeight: "800", color: Colors.textPrimary },
-  timelineMeta: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
-  timelineNote: { fontSize: 11, color: Colors.primary, marginTop: 2 },
-  actionsGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  actionBtn: { flex: 1, minWidth: 130, backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border, borderRadius: radius.md, paddingVertical: 14, paddingHorizontal: 8, alignItems: "center", elevation: 1 },
-  actionLabel: { fontSize: 12, fontWeight: "700", color: Colors.textPrimary, marginTop: 6 },
-  cancelStandaloneBtn: { backgroundColor: Colors.danger, paddingVertical: 11, borderRadius: radius.md, alignItems: "center", marginTop: spacing.sm },
-  cancelStandaloneText: { color: "#fff", fontWeight: "800", fontSize: 15 },
-  emptyTitle: { fontSize: 18, fontWeight: "800", color: Colors.textPrimary, marginTop: spacing.md },
+
+  tlRow: { flexDirection: "row", gap: 12 },
+  tlRail: { width: 12, alignItems: "center" },
+  tlDot: { width: 12, height: 12, borderRadius: 6, marginTop: 3 },
+  tlLine: { flex: 1, width: 2, backgroundColor: Colors.border, marginTop: 3 },
+  tlStatus: { fontSize: 13.5, fontWeight: "800", color: Colors.textPrimary },
+  tlMeta: { fontSize: 11.5, color: Colors.textSecondary, marginTop: 1 },
+  tlNote: { fontSize: 11.5, color: Colors.primary, marginTop: 2 },
+
+  actions: { flexDirection: "row", gap: 8, marginHorizontal: 16, marginTop: 12 },
+  actionBtn: { flex: 1, flexDirection: "row", gap: 6, height: 46, backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  cancelBtn: { borderColor: "#FECACA", backgroundColor: "#FEF2F2" },
+  actionLabel: { fontSize: 13, fontWeight: "800", color: Colors.textPrimary },
 });

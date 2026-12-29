@@ -3,7 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const PDFDocument = require("pdfkit");
 const ExcelJS = require("exceljs");
-const { rwf, COMMISSION_RATE } = require("./money");
+const { rwf, commissionRate } = require("./money");
 
 const LOGO = path.join(__dirname, "../../assets/direct_ride-256.png");
 const logo = fs.existsSync(LOGO) ? fs.readFileSync(LOGO) : null;
@@ -199,7 +199,7 @@ async function invoicePdf(inv) {
   line("Balance due", rwf(money.balanceDue), { bold: true, color: money.balanceDue ? "#B45309" : INK });
   if (inv.forDriver) {
     doc.moveDown(0.4);
-    line(`Platform commission (${Math.round(COMMISSION_RATE * 100)}% of fare${money.parking ? ", parking excluded" : ""})`, `- ${rwf(money.commission)}`);
+    line(`Platform commission (${Math.round(commissionRate() * 100)}% of fare${money.parking ? ", parking excluded" : ""})`, `- ${rwf(money.commission)}`);
     line("Driver earnings for this trip", rwf(money.driverNet), { bold: true, top: true });
   }
   doc.moveDown(1);

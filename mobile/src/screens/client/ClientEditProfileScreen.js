@@ -18,6 +18,7 @@ import { phoneProblem } from "../../components/auth/AuthUI";
 import { COUNTRIES, DEFAULT_COUNTRY, internationalPhone } from "../../constants/countries";
 import { sendPhoneCode, updateProfile } from "../../services/api";
 import { showAlert } from "../../utils/dialog";
+import { PassengerBrandBar, usePassengerBrand } from "../../components/PassengerBrandBar";
 
 const GREY = "#7A868C";
 
@@ -37,6 +38,7 @@ const splitName = (name) => {
 export function ClientEditProfileScreen({ navigation }) {
   const { user, setUser } = useAuth();
   const { t } = useLanguage();
+  const brand = usePassengerBrand();
   const start = useMemo(() => ({ ...splitName(user?.name), ...splitPhone(user?.phone) }), [user?.name, user?.phone]);
   const [first, setFirst] = useState(start.first);
   const [last, setLast] = useState(start.last);
@@ -46,6 +48,7 @@ export function ClientEditProfileScreen({ navigation }) {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [sms, setSms] = useState(null); // { phone, delivery, resendAfterSeconds } while confirming a new number
+  const [editing, setEditing] = useState(false); // details are read-only until EDIT is tapped
 
   useEffect(() => { setFirst(start.first); setLast(start.last); setDial(start.dial); setLocal(start.local); }, [start]);
 
@@ -87,6 +90,7 @@ export function ClientEditProfileScreen({ navigation }) {
     const res = await updateProfile({ ...(nameChanged ? { name: fullName } : {}), ...extra });
     setUser(res.data);
     setSms(null);
+    setEditing(false);
     showAlert(t("Profile"), t("Your details were saved."));
   };
 
@@ -101,7 +105,14 @@ export function ClientEditProfileScreen({ navigation }) {
     } finally { setSaving(false); }
   };
 
+  // Leave edit mode without saving: put the saved details back.
+  const cancelEdit = () => {
+    setFirst(start.first); setLast(start.last); setDial(start.dial); setLocal(start.local);
+    setErrors({}); setEditing(false);
+  };
+
   const save = async () => {
+    if (!changed) { setEditing(false); showAlert(t("Profile"), t("Nothing was changed.")); return; }
     if (!check()) return;
     setSaving(true);
     try {
@@ -120,13 +131,14 @@ export function ClientEditProfileScreen({ navigation }) {
   return (
     <View style={styles.page}>
       <StatusBar style="dark" backgroundColor={Colors.white} />
-      <SafeAreaView edges={["top"]} style={styles.header}>
+      <PassengerBrandBar />
+      <SafeAreaView edges={brand ? [] : ["top"]} style={styles.header}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
           <TouchableOpacity onPress={() => navigation.goBack()} style={styles.back} accessibilityRole="button" accessibilityLabel={t("Back")} testID="profile-back">
             <MaterialCommunityIcons name="arrow-left" size={26} color={Colors.textPrimary} />
           </TouchableOpacity>
           <Text style={styles.headTitle}>{t("My account")}</Text>
-          <NotificationBell />
+          {brand ? null : <NotificationBell />}
         </View>
       </SafeAreaView>
 
@@ -155,9 +167,11 @@ export function ClientEditProfileScreen({ navigation }) {
               />
             ) : (
               <>
-                <Line label={t("First name")} value={first} onChangeText={(v) => { setFirst(v); setErrors({}); }} error={errors.first} autoCapitalize="words" testID="profile-first" />
-                <Line label={t("Last name")} value={last} onChangeText={(v) => { setLast(v); setErrors({}); }} error={errors.last} autoCapitalize="words" testID="profile-last" />
-                <PhoneField label={t("Phone number")} dial={dial} onDialChange={(c) => { setDial(c.dial); setErrors({}); }} value={local} onChangeText={(v) => { setLocal(v); setErrors({}); }} error={errors.phone} testID="profile-phone" />
+                <Line label={t("First name")} editable={editing} value={first} onChangeText={(v) => { setFirst(v); setErrors({}); }} error={errors.first} autoCapitalize="words" placeholder={t("e.g. Grace")} testID="profile-first" />
+                <Line label={t("Last name")} editable={editing} value={last} onChangeText={(v) => { setLast(v); setErrors({}); }} error={errors.last} autoCapitalize="words" placeholder={t("e.g. Uwase")} testID="profile-last" />
+                <View pointerEvents={editing ? "auto" : "none"}>
+                <PhoneField label={t("Phone number")} editable={editing} dial={dial} onDialChange={(c) => { setDial(c.dial); setErrors({}); }} value={local} onChangeText={(v) => { setLocal(v); setErrors({}); }} error={errors.phone} testID="profile-phone" />
+                </View>
                 {user?.phone && !phoneChanged ? (
                   user?.phoneVerified ? (
                     <View style={styles.verified}><MaterialCommunityIcons name="check-decagram" size={16} color="#15803D" /><Text style={styles.verifiedText} keepColor>{t("Phone verified")}</Text></View>
@@ -169,13 +183,24 @@ export function ClientEditProfileScreen({ navigation }) {
                     </TouchableOpacity>
                   )
                 ) : null}
-                <Line label={t("Email")} value={user?.email || ""} editable={false} hint={t("To change your email, write to us from Safety & support.")} />
+                <Line label={t("Email")} value={user?.email || ""} placeholder={t("No email on file")} editable={false} hint={t("To change your email, write to us from Safety & support.")} />
 
-                {changed ? (
-                  <TouchableOpacity onPress={save} disabled={saving} style={[styles.saveBtn, saving && styles.saveSoft]} accessibilityRole="button" testID="profile-save">
-                    {saving ? <ActivityIndicator color={Colors.white} /> : <Text style={styles.saveText} keepColor>{phoneChanged ? t("SAVE AND VERIFY NUMBER") : t("SAVE")}</Text>}
+                {/* EDIT opens the details; then SAVE or CANCEL */}
+                {!editing ? (
+                  <TouchableOpacity onPress={() => setEditing(true)} style={styles.editBtn} accessibilityRole="button" testID="profile-edit">
+                    <MaterialCommunityIcons name="pencil-outline" size={18} color={Colors.primary} />
+                    <Text style={styles.editText} keepColor>{t("EDIT")}</Text>
                   </TouchableOpacity>
-                ) : null}
+                ) : (
+                  <>
+                    <TouchableOpacity onPress={save} disabled={saving} style={[styles.saveBtn, saving && styles.saveSoft]} accessibilityRole="button" accessibilityState={{ disabled: saving }} testID="profile-save">
+                      {saving ? <ActivityIndicator color={Colors.white} /> : <Text style={styles.saveText} keepColor>{phoneChanged ? t("SAVE AND VERIFY NUMBER") : t("SAVE")}</Text>}
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={cancelEdit} disabled={saving} style={styles.cancelBtn} accessibilityRole="button" testID="profile-cancel">
+                      <Text style={styles.cancelText} keepColor>{t("CANCEL")}</Text>
+                    </TouchableOpacity>
+                  </>
+                )}
               </>
             )}
           </View>
@@ -233,4 +258,9 @@ const styles = StyleSheet.create({
   saveBtn: { height: 46, borderRadius: 6, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center", marginTop: 8 },
   saveSoft: { opacity: 0.6 },
   saveText: { color: Colors.white, fontSize: 16, fontWeight: "800", letterSpacing: 0.4 },
+  editBtn: { height: 46, borderRadius: 6, borderWidth: 1.5, borderColor: Colors.primary, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 8 },
+  editText: { color: Colors.primary, fontSize: 16, fontWeight: "800", letterSpacing: 0.4 },
+  cancelBtn: { height: 44, borderRadius: 6, alignItems: "center", justifyContent: "center", marginTop: 8, borderWidth: 1, borderColor: "#CBD2D6" },
+  cancelText: { color: "#5B6870", fontSize: 15, fontWeight: "800", letterSpacing: 0.4 },
+  saveHint: { marginTop: 8, textAlign: "center", color: "#7A868C", fontSize: 12 },
 });

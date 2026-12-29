@@ -18,6 +18,7 @@ const { registerDriverManagementTests } = require("./driverManagementCases");
 const { registerTripChargesTests } = require("./tripChargesCases");
 const { registerSignupTests } = require("./signupCases");
 const { registerSettingsTests } = require("./settingsCases");
+const { registerSettlementTests } = require("./settlementCases");
 
 const { creds } = baseTestEnv();
 const ctx = { creds, mode: "mongo" };
@@ -28,6 +29,7 @@ let mongoose;
 before(async () => {
   mongod = await MongoMemoryServer.create();
   process.env.MONGO_URI = mongod.getUri("directride_test");
+  process.env.FIXED_FARES = "off"; // the fixed-prices test turns them on for itself
   mongoose = require("mongoose");
   const app = require("../src/app");
   for (let i = 0; i < 100 && mongoose.connection.readyState !== 1; i += 1) await new Promise((r) => setTimeout(r, 100));
@@ -64,6 +66,7 @@ registerDriverManagementTests(ctx);
 registerTripChargesTests(ctx);
 registerSignupTests(ctx);
 registerSettingsTests(ctx);
+registerSettlementTests(ctx);
 
 test("MongoDB: passwords are stored as bcrypt hashes and never selected by default", async () => {
   const User = require("../src/models/User");

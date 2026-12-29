@@ -12,6 +12,7 @@ import { Colors } from "../theme/colors";
 import { DriverDrawerContent } from "./DriverDrawerContent";
 import { themedNavigator } from "../ui/navigation";
 import { startDriverLocationSharing } from "../services/driverLocation";
+import { DriverSetup } from "../components/DriverSetup";
 
 const Drawer = themedNavigator(createDrawerNavigator());
 
@@ -29,9 +30,12 @@ export function DriverTabs() {
   // The position is shared from every driver page, not only Home.
   React.useEffect(() => startDriverLocationSharing(), []);
   return (
+    <>
+    {/* "Setup Required": the permissions screen, the first time this driver account opens the app here. */}
+    <DriverSetup />
     <Drawer.Navigator
       drawerContent={(props) => <DriverDrawerContent {...props} />}
-      screenOptions={{ headerShown: false, drawerStyle: { width: 290, backgroundColor: Colors.white } }}
+      screenOptions={{ headerShown: false, drawerStyle: { width: "100%", backgroundColor: Colors.white } }}
     >
       <Drawer.Screen name="DriverHome" component={DriverHome} />
       <Drawer.Screen name="DriverMyRides" component={DriverMyRidesScreen} />
@@ -40,5 +44,6 @@ export function DriverTabs() {
       <Drawer.Screen name="DriverPerformance" component={DriverPerformanceScreen} />
       <Drawer.Screen name="DriverProfile" component={DriverProfileScreen} />
     </Drawer.Navigator>
+    </>
   );
 }

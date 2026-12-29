@@ -25,6 +25,9 @@ exports.uploadDocument = asyncHandler(async (req, res) => {
   res.json({ success: true, data: record });
 });
 
+// One document approved or rejected on its own: { status: "approved"|"rejected", note }.
+exports.reviewDocument = asyncHandler(async (req, res) => res.json({ success: true, data: await D.reviewDocument(req, req.params.id, String(req.params.key || ""), req.body || {}) }));
+
 exports.submit = asyncHandler(async (req, res) => res.json({ success: true, data: await D.submitDriver(req, req.params.id) }));
 exports.review = asyncHandler(async (req, res) => res.json({ success: true, data: await D.reviewDriver(req, req.params.id, req.body || {}) }));
 exports.setStatus = asyncHandler(async (req, res) => res.json({ success: true, data: await D.setDriverStatus(req, req.params.id, req.body || {}) }));

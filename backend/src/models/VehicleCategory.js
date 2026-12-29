@@ -19,6 +19,9 @@ const vehicleCategorySchema = new mongoose.Schema(
     pricePerKm: { type: Number, required: true, min: 0 },
     pricePerMinute: { type: Number, default: 0, min: 0 },
     minimumFare: { type: Number, default: 0, min: 0 },
+    // A fixed price instead of the distance price (0 = none): per trip, or per day for RENT.
+    // A return trip (OUTSIDE KIGALI) is charged twice.
+    fixedFare: { type: Number, default: 0, min: 0 },
     currency: { type: String, trim: true, uppercase: true, maxlength: 3, default: "RWF" },
     averageSpeedKmh: { type: Number, default: 25, min: 5, max: 120 },
     // Driver vehicle types (from driver registration) that may serve this category when the driver

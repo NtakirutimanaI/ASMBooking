@@ -8,6 +8,7 @@ import { voucherText } from "../../constants/payments";
 import MaterialCommunityIcons from "../../ui/icons";
 import { Colors } from "../../theme/colors";
 import { useLanguage } from "../../components/LanguageContext";
+import { BrandLoader } from "../../components/BrandLoader";
 
 const GREY = "#7A868C";
 
@@ -25,7 +26,7 @@ export function ClientPromotionsScreen({ navigation }) {
       <Text style={styles.title}>{t("Promotions")}</Text>
       <Text style={styles.subtitle}>{t("Discount vouchers for your rides")}</Text>
 
-      {vouchers === null ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 30 }} /> : null}
+      {vouchers === null ? <BrandLoader /> : null}
       {(vouchers || []).map((v) => (
         <TouchableOpacity key={v.code} style={styles.ticket} onPress={() => use(v)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel={`${voucherText(v)} ${v.code}`} testID={`promo-${v.code}`}>
           <View style={styles.left}>

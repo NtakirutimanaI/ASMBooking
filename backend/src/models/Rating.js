@@ -8,6 +8,7 @@ const ratingSchema = new mongoose.Schema(
     fromRole: { type: String, enum: ["passenger", "driver", "admin"], required: true },
     stars: { type: Number, required: true, min: 1, max: 5 },
     comment: { type: String, trim: true, maxlength: 500, default: "" },
+    tags: { type: [String], default: [] }, // quick tags from utils/ratingStats RATING_TAGS
   },
   { timestamps: true }
 );

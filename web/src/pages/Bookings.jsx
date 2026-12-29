@@ -2,6 +2,18 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { getRides, getDrivers, assignRide, cancelRideAdmin, getVehicleCategories, getRideCharges, removeRideParking } from "../api";
 import { Card, Badge, Button, Input, Select, Empty, Loading, Pager, usePaged } from "../components/ui";
+import Icon from "../components/Icon";
+
+// The date and time the passenger asked for: a later booking ("YYYY-MM-DD HH:MM") or "now"
+// (the time of booking, with the day it was booked). Assignments always use it.
+const requestedText = (r) => {
+  const v = String(r?.requestedTime || "").trim();
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(v)) return v;
+  const d = r?.createdAt ? new Date(r.createdAt) : null;
+  const p2 = (n) => String(n).padStart(2, "0");
+  const day = d && !Number.isNaN(d.getTime()) ? `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ` : "";
+  return v ? `${day}${v} · as soon as possible` : "As soon as possible";
+};
 
 export default function Bookings() {
   const navigate = useNavigate();
@@ -11,7 +23,6 @@ export default function Bookings() {
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(null);
   const [reassignId, setReassignId] = useState("");
-  const [reassignTime, setReassignTime] = useState("");
   const [cancelId, setCancelId] = useState("");
   const [params, setParams] = useSearchParams();
   const category = params.get("category") || "";
@@ -37,9 +48,10 @@ export default function Bookings() {
     return rides.filter(inCategory).filter((r) => !term || [r._id, r.passenger?.name, r.driver?.name, r.pickup?.address, r.dropoff?.address, r.assignedPlateNumber, r.categorySnapshot?.name].filter(Boolean).some((v) => String(v).toLowerCase().includes(term)));
   }, [rides, q, category]);
 
+  // The pickup time is always the one the passenger requested; the server uses it.
   const reassign = async (ride) => {
-    if (!reassignId || !reassignTime) { alert("Select a driver and pickup time."); return; }
-    try { await assignRide(ride._id, reassignId, reassignTime); await load(); alert("Driver reassigned."); setReassignId(""); setReassignTime(""); }
+    if (!reassignId) { alert("Select a driver."); return; }
+    try { await assignRide(ride._id, reassignId); await load(); alert("Driver reassigned."); setReassignId(""); }
     catch (e) { alert(e.message); }
   };
   const cancel = async (ride) => {
@@ -67,7 +79,7 @@ export default function Bookings() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_300px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_280px] 2xl:grid-cols-[minmax(0,1fr)_340px]">
         <Card className="min-w-0">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -87,33 +99,35 @@ export default function Bookings() {
                   const open = !["completed", "cancelled"].includes(r.status);
                   return (
                     <tr key={String(r._id)} onClick={() => setSelected(r)} className={`cursor-pointer border-b border-slate-100 align-top transition-colors ${isSelected ? "bg-[#00566C]/5" : "hover:bg-slate-50"}`}>
-                      <td className="py-2.5 pr-2">
+                      <td className="py-2 pr-2">
                         <p className="whitespace-nowrap font-mono text-xs font-semibold text-slate-700">#{String(r._id).slice(-8)}</p>
                         {r.createdAt ? <p className="whitespace-nowrap text-[11px] text-slate-400">{new Date(r.createdAt).toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}</p> : null}
+                        <p className="whitespace-nowrap text-[11px] font-semibold text-amber-700" title="Pickup time requested by the passenger">Pickup: {requestedText(r).replace(" · as soon as possible", " (now)")}</p>
                       </td>
-                      <td className="py-2.5 pr-2">
+                      <td className="py-2 pr-2">
                         <p className="max-w-[145px] truncate font-semibold text-slate-800" title={r.passenger?.name || ""}>{r.passenger?.name || "-"}</p>
                         <p className={`max-w-[145px] truncate text-xs ${r.driver?.name ? "text-slate-500" : "italic text-slate-400"}`} title={r.driver?.name || ""}>
                           {r.driver?.name ? <>Driver: {r.driver.name}{r.assignedPlateNumber ? ` · ${r.assignedPlateNumber}` : ""}</> : "Unassigned"}
                         </p>
                       </td>
-                      <td className="py-2.5 pr-2">
+                      <td className="py-2 pr-2">
                         {categoryName(r) ? <p className="mb-0.5 whitespace-nowrap text-[11px] font-semibold text-[#00566C]">{categoryName(r)}{r.passengers > 1 ? ` · ${r.passengers} pax` : ""}</p> : null}
                         <p className="flex max-w-[170px] items-center gap-1.5 text-xs text-slate-700" title={r.pickup?.address || ""}><span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" /><span className="truncate">{r.pickup?.address || "—"}</span></p>
                         <p className="flex max-w-[170px] items-center gap-1.5 text-xs text-slate-500" title={r.dropoff?.address || ""}><span className="h-2 w-2 shrink-0 rounded-sm bg-red-500" /><span className="truncate">{r.dropoff?.address || "—"}</span></p>
                       </td>
-                      <td className="py-2.5 pr-2 text-right">
+                      <td className="py-2 pr-2 text-right">
                         <p className="whitespace-nowrap font-semibold text-slate-900">{r.fare != null ? Number(r.fare).toLocaleString() : 0} RWF</p>
                         <p className="mt-0.5 whitespace-nowrap text-[11px] capitalize text-slate-500">{String(r.paymentMethod || "cash").replace(/_/g, " ")}</p>
                         <Badge tone={r.paymentStatus === "paid" ? "green" : r.paymentStatus === "failed" ? "red" : "amber"}>{r.paymentStatus || "pending"}</Badge>
                       </td>
-                      <td className="py-2.5 pr-2"><Badge tone={r.status === "completed" ? "green" : r.status === "cancelled" ? "red" : "amber"} dot>{String(r.status).replace(/_/g, " ")}</Badge></td>
-                      <td className="py-2.5">
-                        <div className="flex flex-col items-end gap-1" onClick={(e) => e.stopPropagation()}>
-                          <Button icon="eye" variant="secondary" size="sm" className="w-[72px]" onClick={() => setSelected(r)}>View</Button>
-                          <Button icon="chat" variant="secondary" size="sm" className="w-[72px]" title="Open the ride chat (passenger and driver)" onClick={() => navigate(`/messages?ride=${encodeURIComponent(r._id)}`)}>Chat</Button>
-                          {r.status === "completed" ? <Button icon="receipt" variant="secondary" size="sm" className="w-[72px]" title="Generate a bill for this trip" onClick={() => navigate(`/billing?tab=bills&ride=${encodeURIComponent(r._id)}`)}>Bill</Button> : null}
-                          {open ? <Button icon="xCircle" variant="danger" size="sm" className="w-[72px]" onClick={() => cancel(r)}>Cancel</Button> : null}
+                      <td className="py-2 pr-2"><Badge tone={r.status === "completed" ? "green" : r.status === "cancelled" ? "red" : "amber"} dot>{String(r.status).replace(/_/g, " ")}</Badge></td>
+                      <td className="py-2">
+                        {/* Small icon buttons side by side (names show on hover) keep each row short. */}
+                        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+                          <RowAction icon="eye" label="View details" onClick={() => setSelected(r)} />
+                          <RowAction icon="chat" label="Open the ride chat (passenger and driver)" onClick={() => navigate(`/messages?ride=${encodeURIComponent(r._id)}`)} />
+                          {r.status === "completed" ? <RowAction icon="receipt" label="Generate a bill for this trip" onClick={() => navigate(`/billing?tab=bills&ride=${encodeURIComponent(r._id)}`)} /> : null}
+                          {open ? <RowAction icon="xCircle" label="Cancel this booking" danger onClick={() => cancel(r)} /> : null}
                         </div>
                       </td>
                     </tr>
@@ -128,37 +142,53 @@ export default function Bookings() {
 
         <div className="space-y-4">
           <Card>
-            <h2 className="mb-3 text-base font-extrabold">Reassign driver</h2>
+            <h2 className="mb-2 text-base font-extrabold">Reassign driver</h2>
             <Select value={reassignId} onChange={(e) => setReassignId(e.target.value)}><option value="">Select driver</option>{drivers.filter((d) => d.role === "driver").map((d) => <option key={String(d._id)} value={String(d._id)}>{d.name}</option>)}</Select>
-            <Input label="Pickup time" type="datetime-local" value={reassignTime} onChange={(e) => setReassignTime(e.target.value)} className="mt-2" />
+            <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm" data-testid="reassign-time">
+              <p className="text-xs font-semibold text-slate-500">Pickup time (requested by the passenger)</p>
+              <p className="font-bold text-slate-800">{selected ? requestedText(selected) : "Select a booking"}</p>
+            </div>
             <Button icon="swap" className="mt-2 w-full" onClick={() => selected && reassign(selected)}>Reassign selected</Button>
           </Card>
           <Card>
-            <h2 className="mb-3 text-base font-extrabold">Booking details</h2>
+            <h2 className="mb-2 text-base font-extrabold">Booking details</h2>
             {selected ? (
-              <div className="space-y-2 text-sm">
+              <div className="space-y-1 text-sm">
+                <p><span className="text-slate-500">Requested pickup:</span> <b>{requestedText(selected)}</b></p>
                 <p><span className="text-slate-500">Passenger:</span> {selected.passenger?.name || "-"}</p>
                 <p><span className="text-slate-500">Driver:</span> {selected.driver?.name || "Unassigned"}{selected.assignedPlateNumber ? ` · ${selected.assignedPlateNumber}` : ""}</p>
                 <p><span className="text-slate-500">Vehicle category:</span> {categoryName(selected) || "Not recorded"}{selected.passengers ? ` · ${selected.passengers} passenger${selected.passengers === 1 ? "" : "s"}` : ""}</p>
-                {selected.categorySnapshot?.pricePerKm != null ? <p className="text-xs text-slate-500">Priced at booking: {Number(selected.categorySnapshot.baseFare || 0).toLocaleString()} base + {Number(selected.categorySnapshot.pricePerKm).toLocaleString()}/km{selected.categorySnapshot.pricePerMinute ? ` + ${Number(selected.categorySnapshot.pricePerMinute).toLocaleString()}/min` : ""}{selected.categorySnapshot.minimumFare ? `, minimum ${Number(selected.categorySnapshot.minimumFare).toLocaleString()}` : ""} {selected.categorySnapshot.currency || "RWF"}</p> : null}
+                {selected.returnTrip ? <p className="text-xs font-semibold text-amber-700">Return trip: there and back, charged twice.</p> : null}
+                {selected.rentalUntil ? <p className="text-xs text-slate-600">Rental: {selected.requestedTime} → {selected.rentalUntil}{selected.rentalDays ? ` (${selected.rentalDays} day${selected.rentalDays === 1 ? "" : "s"})` : ""}</p> : null}
+                {Number(selected.categorySnapshot?.fixedFare) > 0 ? <p className="text-xs text-slate-500">Fixed price at booking: {Number(selected.categorySnapshot.fixedFare).toLocaleString()} {selected.categorySnapshot.currency || "RWF"}{selected.categorySnapshot.service === "rent" ? " per day" : ""}</p> : selected.categorySnapshot?.pricePerKm != null ? <p className="text-xs text-slate-500">Priced at booking: {Number(selected.categorySnapshot.baseFare || 0).toLocaleString()} base + {Number(selected.categorySnapshot.pricePerKm).toLocaleString()}/km{selected.categorySnapshot.pricePerMinute ? ` + ${Number(selected.categorySnapshot.pricePerMinute).toLocaleString()}/min` : ""}{selected.categorySnapshot.minimumFare ? `, minimum ${Number(selected.categorySnapshot.minimumFare).toLocaleString()}` : ""} {selected.categorySnapshot.currency || "RWF"}</p> : null}
                 <p><span className="text-slate-500">Pickup:</span> {selected.pickup?.address}</p>
                 <p><span className="text-slate-500">Destination:</span> {selected.dropoff?.address}</p>
                 <p><span className="text-slate-500">Fare:</span> {selected.fare != null ? Number(selected.fare).toLocaleString() : 0} RWF</p>
                 <ExtraCharges ride={selected} onChanged={load} />
                 <p><span className="text-slate-500">Payment:</span> {selected.paymentMethod} · {selected.paymentStatus}{selected.prepaid && selected.paymentStatus !== "paid" ? ` · ${Number(selected.prepaid.amount || 0).toLocaleString()} RWF paid before the extra charges` : ""}</p>
                 <p><span className="text-slate-500">Status:</span> {String(selected.status).replace(/_/g, " ")}</p>
-                <div className="flex gap-2 pt-1">
-                  <Button icon="x" variant="secondary" onClick={() => setSelected(null)}>Close</Button>
-                  <Button icon="chat" variant="secondary" onClick={() => navigate(`/messages?ride=${encodeURIComponent(selected._id)}`)}>Ride chat</Button>
-                  {selected.status === "completed" ? <Button icon="receipt" onClick={() => navigate(`/billing?tab=bills&ride=${encodeURIComponent(selected._id)}`)}>Generate bill</Button> : null}
-                  {selected.status !== "completed" && selected.status !== "cancelled" ? <Button icon="xCircle" variant="danger" onClick={() => cancel(selected)}>Cancel</Button> : null}
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <Button icon="x" variant="secondary" size="sm" onClick={() => setSelected(null)}>Close</Button>
+                  <Button icon="chat" variant="secondary" size="sm" onClick={() => navigate(`/messages?ride=${encodeURIComponent(selected._id)}`)}>Ride chat</Button>
+                  {selected.status === "completed" ? <Button icon="receipt" size="sm" onClick={() => navigate(`/billing?tab=bills&ride=${encodeURIComponent(selected._id)}`)}>Generate bill</Button> : null}
+                  {selected.status !== "completed" && selected.status !== "cancelled" ? <Button icon="xCircle" variant="danger" size="sm" onClick={() => cancel(selected)}>Cancel</Button> : null}
                 </div>
               </div>
-            ) : <Empty>Select a booking.</Empty>}
+            ) : <p className="flex items-center gap-2 text-sm text-slate-500"><Icon name="arrowRight" size={16} className="rotate-180 text-[#00566C]" />Select a booking in the list to see its details.</p>}
           </Card>
         </div>
       </div>
     </div>
+  );
+}
+
+// A small square icon button for a table row; its name shows on hover and is read by screen readers.
+function RowAction({ icon, label, onClick, danger = false }) {
+  return (
+    <button type="button" onClick={onClick} title={label} aria-label={label}
+      className={`flex h-8 w-8 items-center justify-center rounded border transition-colors ${danger ? "border-red-200 bg-red-50 text-red-700 hover:bg-red-100" : "border-[#C9DCE2] bg-white text-[#00566C] hover:bg-[#E0F0F4]"}`}>
+      <Icon name={icon} size={16} />
+    </button>
   );
 }
 

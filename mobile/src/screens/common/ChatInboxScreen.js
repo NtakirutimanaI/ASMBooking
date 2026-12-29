@@ -5,17 +5,45 @@ import { View, Text, StyleSheet, TouchableOpacity, FlatList, TextInput, Activity
 import { useFocusEffect } from "@react-navigation/native";
 import MaterialCommunityIcons from "../../ui/icons";
 import { Colors } from "../../theme/colors";
-import { chatApi, getAdminUsers } from "../../services/api";
+import { chatApi, getAdminUsers, getMyRides, getDriverRides } from "../../services/api";
 import { useAuth } from "../../context/AuthContext";
 import { useChat } from "../../context/ChatContext";
 import { Avatar } from "../../components/chat/Avatar";
 import { TypingDots } from "../../components/chat/TypingDots";
 import { MessageTicks } from "../../components/chat/MessageTicks";
-import { CHAT, listTime, laterStatus, ROLE_LABEL } from "../../components/chat/chatUtils";
+import { CHAT, listTime, laterStatus, ROLE_LABEL, carLine, SUPPORT_NAME } from "../../components/chat/chatUtils";
 import { Pager, usePaged } from "../../components/Pager";
 import { EmailComposer } from "../../components/chat/EmailComposer";
+import { BrandLoader } from "../../components/BrandLoader";
+import { AdminSupportScreen } from "../admin/AdminModuleScreen";
 
-export function ChatInboxScreen({ navigation }) {
+const SUPPORT_RED = "#DC2626";
+
+// Messages. Administrators get two tabs: chats, and complaints (lost items, accidents, disputes).
+export function ChatInboxScreen({ navigation, route }) {
+  const { user } = useAuth();
+  const [tab, setTab] = useState(route?.params?.tab || "chats");
+  useEffect(() => { if (route?.params?.tab) setTab(route.params.tab); }, [route?.params?.tab]);
+  if (user?.role !== "admin") return <ChatList navigation={navigation} />;
+  return (
+    <View style={styles.flex1}>
+      <View style={styles.tabs} accessibilityRole="tablist">
+        {[["chats", "Chats", "message-text-outline"], ["complaints", "Complaints", "headset"]].map(([k, label, icon]) => {
+          const on = tab === k;
+          return (
+            <TouchableOpacity key={k} onPress={() => setTab(k)} style={[styles.tab, on && styles.tabOn]} accessibilityRole="tab" accessibilityState={{ selected: on }} testID={`messages-tab-${k}`}>
+              <MaterialCommunityIcons name={icon} size={16} color={on ? "#FFFFFF" : Colors.textSecondary} />
+              <Text style={[styles.tabText, on && styles.tabTextOn]}>{label}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+      {tab === "complaints" ? <AdminSupportScreen /> : <ChatList navigation={navigation} />}
+    </View>
+  );
+}
+
+function ChatList({ navigation }) {
   const { user } = useAuth();
   const chat = useChat();
   const isAdmin = user?.role === "admin";
@@ -27,6 +55,7 @@ export function ChatInboxScreen({ navigation }) {
   const [filter, setFilter] = useState("all");
   const [typing, setTyping] = useState({}); // conversationId -> name
   const [picker, setPicker] = useState(false); // false | "chat" | "email" (administrators choose who)
+  const [contacts, setContacts] = useState(false); // passengers and drivers: who to chat with
   const [email, setEmail] = useState(null); // null closed; { to: null } support; { to: user } an administrator's email
   const reloadTimer = useRef(null);
   const typingTimers = useRef({});
@@ -85,7 +114,7 @@ export function ChatInboxScreen({ navigation }) {
       .filter((c) => !q || [c.title, c.counterpart?.name, c.ride?.ref, ...(c.members || []).map((m) => m.name)].some((v) => String(v || "").toLowerCase().includes(q)))
       .sort((a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0));
   }, [items, search, filter]);
-  const paged = usePaged(shown, { size: 10, resetKey: `${search}|${filter}` });
+  const paged = usePaged(shown, { resetKey: `${search}|${filter}` });
   const unreadChats = items.filter((c) => c.unread > 0).length;
 
   const open = (c) => navigation.navigate("ChatRoom", { conversationId: c._id });
@@ -94,18 +123,22 @@ export function ChatInboxScreen({ navigation }) {
     const unread = c.unread > 0;
     const lm = c.lastMessage;
     const typer = typing[c._id];
+    // Passengers see only the driver's car name and plate; support is just "DIRECT RIDE Support".
+    const withDriver = !isAdmin && c.type === "ride" && c.counterpart?.role === "driver";
     const sub = c.type === "ride"
-      ? [c.ride?.ref, isAdmin ? "Ride chat" : c.counterpart?.roleLabel].filter(Boolean).join(" · ")
-      : isAdmin ? `Support · ${c.counterpart?.roleLabel || ""}` : "Customer support";
+      ? (withDriver ? carLine(c.counterpart) : [c.ride?.ref, isAdmin ? "Ride chat" : c.counterpart?.roleLabel].filter(Boolean).join(" · "))
+      : isAdmin ? `Support · ${c.counterpart?.roleLabel || ""}` : "";
     return (
-      <TouchableOpacity style={[styles.item, unread && styles.itemUnread]} onPress={() => open(c)} accessibilityRole="button" accessibilityLabel={`Conversation with ${c.title}${unread ? `, ${c.unread} unread` : ""}`}>
+      <TouchableOpacity style={[styles.item, unread && styles.itemUnread, c.type === "support" && styles.itemSupport]} onPress={() => open(c)} accessibilityRole="button" accessibilityLabel={`Conversation with ${c.title}${unread ? `, ${c.unread} unread` : ""}`}>
         <Avatar person={c.counterpart} size={50} showStatus />
         <View style={styles.itemBody}>
           <View style={styles.itemTop}>
-            <Text style={[styles.name, unread && { fontWeight: "900" }]} numberOfLines={1}>{c.title}</Text>
+            <Text style={[styles.name, unread && { fontWeight: "900" }, c.type === "support" && !isAdmin && { color: SUPPORT_RED }]} numberOfLines={1}>{c.type === "support" && !isAdmin ? SUPPORT_NAME : c.title}</Text>
             <Text style={[styles.time, unread && { color: CHAT.read, fontWeight: "800" }]}>{listTime(c.lastMessageAt)}</Text>
           </View>
-          <Text style={styles.sub} numberOfLines={1}>{sub}</Text>
+          {c.type === "support" && isAdmin ? (
+            <View style={styles.supportTagRow}><View style={styles.supportTag}><Text keepColor style={styles.supportTagText}>DIRECT RIDE SUPPORT</Text></View><Text style={styles.sub} numberOfLines={1}>{c.counterpart?.roleLabel || ""}</Text></View>
+          ) : sub ? <Text style={styles.sub} numberOfLines={1}>{sub}</Text> : null}
           <View style={styles.itemBottom}>
             {typer ? (
               <View style={styles.typingRow}><TypingDots color={CHAT.read} size={5} /><Text style={styles.typingText} numberOfLines={1}>{isAdmin || c.type === "support" ? `${typer} is typing…` : "typing…"}</Text></View>
@@ -144,18 +177,10 @@ export function ChatInboxScreen({ navigation }) {
           </TouchableOpacity>
         ))}
         <View style={{ flex: 1 }} />
-        {isAdmin ? (
-          <TouchableOpacity style={styles.action} onPress={() => setPicker("chat")}>
-            <MaterialCommunityIcons name="message-plus-outline" size={16} color="#fff" keepColor />
-            <Text keepColor style={styles.actionText}>New message</Text>
-          </TouchableOpacity>
-        ) : user?.role === "driver" ? (
-          <TouchableOpacity style={styles.action} onPress={() => navigation.navigate("ChatRoom", { support: true })}>
-            <MaterialCommunityIcons name="headset" size={16} color="#fff" keepColor />
-            <Text keepColor style={styles.actionText}>Contact support</Text>
-          </TouchableOpacity>
-        ) : null}
-        {/* Passengers reach support from Safety & support. */}
+        <TouchableOpacity style={styles.action} onPress={() => (isAdmin ? setPicker("chat") : setContacts(true))} testID="inbox-new-chat">
+          <MaterialCommunityIcons name="message-plus-outline" size={16} color="#fff" keepColor />
+          <Text keepColor style={styles.actionText}>{isAdmin ? "New message" : "New chat"}</Text>
+        </TouchableOpacity>
         {user?.role !== "passenger" ? <TouchableOpacity style={styles.emailBtn} onPress={() => (isAdmin ? setPicker("email") : setEmail({ to: null }))} accessibilityRole="button" accessibilityLabel="Send email" testID="inbox-email">
           <MaterialCommunityIcons name="email-outline" size={16} color={Colors.primary} />
           <Text style={styles.emailText}>Email</Text>
@@ -163,7 +188,7 @@ export function ChatInboxScreen({ navigation }) {
       </View>
       {!chat.connected && chat.enabled ? <Text style={styles.offline}>Connecting… new messages will appear when you are back online.</Text> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
-      {loading ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 30 }} /> : (
+      {loading ? <BrandLoader /> : (
         <FlatList
           data={paged.rows}
           keyExtractor={(c) => c._id}
@@ -178,8 +203,8 @@ export function ChatInboxScreen({ navigation }) {
                 {isAdmin
                   ? "Conversations from passengers and drivers appear here. Start one with New message, or from a booking."
                   : user?.role === "driver"
-                    ? "Chat with your passengers from a trip, or contact DIRECT RIDE support."
-                    : "Chat with your driver from a booking. For help, open Safety & support."}
+                    ? "Tap New chat to message a passenger of your trips or DIRECT RIDE support."
+                    : "Tap New chat to message your driver or DIRECT RIDE support."}
               </Text>
             </View>
           )}
@@ -197,8 +222,90 @@ export function ChatInboxScreen({ navigation }) {
           else navigation.navigate("ChatRoom", { supportUserId: u._id });
         }}
       />
+      <ContactPicker
+        visible={contacts}
+        role={user?.role}
+        supportAvatar={items.find((c) => c.type === "support")?.counterpart?.avatar || null}
+        onClose={() => setContacts(false)}
+        onPick={(c) => { setContacts(false); navigation.navigate("ChatRoom", c.support ? { support: true } : { rideId: c.rideId }); }}
+      />
       <EmailComposer visible={!!email} to={email?.to || null} onClose={() => setEmail(null)} />
     </View>
+  );
+}
+
+// Passengers and drivers: who they can chat with, shown before the chat opens. DIRECT RIDE
+// support (administrators), and the driver (or passenger) of each of their bookings.
+const CHAT_STATUSES = ["assigned", "time_proposed", "accepted", "arrived", "picked_up", "in_progress", "completed"];
+const LIVE = ["assigned", "time_proposed", "accepted", "arrived", "picked_up", "in_progress"];
+function ContactPicker({ visible, role, onClose, onPick, supportAvatar }) {
+  const [rides, setRides] = useState(null);
+  const isDriver = role === "driver";
+  useEffect(() => {
+    if (!visible) return;
+    setRides(null);
+    (isDriver ? getDriverRides() : getMyRides())
+      .then((r) => setRides((r.data || []).filter((x) => CHAT_STATUSES.includes(x.status) && (isDriver ? x.passenger : x.driver))))
+      .catch(() => setRides([]));
+  }, [visible, isDriver]);
+  const people = (rides || [])
+    .sort((a, b) => (LIVE.includes(b.status) - LIVE.includes(a.status)) || new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
+    // Passengers: each driver once (their latest booking).
+    .filter((r, i, all) => isDriver || all.findIndex((x) => String(x.driver?._id || x.driver) === String(r.driver?._id || r.driver)) === i)
+    .slice(0, 20)
+    .map((r) => {
+      const who = (isDriver ? r.passenger : r.driver) || {};
+      const id = String(r._id || r.id);
+      const car = !isDriver ? carLine(who, { car: r.categorySnapshot?.name, plate: r.assignedPlateNumber }) : "";
+      return {
+        key: id, rideId: id, live: LIVE.includes(r.status), car,
+        person: { _id: who._id, name: who.name, avatar: who.profileImage },
+        name: who.name || (isDriver ? "Passenger" : "Driver"),
+        role: isDriver ? "Your passenger" : "Your driver",
+        detail: [car, `#${id.slice(-6).toUpperCase()}`, String(r.status || "").replace(/_/g, " ")].filter(Boolean).join(" · "),
+        route: [r.pickup?.address, r.dropoff?.address].filter(Boolean).join(" → "),
+      };
+    });
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.35)" }} onPress={onClose} />
+      <View style={styles.sheet}>
+        <Text style={styles.sheetTitle}>Who do you want to chat with?</Text>
+        <TouchableOpacity style={[styles.pickRow, styles.itemSupport, { paddingHorizontal: 8, borderRadius: 8 }]} onPress={() => onPick({ support: true })} testID="contact-support">
+          <Avatar person={{ support: true, name: SUPPORT_NAME, avatar: supportAvatar }} size={44} />
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.name, { color: SUPPORT_RED }]} numberOfLines={1}>{SUPPORT_NAME}</Text>
+          </View>
+          <MaterialCommunityIcons name="chevron-right" size={22} color={CHAT.muted} />
+        </TouchableOpacity>
+        <Text style={styles.pickHead}>{isDriver ? "Passengers of your trips" : "Drivers of your bookings"}</Text>
+        {!rides ? <ActivityIndicator color={Colors.primary} /> : (
+          <FlatList
+            data={people}
+            keyExtractor={(c) => c.key}
+            renderItem={({ item: c }) => (
+              <TouchableOpacity style={styles.pickRow} onPress={() => onPick(c)} testID={`contact-${c.key}`}>
+                <Avatar person={c.person} size={44} />
+                <View style={{ flex: 1 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <Text style={[styles.name, { flexShrink: 1 }]} numberOfLines={1}>{c.name}</Text>
+                    {c.live ? <View style={styles.liveDot} /> : null}
+                  </View>
+                  {isDriver ? (
+                    <>
+                      <Text style={styles.sub} numberOfLines={1}>{c.role} · {c.detail}</Text>
+                      {c.route ? <Text style={styles.sub} numberOfLines={1}>{c.route}</Text> : null}
+                    </>
+                  ) : c.car ? <Text style={styles.sub} numberOfLines={1}>{c.car}</Text> : null}
+                </View>
+                <MaterialCommunityIcons name="chevron-right" size={22} color={CHAT.muted} />
+              </TouchableOpacity>
+            )}
+            ListEmptyComponent={<Text style={styles.emptyText}>{isDriver ? "No passenger yet: they appear here once you are assigned a trip." : "No driver yet: your driver appears here once one is assigned to your booking."}</Text>}
+          />
+        )}
+      </View>
+    </Modal>
   );
 }
 
@@ -244,6 +351,21 @@ function UserPicker({ visible, title = "New message", onClose, onPick }) {
 }
 
 const styles = StyleSheet.create({
+  flex1: { flex: 1 },
+  tabs: { flexDirection: "row", gap: 8, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: "#E6E8E9" },
+  tab: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: "#D7DDE0" },
+  tabOn: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  tabText: { fontSize: 13.5, fontWeight: "700", color: Colors.textSecondary },
+  tabTextOn: { color: "#FFFFFF" },
+  // DIRECT RIDE support chats are red, so they never look like a driver or passenger chat.
+  supportIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: SUPPORT_RED, alignItems: "center", justifyContent: "center" },
+  supportIconBig: { width: 50, height: 50, borderRadius: 25 },
+  itemSupport: { borderLeftWidth: 4, borderLeftColor: SUPPORT_RED, backgroundColor: "#FEF2F2" },
+  supportTagRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 1 },
+  supportTag: { backgroundColor: SUPPORT_RED, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 },
+  supportTagText: { color: "#fff", fontSize: 10.5, fontWeight: "900", letterSpacing: 0.4 },
+  pickHead: { fontSize: 12, fontWeight: "800", color: CHAT.muted, textTransform: "uppercase", letterSpacing: 0.5, marginTop: 10, marginBottom: 4 },
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: "#16A34A" },
   container: { flex: 1, backgroundColor: "#fff" },
   toolbar: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingTop: 10 },
   searchBox: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#F0F2F5", borderRadius: 20, paddingHorizontal: 12, height: 40 },

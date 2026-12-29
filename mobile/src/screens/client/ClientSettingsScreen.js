@@ -16,6 +16,7 @@ import { PolicyViewer, usePublishedPolicies } from "../../components/policies/Po
 import { updateProfile } from "../../services/api";
 import { ChangePassword } from "../../components/account/ChangePassword";
 import { AppPreferences } from "../../components/AppPreferences";
+import { PassengerBrandBar, usePassengerBrand } from "../../components/PassengerBrandBar";
 
 const GREY = "#7A868C";
 const FAVORITES = [
@@ -27,6 +28,7 @@ const FAVORITES = [
 export function ClientSettingsScreen({ navigation }) {
   const { user, setUser, logout } = useAuth();
   const { t } = useLanguage();
+  const brand = usePassengerBrand();
   const [editing, setEditing] = useState(""); // favourite being chosen: home | work | school
   const [open, setOpen] = useState(""); // "password"
   const [busy, setBusy] = useState("");
@@ -66,12 +68,13 @@ export function ClientSettingsScreen({ navigation }) {
   return (
     <View style={styles.page}>
       <StatusBar style="dark" backgroundColor={Colors.white} />
-      <SafeAreaView edges={["top"]} style={styles.header}>
+      <PassengerBrandBar />
+      <SafeAreaView edges={brand ? [] : ["top"]} style={styles.header}>
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.back} accessibilityRole="button" accessibilityLabel={t("Back")} testID="settings-back">
           <MaterialCommunityIcons name="arrow-left" size={26} color={Colors.textPrimary} />
         </TouchableOpacity>
         <Text style={[styles.title, { flex: 1 }]}>{t("Settings")}</Text>
-        <NotificationBell />
+        {brand ? null : <NotificationBell />}
       </SafeAreaView>
 
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">

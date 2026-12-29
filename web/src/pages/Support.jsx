@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { getComplaints, updateComplaint } from "../api";
 import { Card, Badge, Button, Select, Textarea, Empty, Loading, Pager, usePaged } from "../components/ui";
 
+// Complaints, lost items, accidents and disputes: the Complaints tab of Messages.
 export default function Support() {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -30,9 +31,7 @@ export default function Support() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div><h1 className="text-2xl font-extrabold text-slate-900">Support & Complaints</h1><p className="text-sm text-slate-500">Complaints, lost items, accidents, disputes</p></div>
-      </div>
+      <p className="text-sm text-slate-500">Complaints, lost items, accidents and disputes.</p>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">

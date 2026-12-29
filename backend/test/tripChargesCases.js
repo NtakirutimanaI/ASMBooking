@@ -82,7 +82,7 @@ function registerTripChargesTests(ctx) {
     const saved = await ctx.api.put("/admin/trip-charges", {
       pickupWaiting: { enabled: true, freeMinutes: 0, feePerMinute: 100, maxMinutes: 60 },
       stopWaiting: { enabled: true, freeMinutes: 0, feePerMinute: 100, maxMinutes: 60 },
-      parking: { enabled: true, maxPerTrip: 5000, maxEntries: 2, receiptRequiredAbove: 2000 },
+      parking: { enabled: true, maxPerTrip: 5000, maxEntries: 2, receiptRequiredAbove: 2000, allowOther: true },
     }, { token: T.admin });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
     assert.equal(saved.body.data.parking.maxEntries, 2);
@@ -146,7 +146,7 @@ function registerTripChargesTests(ctx) {
     assert.equal(ride.fare, ride.baseFare + ride.extraCharges.total, "fare = trip fare + extra charges");
     assert.ok(ride.baseFare > 0);
     assert.equal(ride.liveCharges, undefined, "no live clock after the trip");
-    assert.equal((await form(`/drivers/rides/${id}/parking`, { amount: 100 })).status, 400, "closed after the trip");
+    assert.equal((await form(`/drivers/rides/${id}/parking`, { amount: 100 })).status, 400, "at most 2 entries, also after the trip");
     T.fare = ride.fare;
     T.base = ride.baseFare;
   });
@@ -195,6 +195,47 @@ function registerTripChargesTests(ctx) {
     const r = await ctx.api.post(`/admin/rides/${id}/parking/${entryId}/remove`, { reason: "No valid receipt" }, { token: T.admin });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.data.fare, fare - 1000);
+  });
+
+  test("waiting & parking: known places have a fee set by administrators (airport); parking can be added after arrival until paid", async () => {
+    // Places: only administrators set them; names and fees are checked.
+    for (const bad of [{ parking: { places: [{ name: "", fee: 100 }] } }, { parking: { places: [{ name: "Airport", fee: -1 }] } }, { parking: { places: "x" } }]) {
+      assert.equal((await ctx.api.put("/admin/trip-charges", bad, { token: T.admin })).status, 400, JSON.stringify(bad));
+    }
+    const set = await ctx.api.put("/admin/trip-charges", { parking: { enabled: true, maxPerTrip: 20000, maxEntries: 5, receiptRequiredAbove: 2000, allowOther: false, places: [
+      { id: "airport", name: "Kigali International Airport", fee: 3000, airport: true },
+      { name: "Kigali Heights parking", fee: 500 },
+      { name: "Not priced yet", fee: 0 },
+    ] } }, { token: T.admin });
+    assert.equal(set.status, 200, JSON.stringify(set.body));
+    const list = await ctx.api.get("/drivers/parking-places", { token: T.drv });
+    assert.equal(list.status, 200);
+    assert.deepEqual(list.body.data.places.map((p) => p.fee), [3000, 500], "places with no fee are not offered");
+    assert.equal(list.body.data.allowOther, false);
+
+    const { id } = await tripToArrived();
+    assert.equal((await form(`/drivers/rides/${id}/parking`, { amount: 700 })).status, 400, "only listed places when other amounts are off");
+    assert.equal((await form(`/drivers/rides/${id}/parking`, { placeId: "nope" })).status, 400);
+    const air = await form(`/drivers/rides/${id}/parking`, { placeId: "airport", amount: 1 });
+    assert.equal(air.status, 201, JSON.stringify(air.body));
+    assert.equal(air.body.data.parkingFees[0].amount, 3000, "the airport fee set by administrators, not the driver's amount");
+    assert.equal(air.body.data.parkingFees[0].airport, true);
+    await start(id);
+    assert.equal((await ctx.api.put(`/drivers/rides/${id}/complete`, {}, { token: T.drv })).status, 200);
+    const before = (await ctx.api.get(`/rides/${id}`, { token: T.pax })).body.data;
+    // After "Arrived at destination", before payment: parking can still be added; the fare follows.
+    const after = await form(`/drivers/rides/${id}/parking`, { placeId: list.body.data.places[1].id });
+    assert.equal(after.status, 201, JSON.stringify(after.body));
+    let ride = (await ctx.api.get(`/rides/${id}`, { token: T.pax })).body.data;
+    assert.equal(ride.fare, before.fare + 500);
+    assert.equal(ride.extraCharges.parking.fee, 3500);
+    const rm = await ctx.api.del(`/drivers/rides/${id}/parking/${after.body.data.parkingFees[1]._id}`, { token: T.drv });
+    assert.equal(rm.status, 200, JSON.stringify(rm.body));
+    ride = (await ctx.api.get(`/rides/${id}`, { token: T.pax })).body.data;
+    assert.equal(ride.fare, before.fare);
+    // Once paid, it is closed.
+    assert.equal((await ctx.api.put(`/rides/${id}/pay`, { paymentMethod: "cash" }, { token: T.pax })).status, 200);
+    assert.equal((await form(`/drivers/rides/${id}/parking`, { placeId: "airport" })).status, 400, "closed once paid");
     // Switch everything off again for any later suite.
     await ctx.api.put("/admin/trip-charges", { pickupWaiting: { enabled: false }, stopWaiting: { enabled: false }, parking: { enabled: false } }, { token: T.admin });
   });
